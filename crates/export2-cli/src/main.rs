@@ -618,15 +618,6 @@ struct ConvertArgs {
     reason = "top-level CLI subcommand dispatch matches all clap variants"
 )]
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
-        )
-        .without_time()
-        .init();
-
     let cli = Cli::parse();
     match cli.command {
         Command::Inspect { input, json } => cmd_inspect(&input, json),

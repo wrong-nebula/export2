@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Zero-import WebAssembly core engine for Export² (inspect, transform, convert, diff, combine)"
 
 [lib]

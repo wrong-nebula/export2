@@ -13,7 +13,6 @@ edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/wrong-nebula/export2"
-homepage = "https://github.com/wrong-nebula/export2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -35,21 +34,17 @@ missing_panics_doc = "allow"
 [workspace.dependencies]
 anyhow = "1"
 base64 = "0.22"
-clap = { version = "4", features = ["derive"] }
-globset = "0.4"
-gltf = "1"
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 notify = "8"
 psd = "0.3"
 quick-xml = "0.37"
 rayon = "1"
-resvg = "0.45"
+resvg = { version = "0.45", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
 thiserror = "2"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 walkdir = "2"
 export2-core = { path = "crates/export2-core" }
 
@@ -57,42 +52,13 @@ export2-core = { path = "crates/export2-core" }
 debug = 0
 
 [profile.release]
-lto = "thin"
+opt-level = "s"
+lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
 
 [profile.wasm-release]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 lto = true
-
-[profile.wasm-release.package.export2-core]
-opt-level = 3
-
-[profile.wasm-release.package.image]
-opt-level = 3
-
-[profile.wasm-release.package.png]
-opt-level = 3
-
-[profile.wasm-release.package.fdeflate]
-opt-level = 3
-
-[profile.wasm-release.package.miniz_oxide]
-opt-level = 3
-
-[profile.wasm-release.package.flate2]
-opt-level = 3
-
-[profile.wasm-release.package.image-webp]
-opt-level = 3
-
-[profile.wasm-release.package.zune-jpeg]
-opt-level = 3
-
-[profile.wasm-release.package.tiny-skia]
-opt-level = 3
-
-[profile.wasm-release.package.resvg]
-opt-level = 3

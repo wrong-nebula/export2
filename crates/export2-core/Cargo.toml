@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Core media pipeline engine for Export² (2D raster, PSD, SVG, Lottie, and GLB/glTF)"
 
 [lints]
@@ -17,8 +16,6 @@ native = ["dep:notify", "dep:rayon", "dep:walkdir"]
 
 [dependencies]
 base64.workspace = true
-globset.workspace = true
-gltf.workspace = true
 image.workspace = true
 notify = { workspace = true, optional = true }
 psd.workspace = true
@@ -29,7 +26,6 @@ serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 walkdir = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -299,7 +299,7 @@ fn strip_lottie_layers(doc: &mut Value, target: &LayerTarget) -> Result<usize> {
 fn filter_layer_array(
     layers: &mut Vec<Value>,
     target: &LayerTarget,
-    matcher: Option<&globset::GlobMatcher>,
+    matcher: Option<&crate::recipe::GlobMatcher>,
 ) -> usize {
     let before = layers.len();
     layers.retain(|layer| match target {

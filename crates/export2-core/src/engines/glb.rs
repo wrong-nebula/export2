@@ -148,18 +148,12 @@ pub(crate) fn process(
 
     let encoded = match target_format {
         Format::Glb => {
-            let out = encode_glb(&mut doc)?;
-            let _ = gltf::Gltf::from_slice_without_validation(&out).map_err(|err| {
-                Error::codec("glb", format!("output failed glTF parse: {err}"))
-            })?;
-            out
+            validate_gltf_root(&doc.root, "glb")?;
+            encode_glb(&mut doc)?
         }
         Format::Gltf => {
-            let out = encode_gltf(&mut doc)?;
-            let _ = gltf::Gltf::from_slice_without_validation(&out).map_err(|err| {
-                Error::codec("gltf", format!("output failed glTF parse: {err}"))
-            })?;
-            out
+            validate_gltf_root(&doc.root, "gltf")?;
+            encode_gltf(&mut doc)?
         }
         Format::Obj => {
             let tris = extract_triangles(&doc);
@@ -415,32 +409,103 @@ fn apply_3d_op(
     Ok(())
 }
 
-fn parse_gltf(bytes: &[u8], format: Format) -> Result<GltfDoc> {
-    // Parse structure with `from_slice_without_validation` to avoid an upstream panic
-    // in `gltf 1.4`'s validator when meshes reference missing/truncated accessor arrays.
-    let _ = gltf::Gltf::from_slice_without_validation(bytes)
-        .map_err(|err| Error::codec("glb", format!("invalid glTF/GLB: {err}")))?;
+fn validate_gltf_root(root: &Value, format: &'static str) -> Result<()> {
+    let obj = root
+        .as_object()
+        .ok_or_else(|| Error::codec(format, "glTF root must be a JSON object"))?;
+    let version = obj
+        .get("asset")
+        .and_then(Value::as_object)
+        .and_then(|asset| asset.get("version"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if version.is_empty() {
+        return Err(Error::codec(format, "missing required glTF `asset.version`"));
+    }
+    if let Some(scene) = obj.get("scene")
+        && scene.as_u64().is_none()
+    {
+        return Err(Error::codec(format, "invalid glTF `scene` index"));
+    }
+    for array_key in [
+        "accessors",
+        "animations",
+        "buffers",
+        "bufferViews",
+        "cameras",
+        "images",
+        "materials",
+        "meshes",
+        "nodes",
+        "samplers",
+        "scenes",
+        "skins",
+        "textures",
+    ] {
+        if let Some(val) = obj.get(array_key)
+            && !val.is_array()
+        {
+            return Err(Error::codec(
+                format,
+                format!("glTF `{array_key}` must be an array"),
+            ));
+        }
+    }
+    Ok(())
+}
 
+fn parse_gltf(bytes: &[u8], format: Format) -> Result<GltfDoc> {
     if format == Format::Glb || bytes.starts_with(GLB_MAGIC) {
         if bytes.len() < 20 {
             return Err(Error::codec("glb", "truncated GLB header"));
+        }
+        if &bytes[0..4] != GLB_MAGIC {
+            return Err(Error::codec("glb", "invalid GLB magic header"));
+        }
+        let version = u32::from_le_bytes(
+            bytes[4..8]
+                .try_into()
+                .map_err(|_| Error::codec("glb", "invalid GLB version"))?,
+        );
+        if version != GLB_VERSION {
+            return Err(Error::codec(
+                "glb",
+                format!("unsupported GLB version {version}"),
+            ));
+        }
+        let declared_len = u32::from_le_bytes(
+            bytes[8..12]
+                .try_into()
+                .map_err(|_| Error::codec("glb", "invalid GLB length"))?,
+        ) as usize;
+        if declared_len < 20 || declared_len > bytes.len() {
+            return Err(Error::codec("glb", "invalid GLB declared length"));
         }
         let json_len = u32::from_le_bytes(
             bytes[12..16]
                 .try_into()
                 .map_err(|_| Error::codec("glb", "invalid JSON chunk header"))?,
         ) as usize;
+        let json_type = u32::from_le_bytes(
+            bytes[16..20]
+                .try_into()
+                .map_err(|_| Error::codec("glb", "invalid JSON chunk type"))?,
+        );
+        if json_type != CHUNK_JSON {
+            return Err(Error::codec("glb", "first GLB chunk is not JSON"));
+        }
         let json_start = 20usize;
         let json_end = json_start
             .checked_add(json_len)
-            .filter(|&end| end <= bytes.len())
+            .filter(|&end| end <= declared_len)
             .ok_or_else(|| Error::codec("glb", "JSON chunk exceeds buffer"))?;
 
         let root: Value = serde_json::from_slice(&bytes[json_start..json_end])
             .map_err(|err| Error::codec("glb", format!("invalid JSON chunk: {err}")))?;
+        validate_gltf_root(&root, "glb")?;
 
         let mut bin = None;
-        if json_end + 8 <= bytes.len() {
+        if json_end + 8 <= declared_len {
             let bin_len = u32::from_le_bytes(
                 bytes[json_end..json_end + 4]
                     .try_into()
@@ -452,7 +517,10 @@ fn parse_gltf(bytes: &[u8], format: Format) -> Result<GltfDoc> {
                     .map_err(|_| Error::codec("glb", "invalid BIN chunk type"))?,
             );
             let bin_start = json_end + 8;
-            let bin_end = bin_start.saturating_add(bin_len).min(bytes.len());
+            let bin_end = bin_start
+                .checked_add(bin_len)
+                .filter(|&end| end <= declared_len)
+                .ok_or_else(|| Error::codec("glb", "BIN chunk exceeds buffer"))?;
             if bin_type == CHUNK_BIN {
                 bin = Some(bytes[bin_start..bin_end].to_vec());
             }
@@ -461,6 +529,7 @@ fn parse_gltf(bytes: &[u8], format: Format) -> Result<GltfDoc> {
     } else {
         let mut root: Value = serde_json::from_slice(bytes)
             .map_err(|err| Error::codec("gltf", format!("invalid JSON: {err}")))?;
+        validate_gltf_root(&root, "gltf")?;
         let mut bin = None;
         if let Some(buffers) = root.get_mut("buffers").and_then(Value::as_array_mut)
             && let Some(first) = buffers.first_mut()

@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
 
 use crate::color::Rgba;
@@ -1129,21 +1128,335 @@ impl Operation {
     }
 }
 
+/// Lightweight case-insensitive glob matcher supporting `*`, `**`, `?`,
+/// `[abc]` / `[a-z]` / `[!a-z]` character classes, `{a,b}` alternations, and `\x` escapes.
+#[derive(Debug, Clone)]
+pub(crate) struct GlobMatcher {
+    branches: Vec<Vec<GlobToken>>,
+}
+
+#[derive(Debug, Clone)]
+enum GlobToken {
+    Star,
+    Any,
+    Literal(char),
+    Class {
+        negated: bool,
+        chars: Vec<char>,
+        ranges: Vec<(char, char)>,
+    },
+}
+
+const MAX_GLOB_ALTERNATIONS: usize = 256;
+
+impl GlobMatcher {
+    fn compile(pattern: &str) -> Result<Self> {
+        let lower = pattern.to_ascii_lowercase();
+        let expanded = expand_braces(&lower).map_err(|detail| Error::InvalidGlob {
+            pattern: pattern.to_owned(),
+            detail,
+        })?;
+        let mut branches = Vec::with_capacity(expanded.len());
+        for branch in expanded {
+            let tokens = tokenize_glob(&branch).map_err(|detail| Error::InvalidGlob {
+                pattern: pattern.to_owned(),
+                detail,
+            })?;
+            branches.push(tokens);
+        }
+        Ok(Self { branches })
+    }
+
+    pub(crate) fn is_match(&self, candidate: impl AsRef<Path>) -> bool {
+        let raw = candidate.as_ref().to_string_lossy();
+        let chars: Vec<char> = raw
+            .chars()
+            .map(|c| if c == '\\' { '/' } else { c.to_ascii_lowercase() })
+            .collect();
+        self.branches
+            .iter()
+            .any(|tokens| match_tokens(tokens, &chars))
+    }
+}
+
+fn expand_braces(pattern: &str) -> std::result::Result<Vec<String>, String> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut results = vec![String::new()];
+    let mut i = 0usize;
+    let mut in_class = false;
+
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\\' && i + 1 < chars.len() {
+            for r in &mut results {
+                r.push(ch);
+                r.push(chars[i + 1]);
+            }
+            i += 2;
+            continue;
+        }
+        if ch == '[' && !in_class {
+            in_class = true;
+            for r in &mut results {
+                r.push(ch);
+            }
+            i += 1;
+            continue;
+        }
+        if ch == ']' && in_class {
+            in_class = false;
+            for r in &mut results {
+                r.push(ch);
+            }
+            i += 1;
+            continue;
+        }
+        if !in_class && ch == '{' {
+            let mut depth = 1usize;
+            let mut j = i + 1;
+            let mut class_inner = false;
+            let mut alts = Vec::new();
+            let mut start = j;
+            while j < chars.len() && depth > 0 {
+                let c = chars[j];
+                if c == '\\' && j + 1 < chars.len() {
+                    j += 2;
+                    continue;
+                }
+                if c == '[' && !class_inner {
+                    class_inner = true;
+                } else if c == ']' && class_inner {
+                    class_inner = false;
+                } else if !class_inner {
+                    if c == '{' {
+                        depth += 1;
+                    } else if c == '}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            alts.push(chars[start..j].iter().collect::<String>());
+                            break;
+                        }
+                    } else if c == ',' && depth == 1 {
+                        alts.push(chars[start..j].iter().collect::<String>());
+                        start = j + 1;
+                    }
+                }
+                j += 1;
+            }
+            if depth != 0 {
+                return Err("unclosed `{`".to_owned());
+            }
+            let mut expanded_alts = Vec::new();
+            for alt in alts {
+                expanded_alts.extend(expand_braces(&alt)?);
+            }
+            let total = results.len().saturating_mul(expanded_alts.len());
+            if total > MAX_GLOB_ALTERNATIONS {
+                return Err(format!(
+                    "too many brace alternations (exceeds {MAX_GLOB_ALTERNATIONS})"
+                ));
+            }
+            let mut next = Vec::with_capacity(total);
+            for prefix in &results {
+                for alt in &expanded_alts {
+                    let mut combined = String::with_capacity(prefix.len() + alt.len());
+                    combined.push_str(prefix);
+                    combined.push_str(alt);
+                    next.push(combined);
+                }
+            }
+            results = next;
+            i = j + 1;
+            continue;
+        }
+        if !in_class && ch == '}' {
+            return Err("unmatched `}`".to_owned());
+        }
+        for r in &mut results {
+            r.push(ch);
+        }
+        i += 1;
+    }
+    Ok(results)
+}
+
+fn tokenize_glob(pattern: &str) -> std::result::Result<Vec<GlobToken>, String> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0usize;
+
+    while i < chars.len() {
+        match chars[i] {
+            '*' => {
+                if !matches!(tokens.last(), Some(GlobToken::Star)) {
+                    tokens.push(GlobToken::Star);
+                }
+                i += 1;
+            }
+            '?' => {
+                tokens.push(GlobToken::Any);
+                i += 1;
+            }
+            '\\' => {
+                i += 1;
+                if let Some(&escaped) = chars.get(i) {
+                    tokens.push(GlobToken::Literal(escaped));
+                    i += 1;
+                } else {
+                    tokens.push(GlobToken::Literal('\\'));
+                }
+            }
+            '[' => {
+                i += 1;
+                let negated = matches!(chars.get(i), Some('!' | '^'));
+                if negated {
+                    i += 1;
+                }
+                let mut class_chars = Vec::new();
+                let mut ranges = Vec::new();
+                let mut closed = false;
+                let mut first = true;
+                while i < chars.len() {
+                    if chars[i] == ']' && !first {
+                        closed = true;
+                        i += 1;
+                        break;
+                    }
+                    first = false;
+                    let start = if chars[i] == '\\' && i + 1 < chars.len() {
+                        i += 1;
+                        chars[i]
+                    } else {
+                        chars[i]
+                    };
+                    if i + 2 < chars.len() && chars[i + 1] == '-' && chars[i + 2] != ']' {
+                        let mut end_idx = i + 2;
+                        let end = if chars[end_idx] == '\\' && end_idx + 1 < chars.len() {
+                            end_idx += 1;
+                            chars[end_idx]
+                        } else {
+                            chars[end_idx]
+                        };
+                        if start > end {
+                            return Err(format!("invalid character range `{start}-{end}`"));
+                        }
+                        ranges.push((start, end));
+                        i = end_idx + 1;
+                    } else {
+                        class_chars.push(start);
+                        i += 1;
+                    }
+                }
+                if !closed {
+                    return Err("unclosed `[` character class".to_owned());
+                }
+                tokens.push(GlobToken::Class {
+                    negated,
+                    chars: class_chars,
+                    ranges,
+                });
+            }
+            ch => {
+                tokens.push(GlobToken::Literal(ch));
+                i += 1;
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+fn token_matches(token: &GlobToken, ch: char) -> bool {
+    match token {
+        GlobToken::Star => false,
+        GlobToken::Any => true,
+        GlobToken::Literal(c) => *c == ch,
+        GlobToken::Class {
+            negated,
+            chars,
+            ranges,
+        } => {
+            let hit = chars.contains(&ch) || ranges.iter().any(|&(lo, hi)| ch >= lo && ch <= hi);
+            if *negated { !hit } else { hit }
+        }
+    }
+}
+
+fn match_tokens(tokens: &[GlobToken], input: &[char]) -> bool {
+    let mut token_idx = 0usize;
+    let mut input_idx = 0usize;
+    let mut star_token: Option<usize> = None;
+    let mut star_input = 0usize;
+
+    while input_idx < input.len() {
+        if let Some(GlobToken::Star) = tokens.get(token_idx) {
+            star_token = Some(token_idx);
+            star_input = input_idx;
+            token_idx += 1;
+        } else if tokens
+            .get(token_idx)
+            .is_some_and(|t| token_matches(t, input[input_idx]))
+        {
+            token_idx += 1;
+            input_idx += 1;
+        } else if let Some(st) = star_token {
+            star_input += 1;
+            input_idx = star_input;
+            token_idx = st + 1;
+        } else {
+            return false;
+        }
+    }
+
+    while matches!(tokens.get(token_idx), Some(GlobToken::Star)) {
+        token_idx += 1;
+    }
+    token_idx == tokens.len()
+}
+
 /// Compiles a case-insensitive glob matcher.
 ///
 /// # Errors
 ///
 /// Returns [`Error::InvalidGlob`] if the pattern syntax is invalid.
 pub(crate) fn compile_glob(pattern: &str) -> Result<GlobMatcher> {
-    Glob::new(&pattern.to_ascii_lowercase())
-        .map(|g| g.compile_matcher())
-        .map_err(|source| Error::InvalidGlob {
-            pattern: pattern.to_owned(),
-            source,
-        })
+    GlobMatcher::compile(pattern)
 }
 
 /// Checks whether `name` matches a case-insensitive glob pattern.
 pub(crate) fn name_matches_glob(name: &str, matcher: &GlobMatcher) -> bool {
-    matcher.is_match(name.to_ascii_lowercase())
+    matcher.is_match(name)
+}
+
+#[cfg(test)]
+mod glob_tests {
+    use super::{Result, compile_glob, name_matches_glob};
+
+    #[test]
+    fn glob_matches_wildcards_classes_and_braces() -> Result<()> {
+        let m = compile_glob("*.{png,jpg}")?;
+        assert!(name_matches_glob("hero.PNG", &m));
+        assert!(name_matches_glob("hero.jpg", &m));
+        assert!(!name_matches_glob("hero.svg", &m));
+
+        let nested = compile_glob("icon-{[a-z],{1,2}}?.svg")?;
+        assert!(name_matches_glob("icon-ax.svg", &nested));
+        assert!(name_matches_glob("icon-10.svg", &nested));
+        assert!(!name_matches_glob("icon-99.svg", &nested));
+
+        let neg = compile_glob("[!0-9]*guide*")?;
+        assert!(name_matches_glob("a_Guide_layer", &neg));
+        assert!(!name_matches_glob("1_guide", &neg));
+
+        let star_bomb = compile_glob("a*a*a*a*a*a*a*b")?;
+        assert!(!name_matches_glob(&"a".repeat(200), &star_bomb));
+        Ok(())
+    }
+
+    #[test]
+    fn glob_rejects_malformed_syntax() {
+        assert!(compile_glob("[unclosed").is_err());
+        assert!(compile_glob("{a,b").is_err());
+        assert!(compile_glob("a}").is_err());
+        assert!(compile_glob("[z-a]").is_err());
+    }
 }

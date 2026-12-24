@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Export² desktop application powered by Tauri v2 and export2-core"
 
 [lib]
@@ -26,5 +25,3 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-tracing.workspace = true
-tracing-subscriber.workspace = true

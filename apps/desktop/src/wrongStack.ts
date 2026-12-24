@@ -120,11 +120,7 @@ let scultaPromise: Promise<ScultaEngine> | null = null;
 
 async function getScultaEngine(): Promise<ScultaEngine> {
   if (!scultaPromise) {
-    scultaPromise = (async () => {
-      const res = await fetch("/wasm/sculta.wasm");
-      if (!res.ok) throw new Error(`Failed to fetch sculta.wasm (${res.status})`);
-      return loadSculta(await res.arrayBuffer());
-    })().catch((err) => {
+    scultaPromise = loadSculta().catch((err) => {
       scultaPromise = null;
       throw err;
     });

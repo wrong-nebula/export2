@@ -83,7 +83,7 @@ where
         let event = match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(Ok(ev)) => ev,
             Ok(Err(err)) => {
-                tracing::warn!("watch event error: {err}");
+                eprintln!("export2 watch warning: {err}");
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,

@@ -419,7 +419,7 @@ fn apply_single_svg_op(
 #[derive(Clone, Copy)]
 enum GroupPredicate<'a> {
     Hidden,
-    Matching(&'a globset::GlobMatcher),
+    Matching(&'a crate::recipe::GlobMatcher),
 }
 
 fn strip_groups(svg: &str, pred: GroupPredicate<'_>) -> Result<(String, usize)> {

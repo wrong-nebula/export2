@@ -100,6 +100,7 @@ jobs:
           swiftc -O \
             -framework Foundation -framework Vision -framework CoreML -framework CoreImage -framework AppKit \
             crates/export2-apple-ml/src/main.swift -o staging/export2-apple-ml
+          strip -S staging/export2-apple-ml
 
       - name: Package CLI archive
         shell: bash
@@ -110,7 +111,7 @@ jobs:
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" staging/
           cp LICENSE README.md staging/
           if [ "${{ matrix.ext }}" = "tar.gz" ]; then
-            tar -czf "${NAME}.tar.gz" -C staging .
+            tar -cf - -C staging . | gzip -9 > "${NAME}.tar.gz"
           else
             powershell -Command "Compress-Archive -Path staging/* -DestinationPath '${NAME}.zip' -Force"
           fi

@@ -52,13 +52,12 @@ pub enum Error {
     },
 
     /// A glob pattern could not be compiled.
-    #[error("invalid glob pattern `{pattern}`: {source}")]
+    #[error("invalid glob pattern `{pattern}`: {detail}")]
     InvalidGlob {
         /// Raw glob pattern string.
         pattern: String,
-        /// Underlying glob compilation error.
-        #[source]
-        source: globset::Error,
+        /// Underlying glob syntax error.
+        detail: String,
     },
 
     /// Decoding or encoding a media asset failed.
