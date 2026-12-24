@@ -1,0 +1,354 @@
+//! Declarative creative-asset policy linting & auto-fix (`export2 check [--fix]`).
+
+#[cfg(feature = "native")]
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[cfg(feature = "native")]
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+#[cfg(feature = "native")]
+use walkdir::WalkDir;
+
+#[cfg(feature = "native")]
+use crate::error::Error;
+use crate::error::Result;
+use crate::format::Format;
+use crate::inspect::AssetInspection;
+use crate::pipeline::{inspect_bytes, process_bytes};
+use crate::recipe::{LayerTarget, Operation, ResizeMode};
+
+/// Creative asset budget & hygiene constraints enforced by [`check_path`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetPolicy {
+    /// Maximum allowed file size in bytes.
+    #[serde(default)]
+    pub max_bytes: Option<usize>,
+    /// Maximum allowed pixel width (raster, PSD, SVG, Lottie).
+    #[serde(default)]
+    pub max_width: Option<u32>,
+    /// Maximum allowed pixel height.
+    #[serde(default)]
+    pub max_height: Option<u32>,
+    /// Flag assets that contain hidden layers (`visible == false`).
+    #[serde(default)]
+    pub forbid_hidden_layers: bool,
+    /// Flag assets that contain animations or 3D animation clips.
+    #[serde(default)]
+    pub forbid_animations: bool,
+    /// Maximum allowed 3D triangle count.
+    #[serde(default)]
+    pub max_triangles: Option<usize>,
+}
+
+/// A single budget violation detected on an asset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyViolation {
+    /// Machine-readable rule identifier (e.g. `max-bytes`, `hidden-layers`).
+    pub code: String,
+    /// Human-readable explanation.
+    pub message: String,
+    /// Whether `--fix` can automatically remediate this violation.
+    pub fixable: bool,
+}
+
+/// Per-file check outcome.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckedFile {
+    /// Path to the inspected asset.
+    pub path: PathBuf,
+    /// Detected format.
+    pub format: Format,
+    /// Violations remaining after optional auto-fix.
+    pub violations: Vec<PolicyViolation>,
+    /// Whether auto-fix modified this file in place.
+    pub fixed: bool,
+    /// Operations applied during auto-fix, if any.
+    pub applied_fixes: Vec<String>,
+}
+
+/// Aggregate report returned by [`check_path`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CheckReport {
+    /// Total supported assets checked.
+    pub checked_files: usize,
+    /// Files passing all policy constraints.
+    pub passed_files: usize,
+    /// Files modified by `--fix`.
+    pub fixed_files: usize,
+    /// Per-file details for files with violations or applied fixes.
+    pub results: Vec<CheckedFile>,
+}
+
+impl CheckReport {
+    /// Returns `true` when zero policy violations remain across all checked files.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.results.iter().all(|r| r.violations.is_empty())
+    }
+}
+
+/// Outcome of checking (and optionally auto-fixing) an in-memory asset against [`AssetPolicy`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckedBytesResult {
+    /// Asset name hint.
+    pub name: String,
+    /// Detected format.
+    pub format: Format,
+    /// Input byte length.
+    pub before_bytes: usize,
+    /// Output byte length (equals `before_bytes` if not fixed).
+    pub after_bytes: usize,
+    /// Violations remaining after optional auto-fix.
+    pub violations: Vec<PolicyViolation>,
+    /// Whether auto-fix modified this asset.
+    pub fixed: bool,
+    /// Operations applied during auto-fix.
+    pub applied_fixes: Vec<String>,
+    /// Fixed output bytes when `fixed == true`.
+    #[serde(skip)]
+    pub fixed_bytes: Option<Vec<u8>>,
+}
+
+/// Checks an in-memory asset against `policy` and optionally returns repaired bytes (WASM-safe).
+pub fn check_bytes(
+    name: &str,
+    bytes: &[u8],
+    policy: &AssetPolicy,
+    fix: bool,
+) -> Result<CheckedBytesResult> {
+    let hint = Path::new(name);
+    let info = inspect_bytes(bytes, Some(hint))?;
+    let mut violations = evaluate_policy(&info, policy);
+    let mut fixed = false;
+    let mut applied_fixes = Vec::new();
+    let mut fixed_bytes = None;
+    let mut after_bytes = info.byte_size;
+
+    if fix && !violations.is_empty() && info.format != Format::Psd {
+        let fix_ops = build_fix_ops(&info, policy, &violations);
+        if !fix_ops.is_empty()
+            && let Ok(processed) = process_bytes(bytes, Some(hint), &fix_ops, Some(info.format), Some(86))
+        {
+            fixed = true;
+            applied_fixes = processed.applied_ops;
+            after_bytes = processed.bytes.len();
+            violations = evaluate_policy(&processed.after, policy);
+            fixed_bytes = Some(processed.bytes);
+        }
+    }
+
+    Ok(CheckedBytesResult {
+        name: name.to_owned(),
+        format: info.format,
+        before_bytes: info.byte_size,
+        after_bytes,
+        violations,
+        fixed,
+        applied_fixes,
+        fixed_bytes,
+    })
+}
+
+/// Checks a single file or recursively scans a directory against `policy`.
+///
+/// When `fix` is `true`, automatically repairs fixable violations (strips hidden layers,
+/// strips animations, resizes oversized assets, optimizes SVGs/Lotties, compresses rasters) in place.
+///
+/// # Errors
+///
+/// Returns [`Error::Io`] if `input` does not exist.
+#[cfg(feature = "native")]
+pub fn check_path(input: &Path, policy: &AssetPolicy, fix: bool) -> Result<CheckReport> {
+    if !input.exists() {
+        return Err(Error::io(
+            input,
+            std::io::Error::new(std::io::ErrorKind::NotFound, "input path does not exist"),
+        ));
+    }
+
+    let files: Vec<PathBuf> = if input.is_file() {
+        vec![input.to_path_buf()]
+    } else {
+        WalkDir::new(input)
+            .into_iter()
+            .filter_map(std::result::Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.path().to_path_buf())
+            .collect()
+    };
+
+    let outcomes: Vec<Option<CheckedFile>> = files
+        .par_iter()
+        .map(|path| check_single_file(path, policy, fix))
+        .collect();
+
+    let mut report = CheckReport::default();
+    for item in outcomes.into_iter().flatten() {
+        report.checked_files += 1;
+        if item.fixed {
+            report.fixed_files += 1;
+        }
+        if item.violations.is_empty() {
+            report.passed_files += 1;
+            if item.fixed {
+                report.results.push(item);
+            }
+        } else {
+            report.results.push(item);
+        }
+    }
+    report.results.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(report)
+}
+
+#[cfg(feature = "native")]
+fn check_single_file(path: &Path, policy: &AssetPolicy, fix: bool) -> Option<CheckedFile> {
+    let bytes = fs::read(path).ok()?;
+    let info = inspect_bytes(&bytes, Some(path)).ok()?;
+    let mut violations = evaluate_policy(&info, policy);
+    let mut fixed = false;
+    let mut applied_fixes = Vec::new();
+
+    if fix && !violations.is_empty() && info.format != Format::Psd {
+        let fix_ops = build_fix_ops(&info, policy, &violations);
+        if !fix_ops.is_empty()
+            && let Ok(processed) = process_bytes(&bytes, Some(path), &fix_ops, Some(info.format), Some(86))
+            && fs::write(path, &processed.bytes).is_ok()
+        {
+            fixed = true;
+            applied_fixes = processed.applied_ops;
+            violations = evaluate_policy(&processed.after, policy);
+        }
+    }
+
+    Some(CheckedFile {
+        path: path.to_path_buf(),
+        format: info.format,
+        violations,
+        fixed,
+        applied_fixes,
+    })
+}
+
+fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyViolation> {
+    let mut out = Vec::new();
+    if let Some(max_b) = policy.max_bytes
+        && info.byte_size > max_b
+    {
+        out.push(PolicyViolation {
+            code: "max-bytes".to_owned(),
+            message: format!("file size {} B exceeds budget {} B", info.byte_size, max_b),
+            fixable: matches!(
+                info.format,
+                Format::Svg
+                    | Format::Lottie
+                    | Format::Png
+                    | Format::Jpeg
+                    | Format::Webp
+                    | Format::Gif
+                    | Format::Glb
+            ),
+        });
+    }
+    if let Some(max_w) = policy.max_width
+        && let Some(w) = info.width
+        && w > max_w
+    {
+        out.push(PolicyViolation {
+            code: "max-width".to_owned(),
+            message: format!("width {w}px exceeds limit {max_w}px"),
+            fixable: true,
+        });
+    }
+    if let Some(max_h) = policy.max_height
+        && let Some(h) = info.height
+        && h > max_h
+    {
+        out.push(PolicyViolation {
+            code: "max-height".to_owned(),
+            message: format!("height {h}px exceeds limit {max_h}px"),
+            fixable: true,
+        });
+    }
+    if policy.forbid_hidden_layers {
+        let hidden_count = info.layers.iter().filter(|l| !l.visible).count();
+        if hidden_count > 0 {
+            out.push(PolicyViolation {
+                code: "hidden-layers".to_owned(),
+                message: format!("contains {hidden_count} hidden layer(s)"),
+                fixable: true,
+            });
+        }
+    }
+    if policy.forbid_animations {
+        let has_anim = info
+            .animation
+            .as_ref()
+            .is_some_and(|a| a.frames.is_some_and(|f| f > 1.0) || !a.clips.is_empty())
+            || info
+                .scene3d
+                .as_ref()
+                .is_some_and(|s| s.animation_count > 0);
+        if has_anim {
+            out.push(PolicyViolation {
+                code: "animations".to_owned(),
+                message: "contains animation frames or 3D clips".to_owned(),
+                fixable: true,
+            });
+        }
+    }
+    if let Some(max_t) = policy.max_triangles
+        && let Some(scene) = &info.scene3d
+        && scene.triangle_count > max_t
+    {
+        out.push(PolicyViolation {
+            code: "max-triangles".to_owned(),
+            message: format!(
+                "triangle count {} exceeds budget {}",
+                scene.triangle_count, max_t
+            ),
+            fixable: false,
+        });
+    }
+    out
+}
+
+fn build_fix_ops(
+    info: &AssetInspection,
+    policy: &AssetPolicy,
+    violations: &[PolicyViolation],
+) -> Vec<Operation> {
+    let mut ops = Vec::new();
+    let has = |code: &str| violations.iter().any(|v| v.code == code);
+
+    if has("hidden-layers") {
+        ops.push(Operation::StripLayers {
+            target: LayerTarget::Hidden,
+        });
+    }
+    if has("animations") {
+        ops.push(Operation::StripAnimations { pattern: None });
+    }
+    if has("max-width") || has("max-height") {
+        ops.push(Operation::Resize {
+            width: policy.max_width,
+            height: policy.max_height,
+            mode: ResizeMode::Fit,
+        });
+    }
+    if has("max-bytes") {
+        if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {
+            ops.push(Operation::StripMetadata);
+            ops.push(Operation::Optimize);
+        } else if info.format.is_raster()
+            && let Some(max_b) = policy.max_bytes
+        {
+            ops.push(Operation::TargetSize {
+                max_kb: ((max_b as u32) / 1024).max(1),
+                min_quality: 35,
+            });
+        }
+    }
+    ops
+}

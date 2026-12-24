@@ -1,0 +1,913 @@
+//! Deterministic single-file and parallel batch execution engine.
+
+#[cfg(feature = "native")]
+use std::fs;
+use std::path::Path;
+#[cfg(feature = "native")]
+use std::path::PathBuf;
+#[cfg(feature = "native")]
+use std::process::Command;
+#[cfg(feature = "native")]
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "native")]
+use std::time::Instant;
+
+#[cfg(feature = "native")]
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+#[cfg(feature = "native")]
+use walkdir::WalkDir;
+
+use crate::engines::{
+    audio, codegen, font, formats_ext, glb, lottie, mesh_pro, palette, psd, raster, svg,
+};
+use crate::error::{Error, Result};
+use crate::format::Format;
+use crate::inspect::AssetInspection;
+#[cfg(feature = "native")]
+use crate::recipe::{OutputSpec, Recipe};
+use crate::recipe::Operation;
+
+#[cfg(feature = "native")]
+static EXEC_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Execution options controlling opt-in features such as external [`Operation::Exec`] steps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProcessOptions {
+    /// Whether `exec` plugin steps are permitted to spawn external binaries.
+    pub allow_exec: bool,
+}
+
+/// Controls whether a batch run writes output files or only simulates execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExecutionMode {
+    /// Execute transformations and write output files to disk.
+    Apply,
+    /// Discover matching files and report planned outputs without writing files.
+    DryRun,
+}
+
+/// Output of transforming a single in-memory asset.
+#[derive(Debug, Clone)]
+pub struct ProcessedAsset {
+    /// Source format detected before processing.
+    pub source_format: Format,
+    /// Output format produced.
+    pub output_format: Format,
+    /// Encoded output file bytes.
+    pub bytes: Vec<u8>,
+    /// Inspection snapshot of the input asset.
+    pub before: AssetInspection,
+    /// Inspection snapshot of the output asset.
+    pub after: AssetInspection,
+    /// Human-readable log of operations applied.
+    pub applied_ops: Vec<String>,
+    /// Processing duration in milliseconds.
+    pub elapsed_ms: u64,
+}
+
+/// Per-file outcome record from a batch or watch run.
+#[cfg(feature = "native")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileReport {
+    /// Input file path.
+    pub input: PathBuf,
+    /// Output file path.
+    pub output: PathBuf,
+    /// Rule name that matched this file.
+    pub rule: String,
+    /// Source format.
+    pub source_format: Format,
+    /// Output format.
+    pub output_format: Format,
+    /// Input byte length.
+    pub input_bytes: usize,
+    /// Output byte length (`0` on dry-run).
+    pub output_bytes: usize,
+    /// Operations applied (or planned on dry-run).
+    pub applied_ops: Vec<String>,
+    /// Elapsed processing time in milliseconds.
+    pub elapsed_ms: u64,
+    /// Whether this record was produced in dry-run mode.
+    pub dry_run: bool,
+}
+
+/// Summary report returned after running a [`Recipe`] over a path or directory.
+#[cfg(feature = "native")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BatchReport {
+    /// Successfully processed (or dry-run matched) files.
+    pub processed: Vec<FileReport>,
+    /// Files skipped because they were unsupported or matched no rule.
+    pub skipped: Vec<PathBuf>,
+    /// Files that failed processing along with their error message.
+    pub failed: Vec<FileFailure>,
+}
+
+/// Failure details for a single file during a batch run.
+#[cfg(feature = "native")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileFailure {
+    /// Input file path that failed.
+    pub input: PathBuf,
+    /// Error message explaining the failure.
+    pub error: String,
+}
+
+/// Inspects an asset from raw bytes and an optional filename hint.
+///
+/// # Errors
+///
+/// Returns [`Error::UnsupportedFormat`] or [`Error::Codec`] if the asset cannot be decoded.
+pub fn inspect_bytes(bytes: &[u8], path_hint: Option<&Path>) -> Result<AssetInspection> {
+    let format = Format::detect(path_hint, bytes)?;
+    match format {
+        Format::Png
+        | Format::Jpeg
+        | Format::Webp
+        | Format::Gif
+        | Format::Apng
+        | Format::Bmp
+        | Format::Qoi
+        | Format::Ppm
+        | Format::Hdr
+        | Format::Exr
+        | Format::Pcx
+        | Format::Fits
+        | Format::Dds
+        | Format::Ktx2
+        | Format::Ico
+        | Format::Cur
+        | Format::Icns
+        | Format::Tiff
+        | Format::Tga
+        | Format::Ff
+        | Format::Pgm
+        | Format::Pbm
+        | Format::Xbm
+        | Format::Xpm
+        | Format::Sgi
+        | Format::Ras
+        | Format::Heic
+        | Format::Jp2 => raster::inspect(bytes, format),
+        Format::Pdf
+        | Format::Eps
+        | Format::Ps
+        | Format::Tsx
+        | Format::Vue
+        | Format::Svelte
+        | Format::VectorDrawable
+        | Format::SwiftUi
+        | Format::Html
+        | Format::Tres
+        | Format::Ascii
+        | Format::Ansi
+        | Format::Gcode
+        | Format::Hpgl
+        | Format::Geojson
+        | Format::Plist
+        | Format::Xcassets
+        | Format::Glsl
+        | Format::DataUri
+        | Format::Css
+        | Format::Usdz
+        | Format::Fbx
+        | Format::Dae
+        | Format::X3d
+        | Format::Wrl
+        | Format::Mjcf
+        | Format::Scad => Ok(AssetInspection::new(format, bytes.len())),
+        Format::Tokens => Ok(codegen::inspect_w3c_tokens(bytes)),
+        Format::Psd => psd::inspect(bytes),
+        Format::Svg => svg::inspect(bytes),
+        Format::Smil => {
+            let mut info = svg::inspect(bytes)?;
+            info.format = Format::Smil;
+            info.kind = crate::format::MediaKind::Animation;
+            info.export_targets = Format::Smil.export_targets().to_vec();
+            Ok(info)
+        }
+        Format::Lottie => lottie::inspect(bytes),
+        Format::DotLottie => {
+            let json = codegen::decode_dotlottie_json(bytes)?;
+            let mut info = lottie::inspect(&json)?;
+            info.format = Format::DotLottie;
+            info.byte_size = bytes.len();
+            info.export_targets = Format::DotLottie.export_targets().to_vec();
+            Ok(info)
+        }
+        Format::Glb | Format::Gltf => glb::inspect(bytes, format),
+        Format::Obj | Format::Stl | Format::Ply | Format::Off | Format::Xyz | Format::Pcd => {
+            let mesh = mesh_pro::decode_mesh(format, bytes)?;
+            Ok(mesh.inspect(format, bytes.len()))
+        }
+        Format::Ttf | Format::Otf | Format::Woff => font::inspect_font(format, bytes),
+        Format::Wav | Format::Aiff | Format::Au | Format::Caf | Format::Flac | Format::M4a => {
+            audio::inspect(format, bytes)
+        }
+        Format::Midi => formats_ext::inspect_midi(bytes),
+        Format::Ase | Format::Gpl | Format::Aco | Format::Cube => palette::inspect(format, bytes),
+    }
+}
+
+/// Inspects an asset stored on disk.
+///
+/// # Errors
+///
+/// Returns [`Error::Io`], [`Error::UnsupportedFormat`], or [`Error::Codec`].
+#[cfg(feature = "native")]
+pub fn inspect_file(path: &Path) -> Result<AssetInspection> {
+    let bytes = fs::read(path).map_err(|err| Error::io(path, err))?;
+    inspect_bytes(&bytes, Some(path))
+}
+
+/// Transforms an in-memory asset through `ops` and encodes it into `target_format`.
+///
+/// External [`Operation::Exec`] steps are rejected by default; use [`process_bytes_with_options`]
+/// with `allow_exec: true` to enable them explicitly.
+pub fn process_bytes(
+    bytes: &[u8],
+    path_hint: Option<&Path>,
+    ops: &[Operation],
+    target_format: Option<Format>,
+    quality: Option<u8>,
+) -> Result<ProcessedAsset> {
+    process_bytes_with_options(
+        bytes,
+        path_hint,
+        ops,
+        target_format,
+        quality,
+        ProcessOptions::default(),
+    )
+}
+
+/// Transforms an in-memory asset through `ops` with explicit [`ProcessOptions`].
+///
+/// # Errors
+///
+/// Returns an error if the source format is unsupported, the conversion pair is invalid,
+/// `exec` is encountered without `options.allow_exec`, or decoding/encoding fails.
+#[expect(
+    clippy::too_many_lines,
+    reason = "single top-level format dispatch across all 38 pure-Rust engines"
+)]
+pub fn process_bytes_with_options(
+    bytes: &[u8],
+    path_hint: Option<&Path>,
+    ops: &[Operation],
+    target_format: Option<Format>,
+    quality: Option<u8>,
+    options: ProcessOptions,
+) -> Result<ProcessedAsset> {
+    #[cfg(feature = "native")]
+    let started = Instant::now();
+    let source_format = Format::detect(path_hint, bytes)?;
+    // Decode raster inputs once and reuse the RgbaImage across before-inspection, processing, and after-inspection.
+    let mut cached_raster = if source_format.is_raster() {
+        Some(raster::decode_rgba(bytes, source_format)?)
+    } else {
+        None
+    };
+    let before = if let Some(ref img) = cached_raster {
+        raster::inspect_rgba(img, source_format, bytes.len())
+    } else {
+        inspect_bytes(bytes, path_hint)?
+    };
+
+    let exec_ops: Vec<(&str, &[String])> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Operation::Exec { program, args } => Some((program.as_str(), args.as_slice())),
+            _ => None,
+        })
+        .collect();
+    if !exec_ops.is_empty() && !options.allow_exec {
+        return Err(Error::InvalidRecipe {
+            detail: "exec operation requires explicit opt-in (--allow-exec)".to_owned(),
+        });
+    }
+
+    let output_format = target_format.unwrap_or(match source_format {
+        Format::Psd => Format::Png,
+        Format::Ttf | Format::Otf => Format::Svg,
+        other => other,
+    });
+
+    // Universal design-token, CSS variable, palette swatch (.ase/.gpl/.aco), and .cube 3D LUT extraction!
+    if matches!(output_format, Format::Tokens | Format::Css) && output_format != source_format {
+        let asset_name = path_hint
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("asset");
+        let out_bytes = if output_format == Format::Tokens {
+            codegen::inspection_to_w3c_tokens(&before, asset_name)
+        } else {
+            codegen::inspection_to_css_tokens(&before, asset_name)
+        };
+        let after = AssetInspection::new(output_format, out_bytes.len());
+        #[cfg(feature = "native")]
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        #[cfg(not(feature = "native"))]
+        let elapsed_ms = 0u64;
+        return Ok(ProcessedAsset {
+            source_format,
+            output_format,
+            bytes: out_bytes,
+            before,
+            after,
+            applied_ops: vec![format!("extract {output_format} design tokens")],
+            elapsed_ms,
+        });
+    }
+
+    if matches!(output_format, Format::Ase | Format::Gpl | Format::Aco)
+        && !matches!(source_format, Format::Ase | Format::Gpl | Format::Aco | Format::Cube)
+    {
+        let asset_name = path_hint
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .unwrap_or("Export2 Palette");
+        let out_bytes = palette::encode_palette_from_hex(&before.colors, output_format, asset_name)?;
+        let after = inspect_bytes(&out_bytes, None)
+            .unwrap_or_else(|_| AssetInspection::new(output_format, out_bytes.len()));
+        #[cfg(feature = "native")]
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        #[cfg(not(feature = "native"))]
+        let elapsed_ms = 0u64;
+        return Ok(ProcessedAsset {
+            source_format,
+            output_format,
+            bytes: out_bytes,
+            before,
+            after,
+            applied_ops: vec![format!("extract {output_format} color palette")],
+            elapsed_ms,
+        });
+    }
+
+    if output_format == Format::Cube && source_format != Format::Cube {
+        let out_bytes = palette::bake_cube_lut_from_ops(ops, 17).into_bytes();
+        let after = inspect_bytes(&out_bytes, None)
+            .unwrap_or_else(|_| AssetInspection::new(Format::Cube, out_bytes.len()));
+        #[cfg(feature = "native")]
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        #[cfg(not(feature = "native"))]
+        let elapsed_ms = 0u64;
+        return Ok(ProcessedAsset {
+            source_format,
+            output_format,
+            bytes: out_bytes,
+            before,
+            after,
+            applied_ops: vec!["bake 17x17x17 Adobe .cube 3D LUT from pipeline".to_owned()],
+            elapsed_ms,
+        });
+    }
+
+    // Universal Apple Plist, Xcode Asset Catalog, GLSL Shader, and Inline Data URI exports
+    if matches!(
+        output_format,
+        Format::Plist | Format::Xcassets | Format::Glsl | Format::DataUri
+    ) && output_format != source_format
+    {
+        let (out_bytes, op_desc) = match output_format {
+            Format::Plist => (
+                formats_ext::encode_plist(&before).into_bytes(),
+                "export Apple XML Property List (.plist)".to_owned(),
+            ),
+            Format::Xcassets => (
+                formats_ext::encode_xcassets_json(&before).into_bytes(),
+                "export Apple Xcode Asset Catalog (Contents.json)".to_owned(),
+            ),
+            Format::Glsl => (
+                formats_ext::encode_glsl_shader(&before.colors).into_bytes(),
+                "generate GLSL 3.00 palette fragment shader".to_owned(),
+            ),
+            _ => (
+                formats_ext::encode_data_uri(source_format, bytes).into_bytes(),
+                "encode inline Base64 data URI".to_owned(),
+            ),
+        };
+        let after = AssetInspection::new(output_format, out_bytes.len());
+        #[cfg(feature = "native")]
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        #[cfg(not(feature = "native"))]
+        let elapsed_ms = 0u64;
+        return Ok(ProcessedAsset {
+            source_format,
+            output_format,
+            bytes: out_bytes,
+            before,
+            after,
+            applied_ops: vec![op_desc],
+            elapsed_ms,
+        });
+    }
+
+    let mut post_raster: Option<image::RgbaImage> = None;
+    #[allow(unused_mut)]
+    let (mut out_bytes, mut applied_ops) = match source_format {
+        Format::Png
+        | Format::Jpeg
+        | Format::Webp
+        | Format::Gif
+        | Format::Apng
+        | Format::Bmp
+        | Format::Qoi
+        | Format::Ppm
+        | Format::Hdr
+        | Format::Exr
+        | Format::Pcx
+        | Format::Fits
+        | Format::Dds
+        | Format::Ktx2
+        | Format::Ico
+        | Format::Cur
+        | Format::Icns
+        | Format::Tiff
+        | Format::Tga
+        | Format::Ff
+        | Format::Pgm
+        | Format::Pbm
+        | Format::Xbm
+        | Format::Xpm
+        | Format::Sgi
+        | Format::Ras
+        | Format::Heic
+        | Format::Jp2 => {
+            let mut img = if let Some(img) = cached_raster.take() {
+                img
+            } else {
+                raster::decode_rgba(bytes, source_format)?
+            };
+            let res = raster::process_rgba(&mut img, source_format, output_format, ops, quality)?;
+            post_raster = Some(img);
+            res
+        }
+        Format::Pdf
+        | Format::Eps
+        | Format::Ps
+        | Format::Tsx
+        | Format::Vue
+        | Format::Svelte
+        | Format::VectorDrawable
+        | Format::SwiftUi
+        | Format::Html
+        | Format::Tres
+        | Format::Ascii
+        | Format::Ansi
+        | Format::Gcode
+        | Format::Hpgl
+        | Format::Geojson
+        | Format::Plist
+        | Format::Xcassets
+        | Format::Glsl
+        | Format::DataUri
+        | Format::Tokens
+        | Format::Css
+        | Format::Usdz
+        | Format::Fbx
+        | Format::Dae
+        | Format::X3d
+        | Format::Wrl
+        | Format::Mjcf
+        | Format::Scad => (bytes.to_vec(), vec![format!("pass-through {source_format}")]),
+        Format::Psd => psd::process(bytes, output_format, ops, quality)?,
+        Format::Svg | Format::Smil => svg::process(bytes, output_format, ops, quality)?,
+        Format::Lottie => lottie::process(bytes, output_format, ops, quality)?,
+        Format::DotLottie => {
+            let json = codegen::decode_dotlottie_json(bytes)?;
+            lottie::process(&json, output_format, ops, quality)?
+        }
+        Format::Glb | Format::Gltf => {
+            glb::process(bytes, source_format, output_format, ops, quality)?
+        }
+        Format::Obj | Format::Stl | Format::Ply | Format::Off | Format::Xyz | Format::Pcd => {
+            let mut mesh = mesh_pro::decode_mesh(source_format, bytes)?;
+            let mut log = mesh.apply_ops(ops);
+            if output_format.is_raster()
+                || matches!(
+                    output_format,
+                    Format::Pdf | Format::Html | Format::Ascii | Format::Ansi
+                )
+            {
+                let glb_bytes = mesh_pro::encode_minimal_glb(&mesh)?;
+                let (rendered, rlog) =
+                    glb::process(&glb_bytes, Format::Glb, output_format, ops, quality)?;
+                log.extend(rlog);
+                (rendered, log)
+            } else {
+                let encoded = mesh_pro::encode_mesh(&mesh, output_format)?;
+                log.push(format!("convert {source_format} -> {output_format}"));
+                (encoded, log)
+            }
+        }
+        Format::Ttf | Format::Otf | Format::Woff => {
+            let (out, _after, log) =
+                font::process_font(source_format, bytes, ops, output_format, quality)?;
+            (out, log)
+        }
+        Format::Wav
+        | Format::Aiff
+        | Format::Au
+        | Format::Caf
+        | Format::Flac
+        | Format::Midi
+        | Format::M4a => {
+            // Multi-hop cross-domain chains: Audio/MIDI -> SVG Waveform -> TSX/Vue/Svelte/SwiftUI/VectorDrawable/GCode, or Audio -> Spectrogram -> HTML/ASCII/ANSI!
+            if matches!(
+                output_format,
+                Format::Tsx
+                    | Format::Vue
+                    | Format::Svelte
+                    | Format::SwiftUi
+                    | Format::VectorDrawable
+                    | Format::Gcode
+                    | Format::Hpgl
+            ) {
+                let (wave_svg, mut log) = audio::process(source_format, bytes, Format::Svg, ops, quality)?;
+                let (code, code_log) = svg::process(&wave_svg, output_format, &[], quality)?;
+                log.extend(code_log);
+                (code, log)
+            } else if matches!(output_format, Format::Html | Format::Ascii | Format::Ansi) {
+                let (spec_png, mut log) = audio::process(source_format, bytes, Format::Png, ops, quality)?;
+                let (out, rlog) = raster::process(&spec_png, Format::Png, output_format, &[], quality)?;
+                log.extend(rlog);
+                (out, log)
+            } else {
+                audio::process(source_format, bytes, output_format, ops, quality)?
+            }
+        }
+        Format::Ase | Format::Gpl | Format::Aco | Format::Cube => {
+            if output_format == Format::Html {
+                let (png, mut log) = palette::process(source_format, bytes, Format::Png, ops, quality)?;
+                let (html, hlog) = raster::process(&png, Format::Png, Format::Html, &[], quality)?;
+                log.extend(hlog);
+                (html, log)
+            } else {
+                palette::process(source_format, bytes, output_format, ops, quality)?
+            }
+        }
+    };
+
+    #[cfg(feature = "native")]
+    for (program, args) in &exec_ops {
+        out_bytes = run_exec_step(program, args, &out_bytes, output_format)?;
+        applied_ops.push(format!("exec `{program}`"));
+    }
+    #[cfg(not(feature = "native"))]
+    if !exec_ops.is_empty() {
+        return Err(Error::InvalidRecipe {
+            detail: "exec operations are unavailable in WASM builds".to_owned(),
+        });
+    }
+
+    let can_reuse_post_raster = exec_ops.is_empty()
+        && output_format.is_raster()
+        && !matches!(
+            output_format,
+            Format::Ico
+                | Format::Cur
+                | Format::Icns
+                | Format::Xpm
+                | Format::Pbm
+                | Format::Pgm
+                | Format::Xbm
+                | Format::Gif
+        )
+        && !ops
+            .iter()
+            .any(|op| matches!(op, Operation::TargetSize { .. }));
+
+    let after = if can_reuse_post_raster
+        && let Some(ref img) = post_raster
+    {
+        raster::inspect_rgba(img, output_format, out_bytes.len())
+    } else {
+        inspect_bytes(&out_bytes, None)
+            .unwrap_or_else(|_| AssetInspection::new(output_format, out_bytes.len()))
+    };
+    #[cfg(feature = "native")]
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    #[cfg(not(feature = "native"))]
+    let elapsed_ms = 0u64;
+
+    Ok(ProcessedAsset {
+        source_format,
+        output_format: after.format,
+        bytes: out_bytes,
+        before,
+        after,
+        applied_ops,
+        elapsed_ms,
+    })
+}
+
+#[cfg(feature = "native")]
+fn run_exec_step(
+    program: &str,
+    args: &[String],
+    input_bytes: &[u8],
+    format: Format,
+) -> Result<Vec<u8>> {
+    let seq = EXEC_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let dir = std::env::temp_dir().join(format!("export2-exec-{pid}-{seq}"));
+    fs::create_dir_all(&dir).map_err(|err| Error::io(&dir, err))?;
+
+    let ext = format.extension();
+    let in_path = dir.join(format!("in.{ext}"));
+    let out_path = dir.join(format!("out.{ext}"));
+    fs::write(&in_path, input_bytes).map_err(|err| Error::io(&in_path, err))?;
+
+    let in_str = in_path.to_string_lossy().into_owned();
+    let out_str = out_path.to_string_lossy().into_owned();
+    let resolved_args: Vec<String> = args
+        .iter()
+        .map(|a| a.replace("{input}", &in_str).replace("{output}", &out_str))
+        .collect();
+
+    let output = Command::new(program)
+        .args(&resolved_args)
+        .output()
+        .map_err(|err| Error::codec("exec", format!("failed to launch `{program}`: {err}")))?;
+
+    let result = if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(Error::codec(
+            "exec",
+            format!(
+                "`{program}` exited with {}: {}",
+                output.status,
+                stderr.trim()
+            ),
+        ))
+    } else if out_path.exists() {
+        fs::read(&out_path).map_err(|err| Error::io(&out_path, err))
+    } else if !output.stdout.is_empty() {
+        Ok(output.stdout)
+    } else {
+        fs::read(&in_path).map_err(|err| Error::io(&in_path, err))
+    };
+
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+/// Processes a single file on disk using explicit operations and output specification.
+#[cfg(feature = "native")]
+pub fn process_file(
+    input_path: &Path,
+    output_path: &Path,
+    ops: &[Operation],
+    target_format: Option<Format>,
+    quality: Option<u8>,
+) -> Result<ProcessedAsset> {
+    let bytes = fs::read(input_path).map_err(|err| Error::io(input_path, err))?;
+    let inferred_target = target_format.or_else(|| {
+        output_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| e.parse::<Format>().ok())
+    });
+
+    let result = process_bytes(&bytes, Some(input_path), ops, inferred_target, quality)?;
+
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
+    }
+    fs::write(output_path, &result.bytes).map_err(|err| Error::io(output_path, err))?;
+    Ok(result)
+}
+
+/// Evaluates `recipe` against a single file and writes its first output under `output_root`.
+///
+/// For rules with 1-to-N `exports` fan-out, use [`run_recipe_on_file_fanout`].
+#[cfg(feature = "native")]
+pub fn run_recipe_on_file(
+    recipe: &Recipe,
+    input_path: &Path,
+    output_root: &Path,
+    mode: ExecutionMode,
+) -> Result<Option<FileReport>> {
+    let reports = run_recipe_on_file_fanout(
+        recipe,
+        input_path,
+        output_root,
+        mode,
+        ProcessOptions::default(),
+    )?;
+    Ok(reports.into_iter().next())
+}
+
+/// Evaluates `recipe` against a single file, checking inspected metadata triggers and producing
+/// one [`FileReport`] per fan-out output branch.
+///
+/// Returns an empty vector when the file is unsupported or matches no rule.
+#[cfg(feature = "native")]
+pub fn run_recipe_on_file_fanout(
+    recipe: &Recipe,
+    input_path: &Path,
+    output_root: &Path,
+    mode: ExecutionMode,
+    options: ProcessOptions,
+) -> Result<Vec<FileReport>> {
+    let bytes = fs::read(input_path).map_err(|err| Error::io(input_path, err))?;
+    let Ok(inspection) = inspect_bytes(&bytes, Some(input_path)) else {
+        return Ok(Vec::new());
+    };
+    let source_format = inspection.format;
+
+    let Some(rule) = recipe.matching_rule_for_inspection(input_path, &inspection) else {
+        return Ok(Vec::new());
+    };
+
+    let targets = rule.resolved_targets();
+    let mut reports = Vec::with_capacity(targets.len());
+
+    for (ops, spec) in targets {
+        let output_format = spec.format.unwrap_or(match source_format {
+            Format::Psd => Format::Png,
+            other => other,
+        });
+        let output_path = spec.resolve_output_path(input_path, output_root, output_format);
+
+        if mode == ExecutionMode::DryRun {
+            reports.push(FileReport {
+                input: input_path.to_path_buf(),
+                output: output_path,
+                rule: rule.name.clone(),
+                source_format,
+                output_format,
+                input_bytes: bytes.len(),
+                output_bytes: 0,
+                applied_ops: ops.iter().map(|op| format!("{op:?}")).collect(),
+                elapsed_ms: 0,
+                dry_run: true,
+            });
+            continue;
+        }
+
+        let processed = process_bytes_with_options(
+            &bytes,
+            Some(input_path),
+            &ops,
+            Some(output_format),
+            spec.quality,
+            options,
+        )?;
+
+        if let Some(parent) = output_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
+        }
+        fs::write(&output_path, &processed.bytes).map_err(|err| Error::io(&output_path, err))?;
+
+        reports.push(FileReport {
+            input: input_path.to_path_buf(),
+            output: output_path,
+            rule: rule.name.clone(),
+            source_format,
+            output_format: processed.output_format,
+            input_bytes: bytes.len(),
+            output_bytes: processed.bytes.len(),
+            applied_ops: processed.applied_ops,
+            elapsed_ms: processed.elapsed_ms,
+            dry_run: false,
+        });
+    }
+
+    Ok(reports)
+}
+
+#[cfg(feature = "native")]
+enum BatchOutcome {
+    Processed(Vec<FileReport>),
+    Skipped(PathBuf),
+    Failed(FileFailure),
+}
+
+/// Runs `recipe` in parallel across a single file or recursively over a directory.
+#[cfg(feature = "native")]
+pub fn run_recipe(
+    recipe: &Recipe,
+    input: &Path,
+    output_root: &Path,
+    mode: ExecutionMode,
+) -> Result<BatchReport> {
+    run_recipe_with_options(recipe, input, output_root, mode, ProcessOptions::default())
+}
+
+/// Runs `recipe` in parallel across a single file or directory with explicit [`ProcessOptions`].
+#[cfg(feature = "native")]
+pub fn run_recipe_with_options(
+    recipe: &Recipe,
+    input: &Path,
+    output_root: &Path,
+    mode: ExecutionMode,
+    options: ProcessOptions,
+) -> Result<BatchReport> {
+    recipe.validate()?;
+    if !input.exists() {
+        return Err(Error::io(
+            input,
+            std::io::Error::new(std::io::ErrorKind::NotFound, "input path does not exist"),
+        ));
+    }
+
+    let canonical_out = fs::canonicalize(output_root).ok();
+    let files: Vec<PathBuf> = if input.is_file() {
+        vec![input.to_path_buf()]
+    } else {
+        WalkDir::new(input)
+            .into_iter()
+            .filter_map(std::result::Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.path().to_path_buf())
+            .filter(|p| {
+                // Avoid re-ingesting files already inside the output directory.
+                if let (Some(out_dir), Ok(cand)) = (&canonical_out, fs::canonicalize(p)) {
+                    !cand.starts_with(out_dir)
+                } else {
+                    true
+                }
+            })
+            .collect()
+    };
+
+    let outcomes: Vec<BatchOutcome> = files
+        .par_iter()
+        .map(|path| match run_recipe_on_file_fanout(recipe, path, output_root, mode, options) {
+            Ok(reports) if !reports.is_empty() => BatchOutcome::Processed(reports),
+            Ok(_) => BatchOutcome::Skipped(path.clone()),
+            Err(err) => BatchOutcome::Failed(FileFailure {
+                input: path.clone(),
+                error: err.to_string(),
+            }),
+        })
+        .collect();
+
+    let mut batch = BatchReport::default();
+    for item in outcomes {
+        match item {
+            BatchOutcome::Processed(rs) => batch.processed.extend(rs),
+            BatchOutcome::Skipped(p) => batch.skipped.push(p),
+            BatchOutcome::Failed(f) => batch.failed.push(f),
+        }
+    }
+    batch
+        .processed
+        .sort_by(|a, b| a.input.cmp(&b.input).then_with(|| a.output.cmp(&b.output)));
+    batch.skipped.sort();
+    batch.failed.sort_by(|a, b| a.input.cmp(&b.input));
+    Ok(batch)
+}
+
+/// Convenience helper for converting a single file without writing a full recipe.
+#[cfg(feature = "native")]
+pub fn run_adhoc(
+    input_path: &Path,
+    output_root: &Path,
+    ops: &[Operation],
+    spec: &OutputSpec,
+) -> Result<FileReport> {
+    let bytes = fs::read(input_path).map_err(|err| Error::io(input_path, err))?;
+    let source_format = Format::detect(Some(input_path), &bytes)?;
+    let output_format = spec.format.unwrap_or(match source_format {
+        Format::Psd => Format::Png,
+        other => other,
+    });
+    let output_path = spec.resolve_output_path(input_path, output_root, output_format);
+    let processed = process_bytes(
+        &bytes,
+        Some(input_path),
+        ops,
+        Some(output_format),
+        spec.quality,
+    )?;
+
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
+    }
+    fs::write(&output_path, &processed.bytes).map_err(|err| Error::io(&output_path, err))?;
+
+    Ok(FileReport {
+        input: input_path.to_path_buf(),
+        output: output_path,
+        rule: "ad-hoc".to_owned(),
+        source_format,
+        output_format,
+        input_bytes: bytes.len(),
+        output_bytes: processed.bytes.len(),
+        applied_ops: processed.applied_ops,
+        elapsed_ms: processed.elapsed_ms,
+        dry_run: false,
+    })
+}

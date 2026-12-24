@@ -1,0 +1,28 @@
+# Rust / Cargo
+/target/
+**/target/
+**/*.rs.bk
+
+# Node / Bun / Vite
+node_modules/
+**/node_modules/
+apps/desktop/dist/
+*.tsbuildinfo
+
+# Testing / Fuzzing
+.tear-failures/
+**/.tear-failures/
+
+# macOS / OS / Editors
+.DS_Store
+**/.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Env & local logs
+.env
+.env.*
+*.log

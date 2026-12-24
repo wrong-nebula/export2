@@ -1,0 +1,519 @@
+export type Format =
+  | "png"
+  | "jpeg"
+  | "webp"
+  | "gif"
+  | "apng"
+  | "bmp"
+  | "qoi"
+  | "ppm"
+  | "hdr"
+  | "exr"
+  | "pcx"
+  | "fits"
+  | "ff"
+  | "pgm"
+  | "pbm"
+  | "xbm"
+  | "xpm"
+  | "sgi"
+  | "ras"
+  | "cur"
+  | "heic"
+  | "jp2"
+  | "dds"
+  | "ktx2"
+  | "tiff"
+  | "tga"
+  | "ico"
+  | "icns"
+  | "pdf"
+  | "eps"
+  | "ps"
+  | "svg"
+  | "smil"
+  | "tsx"
+  | "vue"
+  | "svelte"
+  | "vectordrawable"
+  | "swiftui"
+  | "hpgl"
+  | "geojson"
+  | "html"
+  | "ascii"
+  | "ansi"
+  | "ai"
+  | "dxf"
+  | "psd"
+  | "tokens"
+  | "css"
+  | "tres"
+  | "plist"
+  | "xcassets"
+  | "glsl"
+  | "datauri"
+  | "ase"
+  | "gpl"
+  | "aco"
+  | "cube"
+  | "lottie"
+  | "dotlottie"
+  | "wav"
+  | "aiff"
+  | "au"
+  | "caf"
+  | "flac"
+  | "midi"
+  | "m4a"
+  | "glb"
+  | "gltf"
+  | "obj"
+  | "stl"
+  | "ply"
+  | "off"
+  | "xyz"
+  | "pcd"
+  | "dae"
+  | "x3d"
+  | "wrl"
+  | "gcode"
+  | "usdz"
+  | "fbx"
+  | "mjcf"
+  | "scad"
+  | "step"
+  | "3mf"
+  | "usda"
+  | "tscn"
+  | "urdf"
+  | "ttf"
+  | "otf"
+  | "woff";
+
+export type MediaKind =
+  | "raster"
+  | "design"
+  | "vector"
+  | "animation"
+  | "model3d"
+  | "font"
+  | "audio"
+  | "palette";
+
+export interface LayerInfo {
+  name: string;
+  visible: boolean;
+  layer_type: string;
+}
+
+export interface AnimationInfo {
+  fps: number | null;
+  frames: number | null;
+  duration_secs: number | null;
+  clips: string[];
+}
+
+export interface MaterialInfo {
+  index: number;
+  name: string;
+  base_color: string;
+  has_texture: boolean;
+}
+
+export interface Scene3dInfo {
+  nodes: string[];
+  materials: MaterialInfo[];
+  mesh_count: number;
+  triangle_count: number;
+  texture_count: number;
+  animation_count: number;
+}
+
+export interface AssetInspection {
+  format: Format;
+  kind: MediaKind;
+  byte_size: number;
+  width: number | null;
+  height: number | null;
+  layers: LayerInfo[];
+  colors: string[];
+  animation: AnimationInfo | null;
+  scene3d: Scene3dInfo | null;
+  export_targets: Format[];
+}
+
+export type LayerTarget =
+  | { mode: "all" }
+  | { mode: "hidden" }
+  | { mode: "matching"; pattern: string };
+
+export type ResizeMode = "fit" | "exact" | "fill";
+export type AspectFrameMode = "crop" | "smart-crop" | "blur-fill" | "solid-fill";
+export type Anchor = "top-left" | "top-right" | "bottom-left" | "bottom-right" | "center";
+export type TonemapMode = "aces" | "agx" | "reinhard";
+export type ChannelPackMode = "orm" | "mask-hdrp" | "gray-alpha";
+export type DitherMode = "floyd-steinberg" | "bayer4" | "gameboy" | "mono";
+
+export interface ColorSwap {
+  from: string;
+  to: string;
+}
+
+export type Operation =
+  | { op: "strip-layers"; target: LayerTarget }
+  | { op: "flatten" }
+  | {
+      op: "recolor";
+      from: string;
+      to: string;
+      tolerance: number;
+      target_name?: string | null;
+    }
+  | {
+      op: "recolor-map";
+      pairs: ColorSwap[];
+      tolerance: number;
+      target_name?: string | null;
+    }
+  | { op: "resize"; width?: number | null; height?: number | null; mode: ResizeMode }
+  | { op: "pad"; width: number; height: number; background?: string | null; margin: number }
+  | { op: "remove-bg"; tolerance: number; feather: number; background?: string | null }
+  | { op: "trim"; tolerance: number }
+  | { op: "grayscale" }
+  | { op: "invert" }
+  | {
+      op: "adjust-color";
+      brightness: number;
+      contrast: number;
+      saturation: number;
+      hue_rotate: number;
+      blur: number;
+    }
+  | { op: "duotone"; shadow: string; highlight: string }
+  | {
+      op: "aspect-frame";
+      ratio_w: number;
+      ratio_h: number;
+      width: number;
+      mode: AspectFrameMode;
+      background?: string | null;
+    }
+  | {
+      op: "stamp";
+      text: string;
+      anchor: Anchor;
+      color: string;
+      opacity: number;
+      scale: number;
+    }
+  | { op: "strip-animations"; pattern?: string | null }
+  | { op: "strip-metadata" }
+  | { op: "scale-3d"; factor: number }
+  | { op: "center-3d"; ground_y: boolean; normalize_unit: boolean }
+  | {
+      op: "decimate-3d";
+      ratio: number;
+      max_texture_size?: number | null;
+      repair?: boolean;
+      uv_pack?: boolean;
+      convex_hulls?: boolean;
+    }
+  | { op: "target-size"; max_kb: number; min_quality: number }
+  | { op: "lut-3d"; preset: string; cube_data?: string | null; intensity: number }
+  | { op: "tonemap"; mode: TonemapMode; exposure: number }
+  | { op: "normal-map"; strength: number; invert_y: boolean }
+  | { op: "channel-pack"; mode: ChannelPackMode }
+  | { op: "tile-seamless"; blend_pct: number }
+  | { op: "dither"; mode: DitherMode; colors: number }
+  | { op: "pixelate"; block_size: number }
+  | { op: "halftone"; cell_size: number }
+  | { op: "qr-stamp"; data: string; anchor: Anchor; scale: number }
+  | { op: "audio-normalize"; target_db: number }
+  | { op: "audio-trim"; start_secs: number; duration_secs?: number | null }
+  | { op: "audio-fade"; fade_in_secs: number; fade_out_secs: number }
+  | { op: "audio-gain"; gain_db: number }
+  | { op: "audio-reverse" }
+  | { op: "audio-mono" }
+  | { op: "audio-speed"; factor: number }
+  | { op: "vision-cutout" }
+  | { op: "vision-redact"; faces: boolean; text: boolean; blur_radius: number }
+  | { op: "vision-deskew" }
+  | { op: "coreml"; model: string; compute: "ane" | "all" | "gpu" | "cpu" }
+  | { op: "optimize" };
+
+export interface WatchRuleBinding {
+  id: string;
+  name: string;
+  inputDir: string;
+  outputDir: string;
+  opsCount: number;
+  targetFormat: Format;
+}
+
+export interface WhenTriggers {
+  hasHiddenLayers: boolean;
+  minWidth: number | null;
+  hasAnimations: boolean;
+  containsColor: string | null;
+}
+
+export interface FanoutBranch {
+  id: string;
+  label: string;
+  format: Format;
+  suffix: string;
+  width?: number | null;
+  quality?: number | null;
+}
+
+export interface OutputSpec {
+  format?: Format | null;
+  filename?: string | null;
+  subdir?: string | null;
+  quality?: number | null;
+}
+
+export interface MatchFilter {
+  glob?: string | null;
+  formats: Format[];
+}
+
+export interface Rule {
+  name: string;
+  when: MatchFilter;
+  ops: Operation[];
+  export: OutputSpec;
+}
+
+export interface Recipe {
+  name: string;
+  description?: string | null;
+  rules: Rule[];
+}
+
+export interface InspectResponse {
+  inspection: AssetInspection;
+  previewDataUrl: string | null;
+}
+
+export interface PreviewResponse {
+  sourceFormat: Format;
+  outputFormat: Format;
+  before: AssetInspection;
+  after: AssetInspection;
+  beforeDataUrl: string | null;
+  afterDataUrl: string | null;
+  afterTextSnippet: string | null;
+  outputBase64?: string | null;
+  engineUsed?: string;
+  appliedOps: string[];
+  elapsedMs: number;
+}
+
+export interface AssetDiff {
+  before_format: Format;
+  after_format: Format;
+  before_bytes: number;
+  after_bytes: number;
+  before_dimensions: [number, number] | null;
+  after_dimensions: [number, number] | null;
+  changed_pixel_pct: number;
+  rmse: number;
+  max_channel_delta: number;
+  added_layers: string[];
+  removed_layers: string[];
+  added_colors: string[];
+  removed_colors: string[];
+  triangle_delta: number | null;
+}
+
+export interface DiffResponse {
+  diff: AssetDiff;
+  heatmapDataUrl: string | null;
+}
+
+export interface AtlasSprite {
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface AtlasManifest {
+  width: number;
+  height: number;
+  sprites: AtlasSprite[];
+}
+
+export interface AssetPolicy {
+  max_bytes?: number | null;
+  max_width?: number | null;
+  max_height?: number | null;
+  forbid_hidden_layers: boolean;
+  forbid_animations: boolean;
+  max_triangles?: number | null;
+}
+
+export interface PolicyViolation {
+  code: string;
+  message: string;
+  fixable: boolean;
+}
+
+export interface CheckedItemReport {
+  name: string;
+  format: Format;
+  beforeBytes: number;
+  afterBytes: number;
+  violations: PolicyViolation[];
+  fixed: boolean;
+  appliedFixes: string[];
+  fixedBase64: string | null;
+}
+
+export interface AuditReport {
+  checkedFiles: number;
+  passedFiles: number;
+  fixedFiles: number;
+  results: CheckedItemReport[];
+}
+
+export interface PipelineStep {
+  id: string;
+  enabled: boolean;
+  op: Operation;
+}
+
+export interface WorkbenchRule {
+  id: string;
+  name: string;
+  formats: Format[];
+  when: WhenTriggers;
+  steps: PipelineStep[];
+  targetFormat: Format | null;
+  quality: number;
+  fanout: FanoutBranch[];
+}
+
+export interface QueuedAsset {
+  id: string;
+  name: string;
+  filePath?: string;
+  bytesBase64?: string;
+  inspection: AssetInspection;
+  previewDataUrl: string | null;
+  lastExportSummary?: string;
+}
+
+export interface SavedRecipePreset {
+  id: string;
+  name: string;
+  description: string;
+  builtin?: boolean;
+  targetFormat: Format | null;
+  quality: number;
+  ops: Operation[];
+  fanout?: FanoutBranch[];
+}
+
+export interface WatchLogEntry {
+  id: string;
+  status: "ok" | "error";
+  input: string;
+  output: string | null;
+  detail: string;
+  elapsedMs: number | null;
+  timestamp: string;
+}
+
+export interface WatchStatus {
+  running: boolean;
+  watchDir: string | null;
+  outputDir: string | null;
+}
+
+export interface MacOsCapabilities {
+  isMacos: boolean;
+  hasSips: boolean;
+  hasAfconvert: boolean;
+  hasQlmanage: boolean;
+  hasShortcuts: boolean;
+  hasLaunchctl: boolean;
+  servicesDir: string | null;
+  launchAgentsDir: string | null;
+}
+
+export interface BundleReceiptFile {
+  path: string;
+  format: string;
+  input_bytes: number;
+  output_bytes: number;
+  sha256: string;
+}
+
+export interface BundleReceipt {
+  generator: string;
+  file_count: number;
+  total_input_bytes: number;
+  total_output_bytes: number;
+  files: BundleReceiptFile[];
+}
+
+export interface BundleZipResult {
+  zipBase64: string;
+  zipBytes: number;
+  receipt: BundleReceipt;
+}
+
+export interface ExplodeZipResult {
+  sourceFormat: Format;
+  zipBase64: string;
+  zipBytes: number;
+  receipt: BundleReceipt;
+}
+
+export interface ExportHistoryEntry {
+  id: string;
+  timestamp: string;
+  label: string;
+  kind: "single" | "zip";
+  fileName: string;
+  format: Format | "zip";
+  inputBytes: number;
+  outputBytes: number;
+  zipBase64?: string | null;
+  dataUrl?: string | null;
+  rawBase64?: string | null;
+  textSnippet?: string | null;
+  receipt?: BundleReceipt | null;
+}
+
+export interface CompiledRuleFanout {
+  ops: Operation[];
+  export: OutputSpec;
+}
+
+export interface CompiledRecipeRule {
+  name: string;
+  when: {
+    glob?: string | null;
+    formats?: Format[];
+    min_width?: number | null;
+    has_hidden_layers?: boolean | null;
+    has_animations?: boolean | null;
+  };
+  ops: Operation[];
+  export: OutputSpec;
+  exports?: CompiledRuleFanout[];
+}
+
+export interface CompiledIntent {
+  recipe: {
+    name: string;
+    description?: string | null;
+    rules: CompiledRecipeRule[];
+  };
+  summary: string;
+  yaml: string;
+}

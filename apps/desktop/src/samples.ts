@@ -1,0 +1,688 @@
+export interface SampleAsset {
+  id: string;
+  label: string;
+  name: string;
+  kindLabel: string;
+  bytesBase64: string;
+}
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  return bytesToBase64(bytes);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+const SAMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240">
+  <!-- Export² sample vector asset -->
+  <metadata>Export2 Demo Vector</metadata>
+  <g id="guides" data-name="guides">
+    <line x1="0" y1="120" x2="320" y2="120" stroke="#94a3b8" stroke-dasharray="4 4" stroke-width="1"/>
+    <line x1="160" y1="0" x2="160" y2="240" stroke="#94a3b8" stroke-dasharray="4 4" stroke-width="1"/>
+  </g>
+  <g id="hidden-draft" display="none">
+    <rect x="16" y="16" width="60" height="60" fill="#ff0000"/>
+  </g>
+  <g id="brand-mark">
+    <rect x="44" y="42" width="112" height="112" rx="22" fill="#e11d48"/>
+    <circle cx="206" cy="134" r="62" fill="#ff2424" fill-opacity="0.92"/>
+    <path d="M98 168 L174 68 L244 168 Z" fill="none" stroke="#111827" stroke-width="8" stroke-linejoin="round"/>
+  </g>
+</svg>`;
+
+const SAMPLE_LOTTIE = JSON.stringify(
+  {
+    v: "5.10.2",
+    fr: 60,
+    ip: 0,
+    op: 90,
+    w: 400,
+    h: 400,
+    meta: { g: "Export2 Studio Sample" },
+    layers: [
+      { ind: 1, ty: 4, nm: "WatermarkOverlay", hd: false, shapes: [] },
+      { ind: 2, ty: 4, nm: "HiddenNotes", hd: true, shapes: [] },
+      {
+        ind: 3,
+        ty: 4,
+        nm: "PulseRing",
+        hd: false,
+        shapes: [
+          { ty: "fl", nm: "CoreFill", c: { a: 0, k: [0.94, 0.14, 0.18, 1] } },
+          {
+            ty: "st",
+            nm: "OuterStroke",
+            c: {
+              a: 1,
+              k: [{ t: 0, s: [1, 0.08, 0.12, 1], e: [0.09, 0.09, 0.11, 1] }],
+            },
+          },
+        ],
+      },
+    ],
+  },
+  null,
+  2,
+);
+
+function buildSampleGlbBase64(): string {
+  // Real 3D Octahedron crystal (6 vertices, 8 triangles) for live GLB/OBJ/STL preview & export
+  const positions = new Float32Array([
+    0, 1.05, 0, // top
+    0.85, 0, 0, // +X
+    0, 0, 0.85, // +Z
+    -0.85, 0, 0, // -X
+    0, 0, -0.85, // -Z
+    0, -1.05, 0, // bottom
+  ]);
+  const indices = new Uint16Array([
+    0, 2, 1,
+    0, 3, 2,
+    0, 4, 3,
+    0, 1, 4,
+    5, 1, 2,
+    5, 2, 3,
+    5, 3, 4,
+    5, 4, 1,
+  ]);
+  const posBytes = new Uint8Array(positions.buffer.slice(0));
+  const idxBytes = new Uint8Array(indices.buffer.slice(0));
+  const idxOffset = posBytes.length; // 72 (4-byte aligned)
+  const rawLen = posBytes.length + idxBytes.length;
+  const binPad = (4 - (rawLen % 4)) % 4;
+  const bin = new Uint8Array(rawLen + binPad);
+  bin.set(posBytes, 0);
+  bin.set(idxBytes, idxOffset);
+
+  const root = {
+    asset: { version: "2.0", generator: "Export2 Sample Builder" },
+    extras: { pipeline: "draft" },
+    scene: 0,
+    scenes: [{ nodes: [0, 1] }],
+    nodes: [
+      { name: "HeroBadgeMesh", mesh: 0 },
+      { name: "HelperRig" },
+    ],
+    meshes: [
+      {
+        name: "BadgeCrystal",
+        primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }],
+      },
+    ],
+    materials: [
+      {
+        name: "SignalRed",
+        pbrMetallicRoughness: {
+          baseColorFactor: [0.92, 0.02, 0.04, 1.0],
+          metallicFactor: 0.15,
+          roughnessFactor: 0.45,
+        },
+      },
+    ],
+    animations: [{ name: "IdleSpin", channels: [], samplers: [] }],
+    buffers: [{ byteLength: rawLen }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes.length, target: 34962 },
+      { buffer: 0, byteOffset: idxOffset, byteLength: idxBytes.length, target: 34963 },
+    ],
+    accessors: [
+      {
+        bufferView: 0,
+        componentType: 5126,
+        count: 6,
+        type: "VEC3",
+        min: [-0.85, -1.05, -0.85],
+        max: [0.85, 1.05, 0.85],
+      },
+      {
+        bufferView: 1,
+        componentType: 5123,
+        count: 24,
+        type: "SCALAR",
+        min: [0],
+        max: [5],
+      },
+    ],
+  };
+
+  const jsonRaw = new TextEncoder().encode(JSON.stringify(root));
+  const jsonPad = (4 - (jsonRaw.length % 4)) % 4;
+  const jsonBytes = new Uint8Array(jsonRaw.length + jsonPad);
+  jsonBytes.set(jsonRaw);
+  jsonBytes.fill(0x20, jsonRaw.length);
+
+  const totalLen = 12 + 8 + jsonBytes.length + 8 + bin.length;
+  const out = new Uint8Array(totalLen);
+  const view = new DataView(out.buffer);
+  out.set([0x67, 0x6c, 0x54, 0x46], 0);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLen, true);
+  view.setUint32(12, jsonBytes.length, true);
+  view.setUint32(16, 0x4e4f534a, true);
+  out.set(jsonBytes, 20);
+  const binOff = 20 + jsonBytes.length;
+  view.setUint32(binOff, bin.length, true);
+  view.setUint32(binOff + 4, 0x004e4942, true);
+  out.set(bin, binOff + 8);
+  return bytesToBase64(out);
+}
+
+function buildSamplePngBase64(): string {
+  if (typeof document === "undefined") {
+    return "";
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+
+  // Leave a 28px transparent margin so Trim visibly crops!
+  ctx.fillStyle = "#dc2626";
+  ctx.beginPath();
+  ctx.roundRect(36, 36, 128, 128, 24);
+  ctx.fill();
+
+  // Warm shaded highlight inside red square
+  const grad = ctx.createLinearGradient(36, 36, 164, 164);
+  grad.addColorStop(0, "rgba(255, 160, 160, 0.35)");
+  grad.addColorStop(1, "rgba(120, 0, 16, 0.35)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.roundRect(36, 36, 128, 128, 24);
+  ctx.fill();
+
+  // Emerald circle accent that should remain untouched when recoloring red -> blue
+  ctx.fillStyle = "#16a34a";
+  ctx.beginPath();
+  ctx.arc(172, 168, 48, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp inner white ring
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(100, 100, 30, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const dataUrl = canvas.toDataURL("image/png");
+  const idx = dataUrl.indexOf(",");
+  return idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl;
+}
+
+function buildSampleHdrBase64(): string {
+  // Procedural 128x64 Radiance RGBE HDRI studio skybox with hot specular sun disc
+  const w = 128;
+  const h = 64;
+  const header = new TextEncoder().encode(`#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y ${h} +X ${w}\n`);
+  const body = new Uint8Array(w * h * 4);
+  let p = 0;
+  for (let y = 0; y < h; y++) {
+    const v = y / (h - 1);
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1);
+      // Warm sunset horizon -> deep studio zenith + bright HDR sun (values > 4.0)
+      const dx = (u - 0.68) * 2.0;
+      const dy = v - 0.34;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const sun = Math.max(0, 1 - dist / 0.16) ** 2 * 7.5;
+      const skyR = (0.14 + (1 - v) * 0.25 + Math.exp(-((v - 0.56) ** 2) * 32) * 1.4) + sun * 1.1;
+      const skyG = (0.22 + (1 - v) * 0.42 + Math.exp(-((v - 0.56) ** 2) * 32) * 0.65) + sun * 0.85;
+      const skyB = (0.48 + (1 - v) * 0.72 + Math.exp(-((v - 0.56) ** 2) * 32) * 0.25) + sun * 0.5;
+      const maxC = Math.max(skyR, skyG, skyB);
+      if (maxC < 1e-32) {
+        body[p++] = 0;
+        body[p++] = 0;
+        body[p++] = 0;
+        body[p++] = 0;
+      } else {
+        const exp = Math.floor(Math.log2(maxC)) + 1;
+        const scale = 256 / 2 ** exp;
+        body[p++] = Math.min(255, Math.max(0, Math.floor(skyR * scale)));
+        body[p++] = Math.min(255, Math.max(0, Math.floor(skyG * scale)));
+        body[p++] = Math.min(255, Math.max(0, Math.floor(skyB * scale)));
+        body[p++] = Math.min(255, Math.max(0, exp + 128));
+      }
+    }
+  }
+  const out = new Uint8Array(header.length + body.length);
+  out.set(header, 0);
+  out.set(body, header.length);
+  return bytesToBase64(out);
+}
+
+const SAMPLE_PLY = `ply
+format ascii 1.0
+comment Export2 Studio 3D Scan Pyramid
+element vertex 5
+property float x
+property float y
+property float z
+element face 6
+property list uchar int vertex_indices
+end_header
+0.0 1.2 0.0
+-0.9 0.0 -0.9
+0.9 0.0 -0.9
+0.9 0.0 0.9
+-0.9 0.0 0.9
+3 0 1 2
+3 0 2 3
+3 0 3 4
+3 0 4 1
+3 1 4 3
+3 1 3 2
+`;
+
+function buildSampleTtfBase64(): string {
+  // Minimal valid SFNT TrueType binary containing head, hhea, maxp, and name tables ("Export2 Display" / "Bold", 128 glyphs, 1000 upm)
+  const familyBytes = new TextEncoder().encode("Export2 Display");
+  const styleBytes = new TextEncoder().encode("Bold");
+
+  const head = new Uint8Array(54);
+  const headV = new DataView(head.buffer);
+  headV.setUint32(0, 0x00010000, false);
+  headV.setUint16(18, 1000, false); // unitsPerEm
+
+  const hhea = new Uint8Array(36);
+  const hheaV = new DataView(hhea.buffer);
+  hheaV.setUint32(0, 0x00010000, false);
+  hheaV.setInt16(4, 820, false); // ascent
+  hheaV.setInt16(6, -180, false); // descent
+
+  const maxp = new Uint8Array(6);
+  const maxpV = new DataView(maxp.buffer);
+  maxpV.setUint32(0, 0x00005000, false);
+  maxpV.setUint16(4, 128, false); // numGlyphs
+
+  const storageOff = 6 + 2 * 12;
+  const name = new Uint8Array(storageOff + familyBytes.length + styleBytes.length);
+  const nameV = new DataView(name.buffer);
+  nameV.setUint16(0, 0, false);
+  nameV.setUint16(2, 2, false); // count = 2
+  nameV.setUint16(4, storageOff, false);
+  // Record 0: Macintosh Roman family (nameID = 1)
+  nameV.setUint16(6, 1, false);
+  nameV.setUint16(12, 1, false);
+  nameV.setUint16(14, familyBytes.length, false);
+  nameV.setUint16(16, 0, false);
+  // Record 1: Macintosh Roman style (nameID = 2)
+  nameV.setUint16(18, 1, false);
+  nameV.setUint16(24, 2, false);
+  nameV.setUint16(26, styleBytes.length, false);
+  nameV.setUint16(28, familyBytes.length, false);
+  name.set(familyBytes, storageOff);
+  name.set(styleBytes, storageOff + familyBytes.length);
+
+  const tables: [string, Uint8Array][] = [
+    ["head", head],
+    ["hhea", hhea],
+    ["maxp", maxp],
+    ["name", name],
+  ];
+  const headerLen = 12 + tables.length * 16;
+  let total = headerLen;
+  for (const [, data] of tables) total += (data.length + 3) & ~3;
+  const out = new Uint8Array(total);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, 0x00010000, false);
+  v.setUint16(4, tables.length, false);
+  v.setUint16(6, 64, false);
+  v.setUint16(8, 2, false);
+  v.setUint16(10, 0, false);
+
+  let dataCursor = headerLen;
+  tables.forEach(([tag, data], i) => {
+    const rec = 12 + i * 16;
+    for (let k = 0; k < 4; k++) out[rec + k] = tag.charCodeAt(k);
+    v.setUint32(rec + 8, dataCursor, false);
+    v.setUint32(rec + 12, data.length, false);
+    out.set(data, dataCursor);
+    dataCursor += (data.length + 3) & ~3;
+  });
+  return bytesToBase64(out);
+}
+
+function buildSampleWavBase64(): string {
+  // Real 0.65s 16-bit PCM mono 22050 Hz synth chord (C4 + E4 + G4 + C5 with soft ADSR envelope)
+  const sr = 22050;
+  const frames = Math.round(sr * 0.65);
+  const dataLen = frames * 2;
+  const buf = new Uint8Array(44 + dataLen);
+  const v = new DataView(buf.buffer);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) buf[off + i] = s.charCodeAt(i);
+  };
+  writeStr(0, "RIFF");
+  v.setUint32(4, 36 + dataLen, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, sr, true);
+  v.setUint32(28, sr * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  writeStr(36, "data");
+  v.setUint32(40, dataLen, true);
+
+  const freqs = [261.63, 329.63, 392.0, 523.25];
+  for (let i = 0; i < frames; i++) {
+    const t = i / sr;
+    const env = Math.min(1, t / 0.04) * Math.exp(-t * 2.4);
+    let sample = 0;
+    for (const f of freqs) sample += Math.sin(2 * Math.PI * f * t);
+    const val = Math.max(-1, Math.min(1, (sample / freqs.length) * env * 0.85));
+    v.setInt16(44 + i * 2, Math.round(val * 32767), true);
+  }
+  return bytesToBase64(buf);
+}
+
+function buildSampleAseBase64(): string {
+  // Real Adobe Swatch Exchange (.ase) binary with 5 studio brand swatches
+  const swatches: [string, number, number, number][] = [
+    ["Signal Red", 0.882, 0.114, 0.282],
+    ["Studio Blue", 0.145, 0.388, 0.922],
+    ["Amber Glow", 0.961, 0.62, 0.043],
+    ["Mint Leaf", 0.063, 0.725, 0.506],
+    ["Obsidian Ink", 0.059, 0.09, 0.165],
+  ];
+  const chunks: number[] = [];
+  const pushU16 = (n: number) => chunks.push((n >> 8) & 0xff, n & 0xff);
+  const pushU32 = (n: number) =>
+    chunks.push((n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
+  const pushF32 = (f: number) => {
+    const tmp = new ArrayBuffer(4);
+    new DataView(tmp).setFloat32(0, f, false);
+    const b = new Uint8Array(tmp);
+    chunks.push(b[0], b[1], b[2], b[3]);
+  };
+  // Header: "ASEF", version 1.0, block count
+  chunks.push(0x41, 0x53, 0x45, 0x46);
+  pushU16(1);
+  pushU16(0);
+  pushU32(swatches.length);
+  for (const [label, r, g, b] of swatches) {
+    const block: number[] = [];
+    const nameLen = label.length + 1;
+    block.push((nameLen >> 8) & 0xff, nameLen & 0xff);
+    for (let i = 0; i < label.length; i++) {
+      const code = label.charCodeAt(i);
+      block.push((code >> 8) & 0xff, code & 0xff);
+    }
+    block.push(0, 0);
+    // "RGB " color model
+    block.push(0x52, 0x47, 0x42, 0x20);
+    const pushBlockF32 = (f: number) => {
+      const tmp = new ArrayBuffer(4);
+      new DataView(tmp).setFloat32(0, f, false);
+      const bytes = new Uint8Array(tmp);
+      block.push(bytes[0], bytes[1], bytes[2], bytes[3]);
+    };
+    pushBlockF32(r);
+    pushBlockF32(g);
+    pushBlockF32(b);
+    block.push(0, 0); // Global color type
+    pushU16(0x0001);
+    pushU32(block.length);
+    for (const byte of block) chunks.push(byte);
+  }
+  void pushF32;
+  return bytesToBase64(new Uint8Array(chunks));
+}
+
+function buildSamplePcdText(): string {
+  const pts: string[] = [];
+  const rings = 6;
+  const segs = 10;
+  for (let r = 0; r < rings; r++) {
+    const phi = (r / (rings - 1)) * (Math.PI * 0.48);
+    const y = Math.cos(phi);
+    const rad = Math.sin(phi);
+    for (let s = 0; s < segs; s++) {
+      const theta = (s / segs) * Math.PI * 2;
+      const x = Math.cos(theta) * rad;
+      const z = Math.sin(theta) * rad;
+      pts.push(`${x.toFixed(4)} ${y.toFixed(4)} ${z.toFixed(4)}`);
+    }
+  }
+  return [
+    "# .PCD v0.7 - Export2 LiDAR Hemisphere",
+    "VERSION 0.7",
+    "FIELDS x y z",
+    "SIZE 4 4 4",
+    "TYPE F F F",
+    "COUNT 1 1 1",
+    `WIDTH ${pts.length}`,
+    "HEIGHT 1",
+    `POINTS ${pts.length}`,
+    "DATA ascii",
+    ...pts,
+    "",
+  ].join("\n");
+}
+
+function buildSampleFitsBase64(): string {
+  // Real 2880-byte FITS header + 64x64 16-bit big-endian synthetic nebula + starfield
+  const w = 64;
+  const h = 64;
+  const padCard = (k: string, v: string) => `${k.padEnd(8, " ")}= ${v}`.padEnd(80, " ");
+  const cards = [
+    padCard("SIMPLE", "                   T"),
+    padCard("BITPIX", "                  16"),
+    padCard("NAXIS", "                   2"),
+    padCard("NAXIS1", `                  ${w}`),
+    padCard("NAXIS2", `                  ${h}`),
+    padCard("BZERO", "               32768"),
+    padCard("BSCALE", "                   1"),
+    "END".padEnd(80, " "),
+  ].join("");
+  const header = new Uint8Array(2880);
+  header.fill(0x20);
+  header.set(new TextEncoder().encode(cards), 0);
+
+  const rawDataBytes = w * h * 2;
+  const paddedDataLen = Math.ceil(rawDataBytes / 2880) * 2880;
+  const data = new Uint8Array(paddedDataLen);
+  const dv = new DataView(data.buffer);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = (x - w * 0.5) / (w * 0.5);
+      const dy = (y - h * 0.5) / (h * 0.5);
+      const r2 = dx * dx + dy * dy;
+      const nebula = Math.exp(-r2 * 4.5) * 42000 + Math.exp(-((dx + 0.35) ** 2 + (dy - 0.25) ** 2) * 18) * 18000;
+      const star = (x * 37 + y * 91) % 137 === 0 ? 58000 : 0;
+      const u16 = Math.max(0, Math.min(65535, Math.round(1200 + nebula + star)));
+      dv.setInt16((y * w + x) * 2, u16 - 32768, false);
+    }
+  }
+  const out = new Uint8Array(header.length + data.length);
+  out.set(header, 0);
+  out.set(data, header.length);
+  return bytesToBase64(out);
+}
+
+function buildSampleMidiBase64(): string {
+  // Real Standard MIDI File (C-major synth arpeggio: C4, E4, G4, C5, G4, E4)
+  const notes = [60, 64, 67, 72, 67, 64, 60];
+  const track: number[] = [];
+  for (const n of notes) {
+    track.push(0x00, 0x90, n, 100);
+    track.push(0x78, 0x80, n, 64);
+  }
+  track.push(0x00, 0xff, 0x2f, 0x00);
+  const out = new Uint8Array(22 + track.length);
+  const v = new DataView(out.buffer);
+  out.set([0x4d, 0x54, 0x68, 0x64], 0); // MThd
+  v.setUint32(4, 6, false);
+  v.setUint16(8, 0, false);
+  v.setUint16(10, 1, false);
+  v.setUint16(12, 480, false);
+  out.set([0x4d, 0x54, 0x72, 0x6b], 14); // MTrk
+  v.setUint32(18, track.length, false);
+  out.set(track, 22);
+  return bytesToBase64(out);
+}
+
+function buildSampleCafBase64(): string {
+  // Real Apple Core Audio Format (.caf) 0.45s 16-bit BE PCM chime
+  const sr = 22050;
+  const frames = Math.round(sr * 0.45);
+  const pcmBytes = frames * 2;
+  const out = new Uint8Array(8 + 44 + 16 + pcmBytes);
+  const v = new DataView(out.buffer);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) out[off + i] = s.charCodeAt(i);
+  };
+  writeStr(0, "caff");
+  v.setUint16(4, 1, false);
+  v.setUint16(6, 0, false);
+  writeStr(8, "desc");
+  v.setBigInt64(12, BigInt(32), false);
+  v.setFloat64(20, sr, false);
+  writeStr(28, "lpcm");
+  v.setUint32(32, 0, false);
+  v.setUint32(36, 2, false);
+  v.setUint32(40, 1, false);
+  v.setUint32(44, 1, false);
+  v.setUint32(48, 16, false);
+  writeStr(52, "data");
+  v.setBigInt64(56, BigInt(4 + pcmBytes), false);
+  v.setUint32(64, 0, false);
+  for (let i = 0; i < frames; i++) {
+    const t = i / sr;
+    const env = Math.min(1, t / 0.015) * Math.exp(-t * 5.2);
+    const val = (Math.sin(2 * Math.PI * 523.25 * t) * 0.6 + Math.sin(2 * Math.PI * 783.99 * t) * 0.4) * env;
+    v.setInt16(68 + i * 2, Math.round(val * 30000), false);
+  }
+  return bytesToBase64(out);
+}
+
+const SAMPLE_XBM = `#define cursor_width 16
+#define cursor_height 16
+static unsigned char cursor_bits[] = {
+  0x03, 0x00, 0x07, 0x00, 0x0f, 0x00, 0x1f, 0x00,
+  0x3f, 0x00, 0x7f, 0x00, 0xff, 0x00, 0xff, 0x01,
+  0xff, 0x03, 0xff, 0x07, 0x7f, 0x00, 0x77, 0x00,
+  0xe3, 0x00, 0xe0, 0x00, 0xc0, 0x01, 0x80, 0x01
+};
+`;
+
+let cachedSamples: SampleAsset[] | null = null;
+
+export function getSampleAssets(): SampleAsset[] {
+  if (cachedSamples) return cachedSamples;
+  const pngB64 = buildSamplePngBase64();
+  cachedSamples = [
+    {
+      id: "sample-svg",
+      label: "Mark SVG",
+      name: "brand-mark.svg",
+      kindLabel: "SVG · 3 layers",
+      bytesBase64: utf8ToBase64(SAMPLE_SVG),
+    },
+    ...(pngB64
+      ? [
+          {
+            id: "sample-png",
+            label: "Badge PNG",
+            name: "product-badge.png",
+            kindLabel: "PNG · 256×256",
+            bytesBase64: pngB64,
+          },
+        ]
+      : []),
+    {
+      id: "sample-lottie",
+      label: "Lottie",
+      name: "pulse-ring.json",
+      kindLabel: "Lottie · 60 fps",
+      bytesBase64: utf8ToBase64(SAMPLE_LOTTIE),
+    },
+    {
+      id: "sample-glb",
+      label: "Hero GLB",
+      name: "hero-badge.glb",
+      kindLabel: "GLB · 3D mesh",
+      bytesBase64: buildSampleGlbBase64(),
+    },
+    {
+      id: "sample-wav",
+      label: "Synth WAV",
+      name: "synth-chord.wav",
+      kindLabel: "WAV · 0.65s PCM",
+      bytesBase64: buildSampleWavBase64(),
+    },
+    {
+      id: "sample-caf",
+      label: "Apple CAF",
+      name: "chime.caf",
+      kindLabel: "CAF · Core Audio",
+      bytesBase64: buildSampleCafBase64(),
+    },
+    {
+      id: "sample-midi",
+      label: "MIDI Synth",
+      name: "melody.mid",
+      kindLabel: "MID · 7 notes",
+      bytesBase64: buildSampleMidiBase64(),
+    },
+    {
+      id: "sample-ase",
+      label: "Palette ASE",
+      name: "studio-palette.ase",
+      kindLabel: "ASE · 5 swatches",
+      bytesBase64: buildSampleAseBase64(),
+    },
+    {
+      id: "sample-pcd",
+      label: "LiDAR PCD",
+      name: "lidar-dome.pcd",
+      kindLabel: "PCD · 60 pts",
+      bytesBase64: utf8ToBase64(buildSamplePcdText()),
+    },
+    {
+      id: "sample-fits",
+      label: "Astro FITS",
+      name: "nebula-16bit.fits",
+      kindLabel: "FITS · 16-bit",
+      bytesBase64: buildSampleFitsBase64(),
+    },
+    {
+      id: "sample-xbm",
+      label: "Cursor XBM",
+      name: "cursor.xbm",
+      kindLabel: "XBM · 16×16 1-bit",
+      bytesBase64: utf8ToBase64(SAMPLE_XBM),
+    },
+    {
+      id: "sample-hdr",
+      label: "Skybox HDR",
+      name: "studio-skybox.hdr",
+      kindLabel: "HDR · 32-bit",
+      bytesBase64: buildSampleHdrBase64(),
+    },
+    {
+      id: "sample-ply",
+      label: "Scan PLY",
+      name: "pyramid-scan.ply",
+      kindLabel: "PLY · 3D scan",
+      bytesBase64: utf8ToBase64(SAMPLE_PLY),
+    },
+    {
+      id: "sample-ttf",
+      label: "Font TTF",
+      name: "export2-display.ttf",
+      kindLabel: "TTF · 128 glyphs",
+      bytesBase64: buildSampleTtfBase64(),
+    },
+  ];
+  return cachedSamples;
+}

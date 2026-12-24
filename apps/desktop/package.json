@@ -1,0 +1,33 @@
+{
+  "name": "export2-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": "https://github.com/wrong-nebula/export2",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "test:pbt": "bun test --timeout 30000 tests/*.pbt.test.ts",
+    "test:tear": "tear test tests/pipeline.tear.ts tests/engine-hunt.tear.ts --runs 100"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0",
+    "@tauri-apps/plugin-dialog": "^2.2.0",
+    "hullyeah-3d": "^0.4.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "sculta-3d": "^0.4.7"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "^0.4.0",
+    "@tauri-apps/cli": "^2.2.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}

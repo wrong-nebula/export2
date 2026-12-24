@@ -1,0 +1,18 @@
+[package]
+name = "export2-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Zero-import WebAssembly core engine for Export² (inspect, transform, convert, diff, combine)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64.workspace = true
+export2-core = { path = "../export2-core", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]

@@ -1,0 +1,627 @@
+//! Deterministic plain-English recipe compiler (`export2 make "..."` and `⌘K` Command Palette).
+//!
+//! Compiles natural-language creative automation instructions into a validated, inspectable
+//! Export² [`Recipe`] with zero network calls or non-deterministic LLM drift.
+
+use crate::color::Rgba;
+use crate::format::Format;
+use crate::recipe::{
+    Anchor, AspectFrameMode, ChannelPackMode, DitherMode, FanoutTarget, LayerTarget, MatchFilter,
+    Operation, OutputSpec, Recipe, ResizeMode, Rule, TonemapMode,
+};
+
+/// Result of compiling a plain-English automation goal into an Export² recipe.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompiledIntent {
+    /// Validated deterministic recipe.
+    pub recipe: Recipe,
+    /// Human-readable summary of what was parsed.
+    pub summary: String,
+    /// Generated YAML representation.
+    pub yaml: String,
+}
+
+/// Compiles a plain-English prompt (e.g. `"make all PNGs 1:1 smart-crop WebP under 150KB with Kodak 2383"`)
+/// into a validated Export² [`Recipe`].
+#[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single readable deterministic intent parser covering formats, triggers, ops, and fan-out"
+)]
+pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
+    let trimmed = prompt.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let mut ops = Vec::new();
+    let mut when = MatchFilter::default();
+
+    // 1. Source format hints
+    for (kw, fmt) in [
+        ("png", Format::Png),
+        ("jpg", Format::Jpeg),
+        ("jpeg", Format::Jpeg),
+        ("psd", Format::Psd),
+        ("svg", Format::Svg),
+        ("lottie", Format::Lottie),
+        ("glb", Format::Glb),
+        ("gltf", Format::Gltf),
+        ("tiff", Format::Tiff),
+        ("tga", Format::Tga),
+    ] {
+        if has_source_hint(&lower, kw) && !when.formats.contains(&fmt) {
+            when.formats.push(fmt);
+        }
+    }
+
+    // 2. Target format detection
+    let target_format = detect_target_format(&lower);
+
+    // 3. Metadata triggers
+    if lower.contains("if hidden") || lower.contains("with hidden") {
+        when.has_hidden_layers = Some(true);
+    }
+    if lower.contains("wide") || lower.contains("> 1024") || lower.contains("over 1024") {
+        when.min_width = Some(1024);
+    }
+
+    // 4. Structural operations
+    if lower.contains("hidden") && (lower.contains("strip") || lower.contains("remove") || lower.contains("clean")) {
+        ops.push(Operation::StripLayers {
+            target: LayerTarget::Hidden,
+        });
+    } else if lower.contains("all layers") || lower.contains("remove layers") {
+        ops.push(Operation::StripLayers {
+            target: LayerTarget::All,
+        });
+    }
+    if lower.contains("flatten") {
+        ops.push(Operation::Flatten);
+    }
+    if lower.contains("no anim") || lower.contains("strip anim") || lower.contains("freeze") {
+        ops.push(Operation::StripAnimations { pattern: None });
+    }
+
+    // 5. Background removal & trim
+    if lower.contains("transparent")
+        || lower.contains("remove bg")
+        || lower.contains("remove background")
+        || lower.contains("cutout")
+        || lower.contains("no background")
+    {
+        ops.push(Operation::RemoveBg {
+            tolerance: 36,
+            feather: 14,
+            background: None,
+        });
+    }
+    if lower.contains("trim") || lower.contains("autocrop") {
+        ops.push(Operation::Trim { tolerance: 0 });
+    }
+
+    // 6. Color operations (recolor, duotone, grayscale, invert, 3D LUT, grade)
+    if let Some((from, to)) = parse_recolor_phrase(&lower) {
+        ops.push(Operation::Recolor {
+            from,
+            to,
+            tolerance: 0.28,
+            target_name: None,
+        });
+    }
+    if lower.contains("grayscale") || lower.contains("black and white") || lower.contains("monochrome") {
+        ops.push(Operation::Grayscale);
+    }
+    if lower.contains("invert") {
+        ops.push(Operation::Invert);
+    }
+    if lower.contains("duotone") {
+        ops.push(Operation::Duotone {
+            shadow: Rgba::rgb(30, 27, 75),
+            highlight: Rgba::rgb(56, 189, 248),
+        });
+    }
+    if let Some(preset) = detect_lut_preset(&lower) {
+        ops.push(Operation::Lut3d {
+            preset: preset.to_owned(),
+            cube_data: None,
+            intensity: 0.85,
+        });
+    }
+    if lower.contains("bright") || lower.contains("contrast") || lower.contains("blur") || lower.contains("vibrant") {
+        ops.push(Operation::AdjustColor {
+            brightness: if lower.contains("bright") { 0.12 } else { 0.0 },
+            contrast: if lower.contains("contrast") { 0.18 } else { 0.0 },
+            saturation: if lower.contains("vibrant") { 0.25 } else { 0.0 },
+            hue_rotate: 0.0,
+            blur: if lower.contains("blur") && !lower.contains("blur fill") && !lower.contains("blur-fill") {
+                3.0
+            } else {
+                0.0
+            },
+        });
+    }
+
+    // 7. Aspect framing & resize & pad
+    if let Some((rw, rh, width)) = detect_aspect_ratio(&lower) {
+        let mode = if lower.contains("smart") {
+            AspectFrameMode::SmartCrop
+        } else if lower.contains("blur") {
+            AspectFrameMode::BlurFill
+        } else if lower.contains("solid") {
+            AspectFrameMode::SolidFill
+        } else {
+            AspectFrameMode::SmartCrop
+        };
+        ops.push(Operation::AspectFrame {
+            ratio_w: rw,
+            ratio_h: rh,
+            width,
+            mode,
+            background: None,
+        });
+    } else if let Some(px) = extract_number_with_suffix(&lower, "px") {
+        if lower.contains("pad") || lower.contains("square") {
+            ops.push(Operation::Pad {
+                width: px.clamp(32, 4096),
+                height: px.clamp(32, 4096),
+                background: Some(Rgba::rgb(255, 255, 255)),
+                margin: (px / 14).max(8),
+            });
+        } else {
+            ops.push(Operation::Resize {
+                width: Some(px.clamp(16, 8192)),
+                height: None,
+                mode: ResizeMode::Fit,
+            });
+        }
+    }
+
+    // 8. Stamp watermark
+    if lower.contains("stamp") || lower.contains("watermark") || lower.contains("proof") {
+        ops.push(Operation::Stamp {
+            text: "PROOF {width}x{height}".to_owned(),
+            anchor: Anchor::BottomRight,
+            color: Rgba::rgb(255, 255, 255),
+            opacity: 0.9,
+            scale: 2,
+        });
+    }
+
+    // 8b. Pro shader / PBR / creative ops
+    if lower.contains("tonemap") || lower.contains("aces") || lower.contains("agx") {
+        let mode = if lower.contains("agx") {
+            TonemapMode::Agx
+        } else if lower.contains("reinhard") {
+            TonemapMode::Reinhard
+        } else {
+            TonemapMode::Aces
+        };
+        ops.push(Operation::Tonemap {
+            mode,
+            exposure: 0.0,
+        });
+    }
+    if lower.contains("normal map") || lower.contains("normal-map") || lower.contains("bump") {
+        ops.push(Operation::NormalMap {
+            strength: 2.5,
+            invert_y: lower.contains("directx") || lower.contains("dx"),
+        });
+    }
+    if lower.contains("orm") || lower.contains("channel pack") || lower.contains("channel-pack") {
+        ops.push(Operation::ChannelPack {
+            mode: if lower.contains("hdrp") {
+                ChannelPackMode::MaskHdrp
+            } else {
+                ChannelPackMode::Orm
+            },
+        });
+    }
+    if lower.contains("seamless") || lower.contains("tileable") {
+        ops.push(Operation::TileSeamless { blend_pct: 0.2 });
+    }
+    if lower.contains("dither") || lower.contains("gameboy") || lower.contains("1-bit") {
+        let mode = if lower.contains("gameboy") {
+            DitherMode::Gameboy
+        } else if lower.contains("bayer") {
+            DitherMode::Bayer4
+        } else if lower.contains("1-bit") || lower.contains("mono") {
+            DitherMode::Mono
+        } else {
+            DitherMode::FloydSteinberg
+        };
+        ops.push(Operation::Dither { mode, colors: 4 });
+    }
+    if lower.contains("pixelate") || lower.contains("pixel art") {
+        ops.push(Operation::Pixelate { block_size: 8 });
+    }
+    if lower.contains("halftone") {
+        ops.push(Operation::Halftone { cell_size: 8 });
+    }
+    if lower.contains("qr") {
+        ops.push(Operation::QrStamp {
+            data: "https://export2.dev".to_owned(),
+            anchor: Anchor::BottomRight,
+            scale: 0.18,
+        });
+    }
+    if lower.contains("lift subject") || lower.contains("vision cutout") || lower.contains("subject cutout") {
+        ops.push(Operation::VisionCutout);
+    }
+    if lower.contains("redact") || lower.contains("blur faces") || lower.contains("hide faces") {
+        ops.push(Operation::VisionRedact {
+            faces: true,
+            text: lower.contains("text") || lower.contains("redact"),
+            blur_radius: 14.0,
+        });
+    }
+    if lower.contains("deskew") || lower.contains("rectify document") {
+        ops.push(Operation::VisionDeskew);
+    }
+
+    // 8c. Audio DSP ops
+    if lower.contains("normalize audio") || lower.contains("loudness") {
+        ops.push(Operation::AudioNormalize { target_db: -1.0 });
+    }
+    if lower.contains("reverse audio") || lower.contains("backwards") {
+        ops.push(Operation::AudioReverse);
+    }
+    if lower.contains("mono") && (lower.contains("wav") || lower.contains("audio") || lower.contains("aiff")) {
+        ops.push(Operation::AudioMono);
+    }
+    if lower.contains("fade") {
+        ops.push(Operation::AudioFade {
+            fade_in_secs: 0.15,
+            fade_out_secs: 0.2,
+        });
+    }
+
+    // 9. 3D ops
+    if lower.contains("center") || lower.contains("ground") || lower.contains("normalize") {
+        ops.push(Operation::Center3d {
+            ground_y: true,
+            normalize_unit: true,
+        });
+    }
+    if lower.contains("decimate") || lower.contains("low poly") || lower.contains("simplify") {
+        ops.push(Operation::Decimate3d {
+            ratio: 0.5,
+            max_texture_size: Some(1024),
+        });
+    }
+
+    // 10. Metadata, optimize, & target KB size
+    if lower.contains("strip metadata") || lower.contains("exif") {
+        ops.push(Operation::StripMetadata);
+    }
+    if lower.contains("optimize") || lower.contains("compact") || lower.contains("minify") {
+        ops.push(Operation::Optimize);
+    }
+    if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
+        ops.push(Operation::TargetSize {
+            max_kb: kb.max(1),
+            min_quality: 35,
+        });
+    }
+
+    // 11. Multi-output fan-out detection
+    let mut exports = Vec::new();
+    let wants_favicon = lower.contains("favicon") || lower.contains("ico");
+    let wants_icns = lower.contains("icns") || lower.contains("macos icon");
+    let wants_2x = lower.contains("@2x") || lower.contains("retina");
+    let wants_thumb = lower.contains("thumb");
+    if (wants_favicon || wants_icns || wants_2x || wants_thumb)
+        && target_format.is_some()
+    {
+        let primary = target_format.unwrap_or(Format::Webp);
+        exports.push(FanoutTarget {
+            ops: Vec::new(),
+            export: OutputSpec {
+                format: Some(primary),
+                filename: Some("{stem}.{ext}".to_owned()),
+                subdir: None,
+                quality: Some(88),
+            },
+        });
+        if wants_2x {
+            exports.push(FanoutTarget {
+                ops: vec![Operation::Resize {
+                    width: Some(1024),
+                    height: None,
+                    mode: ResizeMode::Fit,
+                }],
+                export: OutputSpec {
+                    format: Some(primary),
+                    filename: Some("{stem}@2x.{ext}".to_owned()),
+                    subdir: None,
+                    quality: Some(88),
+                },
+            });
+        }
+        if wants_thumb {
+            exports.push(FanoutTarget {
+                ops: vec![Operation::Resize {
+                    width: Some(512),
+                    height: None,
+                    mode: ResizeMode::Fit,
+                }],
+                export: OutputSpec {
+                    format: Some(Format::Png),
+                    filename: Some("{stem}-thumb.{ext}".to_owned()),
+                    subdir: None,
+                    quality: None,
+                },
+            });
+        }
+        if wants_favicon && primary != Format::Ico {
+            exports.push(FanoutTarget {
+                ops: Vec::new(),
+                export: OutputSpec {
+                    format: Some(Format::Ico),
+                    filename: Some("{stem}-favicon.ico".to_owned()),
+                    subdir: None,
+                    quality: None,
+                },
+            });
+        }
+        if wants_icns && primary != Format::Icns {
+            exports.push(FanoutTarget {
+                ops: Vec::new(),
+                export: OutputSpec {
+                    format: Some(Format::Icns),
+                    filename: Some("{stem}-app.icns".to_owned()),
+                    subdir: None,
+                    quality: None,
+                },
+            });
+        }
+    }
+
+    let primary_export = OutputSpec {
+        format: target_format,
+        filename: None,
+        subdir: None,
+        quality: Some(88),
+    };
+
+    let rule_name = if trimmed.is_empty() {
+        "Compiled Rule".to_owned()
+    } else {
+        trimmed.chars().take(52).collect()
+    };
+
+    let recipe = Recipe {
+        name: "Export² Compiled Recipe".to_owned(),
+        description: Some(format!("Compiled from prompt: {trimmed}")),
+        vars: std::collections::BTreeMap::new(),
+        rules: vec![Rule {
+            name: rule_name,
+            when,
+            ops: ops.clone(),
+            export: primary_export,
+            exports: exports.clone(),
+        }],
+    };
+    let yaml = recipe.to_yaml_string().unwrap_or_default();
+    let out_label = target_format.map_or_else(|| "auto".to_owned(), |f| f.to_string().to_uppercase());
+    let summary = format!(
+        "{} ops -> {}{}",
+        ops.len(),
+        out_label,
+        if exports.len() > 1 {
+            format!(" (+{} fan-out outputs)", exports.len() - 1)
+        } else {
+            String::new()
+        }
+    );
+    CompiledIntent {
+        recipe,
+        summary,
+        yaml,
+    }
+}
+
+fn has_source_hint(lower: &str, ext: &str) -> bool {
+    lower.contains(&format!("all {ext}"))
+        || lower.contains(&format!("every {ext}"))
+        || lower.contains(&format!("{ext}s "))
+        || lower.contains(&format!("from {ext}"))
+        || lower.contains(&format!(".{ext}"))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "single keyword-to-Format lookup table covering all 83 pure-Rust formats"
+)]
+fn detect_target_format(lower: &str) -> Option<Format> {
+    let pairs: &[(&str, Format)] = &[
+        ("heic", Format::Heic),
+        ("heif", Format::Heic),
+        ("jp2", Format::Jp2),
+        ("farbfeld", Format::Ff),
+        ("pgm", Format::Pgm),
+        ("pbm", Format::Pbm),
+        ("xbm", Format::Xbm),
+        ("xpm", Format::Xpm),
+        ("sgi", Format::Sgi),
+        ("cur", Format::Cur),
+        ("cursor", Format::Cur),
+        ("caf", Format::Caf),
+        ("flac", Format::Flac),
+        ("midi", Format::Midi),
+        ("m4a", Format::M4a),
+        ("woff", Format::Woff),
+        ("vue", Format::Vue),
+        ("svelte", Format::Svelte),
+        ("hpgl", Format::Hpgl),
+        ("plotter", Format::Hpgl),
+        ("plist", Format::Plist),
+        ("xcassets", Format::Xcassets),
+        ("xcode", Format::Xcassets),
+        ("geojson", Format::Geojson),
+        ("glsl", Format::Glsl),
+        ("shader", Format::Glsl),
+        ("datauri", Format::DataUri),
+        ("wav", Format::Wav),
+        ("aiff", Format::Aiff),
+        ("gcode", Format::Gcode),
+        ("g-code", Format::Gcode),
+        ("collada", Format::Dae),
+        ("dae", Format::Dae),
+        ("x3d", Format::X3d),
+        ("vrml", Format::Wrl),
+        ("wrl", Format::Wrl),
+        ("pcd", Format::Pcd),
+        ("xyz", Format::Xyz),
+        ("exr", Format::Exr),
+        ("fits", Format::Fits),
+        ("pcx", Format::Pcx),
+        ("ase", Format::Ase),
+        ("gpl", Format::Gpl),
+        ("aco", Format::Aco),
+        ("cube", Format::Cube),
+        ("smil", Format::Smil),
+        ("html", Format::Html),
+        ("ansi", Format::Ansi),
+        ("ascii", Format::Ascii),
+        ("waveform", Format::Svg),
+        ("spectrogram", Format::Png),
+        ("usdz", Format::Usdz),
+        ("ply", Format::Ply),
+        ("off", Format::Off),
+        ("fbx", Format::Fbx),
+        ("mjcf", Format::Mjcf),
+        ("scad", Format::Scad),
+        ("ktx2", Format::Ktx2),
+        ("dds", Format::Dds),
+        ("hdr", Format::Hdr),
+        ("qoi", Format::Qoi),
+        ("bmp", Format::Bmp),
+        ("ppm", Format::Ppm),
+        ("apng", Format::Apng),
+        ("eps", Format::Eps),
+        ("tsx", Format::Tsx),
+        ("react", Format::Tsx),
+        ("vectordrawable", Format::VectorDrawable),
+        ("android", Format::VectorDrawable),
+        ("swiftui", Format::SwiftUi),
+        ("swift", Format::SwiftUi),
+        ("tokens", Format::Tokens),
+        ("css", Format::Css),
+        ("dotlottie", Format::DotLottie),
+        ("webp", Format::Webp),
+        ("icns", Format::Icns),
+        ("favicon", Format::Ico),
+        ("ico", Format::Ico),
+        ("pdf", Format::Pdf),
+        ("tiff", Format::Tiff),
+        ("tga", Format::Tga),
+        ("gif", Format::Gif),
+        ("jpeg", Format::Jpeg),
+        ("jpg", Format::Jpeg),
+        ("stl", Format::Stl),
+        ("obj", Format::Obj),
+        ("glb", Format::Glb),
+        ("extrude", Format::Glb),
+        ("3d", Format::Glb),
+        ("svg", Format::Svg),
+        ("png", Format::Png),
+    ];
+    for &(kw, fmt) in pairs {
+        if lower.contains(&format!("to {kw}"))
+            || lower.contains(&format!("as {kw}"))
+            || lower.contains(&format!("into {kw}"))
+            || lower.contains(&format!("-> {kw}"))
+        {
+            return Some(fmt);
+        }
+    }
+    for &(kw, fmt) in pairs {
+        if lower.contains(kw) && !has_source_hint(lower, kw) {
+            return Some(fmt);
+        }
+    }
+    None
+}
+
+fn detect_lut_preset(lower: &str) -> Option<&'static str> {
+    if lower.contains("kodak") || lower.contains("2383") {
+        return Some("kodak-2383");
+    }
+    if lower.contains("fuji") || lower.contains("velvia") {
+        return Some("fuji-velvia");
+    }
+    if lower.contains("bleach") {
+        return Some("bleach-bypass");
+    }
+    if lower.contains("warm film") || lower.contains("analog") || lower.contains("lut") {
+        return Some("warm-film");
+    }
+    None
+}
+
+fn detect_aspect_ratio(lower: &str) -> Option<(u32, u32, u32)> {
+    if lower.contains("16:9") || lower.contains("youtube") || lower.contains("widescreen") {
+        return Some((16, 9, 1280));
+    }
+    if lower.contains("9:16") || lower.contains("story") || lower.contains("reel") || lower.contains("tiktok") {
+        return Some((9, 16, 720));
+    }
+    if lower.contains("4:5") || lower.contains("instagram") {
+        return Some((4, 5, 1080));
+    }
+    if lower.contains("1:1") || lower.contains("square") {
+        return Some((1, 1, 1024));
+    }
+    if lower.contains("og ") || lower.contains("open graph") || lower.contains("1200x630") {
+        return Some((1200, 630, 1200));
+    }
+    None
+}
+
+fn extract_number_with_suffix(lower: &str, suffix: &str) -> Option<u32> {
+    for token in lower.split(|c: char| !(c.is_ascii_alphanumeric())) {
+        if let Some(num) = token.strip_suffix(suffix)
+            && !num.is_empty()
+            && let Ok(val) = num.parse::<u32>()
+        {
+            return Some(val);
+        }
+    }
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    for pair in words.windows(2) {
+        if pair[1].trim_matches(|c: char| !c.is_ascii_alphabetic()) == suffix
+            && let Ok(val) = pair[0].parse::<u32>()
+        {
+            return Some(val);
+        }
+    }
+    None
+}
+
+fn parse_recolor_phrase(lower: &str) -> Option<(Rgba, Rgba)> {
+    let colors: &[(&str, Rgba)] = &[
+        ("red", Rgba::rgb(255, 0, 0)),
+        ("blue", Rgba::rgb(29, 78, 216)),
+        ("cobalt", Rgba::rgb(29, 78, 216)),
+        ("green", Rgba::rgb(22, 163, 74)),
+        ("emerald", Rgba::rgb(22, 163, 74)),
+        ("yellow", Rgba::rgb(234, 179, 8)),
+        ("amber", Rgba::rgb(217, 119, 6)),
+        ("orange", Rgba::rgb(234, 88, 12)),
+        ("purple", Rgba::rgb(124, 58, 237)),
+        ("violet", Rgba::rgb(124, 58, 237)),
+        ("teal", Rgba::rgb(13, 148, 136)),
+        ("black", Rgba::rgb(22, 22, 20)),
+        ("white", Rgba::rgb(255, 255, 255)),
+    ];
+    let mut hits: Vec<(usize, Rgba)> = Vec::new();
+    for &(name, rgba) in colors {
+        if let Some(pos) = lower.find(name) {
+            hits.push((pos, rgba));
+        }
+    }
+    hits.sort_by_key(|(pos, _)| *pos);
+    if hits.len() >= 2 && (lower.contains("turn ") || lower.contains("recolor") || lower.contains("swap") || lower.contains("change ")) {
+        return Some((hits[0].1, hits[1].1));
+    }
+    None
+}

@@ -1,0 +1,120 @@
+/* @export2/ui: Semantic Design Tokens (Light & Dark) */
+:root {
+  /* Surfaces */
+  --e2-bg-canvas: #f5f4f0;
+  --e2-bg-surface: #ffffff;
+  --e2-bg-rail: #eeece5;
+  --e2-bg-subtle: #f1efe8;
+  --e2-bg-hover: #e7e4db;
+  --e2-bg-elevated: #ffffff;
+
+  /* Borders */
+  --e2-border: #dfdbd0;
+  --e2-border-strong: #cbc6b8;
+
+  /* Ink */
+  --e2-ink: #161614;
+  --e2-ink-secondary: #57544c;
+  --e2-ink-muted: #706c63;
+
+  /* Semantic accents */
+  --e2-accent: #1d4ed8;
+  --e2-accent-hover: #1e40af;
+  --e2-accent-soft: #e7eefc;
+  --e2-accent-ink: #ffffff;
+  --e2-ok: #157347;
+  --e2-ok-soft: #e6f4ec;
+  --e2-danger: #b91c1c;
+  --e2-danger-soft: #fdeaea;
+
+  /* Transparency checkerboard */
+  --e2-checker-a: #eeece5;
+  --e2-checker-b: #f7f6f2;
+
+  /* Radii */
+  --e2-radius-sm: 5px;
+  --e2-radius-md: 7px;
+  --e2-radius-lg: 10px;
+  --e2-radius-pill: 999px;
+
+  /* Elevation */
+  --e2-shadow-sm: 0 1px 2px rgba(22, 22, 20, 0.06), 0 0 0 1px rgba(22, 22, 20, 0.03);
+  --e2-shadow-pill: 0 1px 2px rgba(22, 22, 20, 0.08), 0 0 0 1px rgba(22, 22, 20, 0.04);
+  --e2-shadow-popover:
+    0 14px 32px -6px rgba(22, 22, 20, 0.16),
+    0 2px 6px rgba(22, 22, 20, 0.06);
+  --e2-shadow-toast:
+    0 10px 26px -6px rgba(22, 22, 20, 0.16),
+    0 2px 6px rgba(22, 22, 20, 0.06);
+
+  /* Custom easing curves (Emil Kowalski design engineering) */
+  --e2-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --e2-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --e2-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Typography */
+  --e2-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+  --e2-font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+
+  /* Back-compat aliases for app-specific styles */
+  --bg-canvas: var(--e2-bg-canvas);
+  --bg-surface: var(--e2-bg-surface);
+  --bg-rail: var(--e2-bg-rail);
+  --bg-subtle: var(--e2-bg-subtle);
+  --bg-hover: var(--e2-bg-hover);
+  --border: var(--e2-border);
+  --border-strong: var(--e2-border-strong);
+  --ink: var(--e2-ink);
+  --ink-secondary: var(--e2-ink-secondary);
+  --ink-muted: var(--e2-ink-muted);
+  --accent: var(--e2-accent);
+  --accent-hover: var(--e2-accent-hover);
+  --accent-soft: var(--e2-accent-soft);
+  --accent-ink: var(--e2-accent-ink);
+  --ok: var(--e2-ok);
+  --ok-soft: var(--e2-ok-soft);
+  --danger: var(--e2-danger);
+  --danger-soft: var(--e2-danger-soft);
+  --checker-a: var(--e2-checker-a);
+  --checker-b: var(--e2-checker-b);
+  --shadow-sm: var(--e2-shadow-sm);
+  --shadow-popover: var(--e2-shadow-popover);
+  --shadow-toast: var(--e2-shadow-toast);
+  --ease-out: var(--e2-ease-out);
+  --ease-in-out: var(--e2-ease-in-out);
+  --ease-drawer: var(--e2-ease-drawer);
+  --font-sans: var(--e2-font-sans);
+  --font-mono: var(--e2-font-mono);
+}
+
+[data-theme="dark"] {
+  --e2-bg-canvas: #131312;
+  --e2-bg-surface: #1a1a18;
+  --e2-bg-rail: #161614;
+  --e2-bg-subtle: #21211e;
+  --e2-bg-hover: #292925;
+  --e2-bg-elevated: #2d2c28;
+  --e2-border: #2b2a26;
+  --e2-border-strong: #3e3c36;
+  --e2-ink: #f2f0e9;
+  --e2-ink-secondary: #b7b3a8;
+  --e2-ink-muted: #9f9b90;
+  --e2-accent: #4f7cff;
+  --e2-accent-hover: #3c6af4;
+  --e2-accent-soft: #1a2644;
+  --e2-accent-ink: #ffffff;
+  --e2-ok: #4ade80;
+  --e2-ok-soft: #152b1f;
+  --e2-danger: #f87171;
+  --e2-danger-soft: #311919;
+  --e2-checker-a: #1c1c19;
+  --e2-checker-b: #22221f;
+  --e2-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --e2-shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --e2-shadow-popover:
+    0 18px 40px -6px rgba(0, 0, 0, 0.6),
+    0 2px 8px rgba(0, 0, 0, 0.32);
+  --e2-shadow-toast:
+    0 12px 28px -4px rgba(0, 0, 0, 0.54),
+    0 2px 8px rgba(0, 0, 0, 0.3);
+}

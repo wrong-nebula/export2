@@ -1,0 +1,1089 @@
+//! Zero-import WebAssembly core bridge exposing `export2-core`
+//! (`inspect`, `process`, `diff`, `atlas`, `contact_sheet`, `gif`)
+//! for browser and edge runtimes using the same zero-glue C-ABI buffer pattern
+//! as `wrong.systems/stack` (`hullyeah.wasm`, `sculta.wasm`, `clipen_wasm.wasm`).
+
+#![warn(missing_docs, clippy::all, clippy::pedantic)]
+#![allow(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::module_name_repetitions,
+    clippy::cast_possible_truncation
+)]
+
+use std::cell::RefCell;
+use std::path::Path;
+
+use base64::Engine as _;
+use export2_core::{
+    AssetInspection, AssetPolicy, BundleEntry, CombineInput, Format, Operation, Rgba,
+    assemble_apng_bytes, assemble_gif_bytes, check_bytes, compile_natural_language_recipe,
+    contact_sheet_bytes, create_zip_bundle, diff_bytes, explode_bytes, inspect_bytes,
+    pack_atlas_bytes, process_bytes,
+};
+use serde::{Deserialize, Serialize};
+
+/// Metadata-only request payload for [`export2_inspect_bin`] (raw file bytes passed separately).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmInspectBinMeta {
+    /// Optional filename hint (e.g. `"logo.svg"`).
+    #[serde(default)]
+    pub file_name: Option<String>,
+}
+
+/// Metadata-only request payload for [`export2_process_bin`] (raw file bytes passed separately).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmProcessBinMeta {
+    /// Optional filename hint.
+    #[serde(default)]
+    pub file_name: Option<String>,
+    /// Ordered transformation operations.
+    #[serde(default)]
+    pub ops: Vec<Operation>,
+    /// Optional target export format.
+    #[serde(default)]
+    pub target_format: Option<Format>,
+    /// Optional JPEG/WebP quality (`1..=100`).
+    #[serde(default)]
+    pub quality: Option<u8>,
+}
+
+/// Metadata-only request payload for [`export2_diff_bin`] (raw before/after bytes passed separately).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmDiffBinMeta {
+    /// Optional `before` filename hint.
+    #[serde(default)]
+    pub before_name: Option<String>,
+    /// Optional `after` filename hint.
+    #[serde(default)]
+    pub after_name: Option<String>,
+}
+
+/// JSON request payload for [`inspect_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmInspectRequest {
+    /// Base64-encoded input file bytes.
+    pub bytes_base64: String,
+    /// Optional filename hint (e.g. `"logo.svg"`).
+    #[serde(default)]
+    pub file_name: Option<String>,
+}
+
+/// JSON request payload for [`process_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmProcessRequest {
+    /// Base64-encoded input file bytes.
+    pub bytes_base64: String,
+    /// Optional filename hint.
+    #[serde(default)]
+    pub file_name: Option<String>,
+    /// Ordered transformation operations.
+    #[serde(default)]
+    pub ops: Vec<Operation>,
+    /// Optional target export format.
+    #[serde(default)]
+    pub target_format: Option<Format>,
+    /// Optional JPEG/WebP quality (`1..=100`).
+    #[serde(default)]
+    pub quality: Option<u8>,
+}
+
+/// JSON response payload from [`process_json`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmProcessResponse {
+    /// Source format detected.
+    pub source_format: Format,
+    /// Output format produced.
+    pub output_format: Format,
+    /// Full inspection snapshot before processing.
+    pub before: AssetInspection,
+    /// Full inspection snapshot after processing.
+    pub after: AssetInspection,
+    /// Base64-encoded output bytes.
+    pub output_base64: String,
+    /// Optional preview PNG base64 when output is a non-browser-native raster (e.g. PSD/ICNS/TIFF/TGA).
+    pub preview_png_base64: Option<String>,
+    /// Input byte length.
+    pub input_bytes: usize,
+    /// Output byte length.
+    pub output_bytes: usize,
+    /// Applied operation summary log.
+    pub applied_ops: Vec<String>,
+}
+
+/// JSON request payload for [`diff_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmDiffRequest {
+    /// Base64-encoded `before` file bytes.
+    pub before_base64: String,
+    /// Base64-encoded `after` file bytes.
+    pub after_base64: String,
+    /// Optional `before` filename hint.
+    #[serde(default)]
+    pub before_name: Option<String>,
+    /// Optional `after` filename hint.
+    #[serde(default)]
+    pub after_name: Option<String>,
+}
+
+/// Single asset item for WASM N-to-1 combinators.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmCombineItem {
+    /// Asset name / filename hint.
+    pub name: String,
+    /// Base64-encoded file bytes.
+    pub bytes_base64: String,
+}
+
+/// JSON request payload for [`atlas_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmAtlasRequest {
+    /// Input assets to pack.
+    pub items: Vec<WasmCombineItem>,
+    /// Pixel padding between sprites (default 4).
+    #[serde(default = "default_padding")]
+    pub padding: u32,
+    /// Maximum atlas width in pixels (default 2048).
+    #[serde(default = "default_max_width")]
+    pub max_width: u32,
+}
+
+/// JSON request payload for [`contact_sheet_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmContactSheetRequest {
+    /// Input assets to arrange.
+    pub items: Vec<WasmCombineItem>,
+    /// Number of columns (default 3).
+    #[serde(default = "default_columns")]
+    pub columns: u32,
+    /// Square cell size in pixels (default 220).
+    #[serde(default = "default_cell_size")]
+    pub cell_size: u32,
+    /// Gap between cells in pixels (default 14).
+    #[serde(default = "default_gap")]
+    pub gap: u32,
+    /// Sheet backdrop hex color.
+    #[serde(default = "default_bg")]
+    pub background: String,
+    /// Optional output format (`png`, `webp`, `jpeg`, `pdf`).
+    #[serde(default)]
+    pub format: Option<Format>,
+}
+
+/// Single file item for [`bundle_zip_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmBundleItem {
+    /// Relative path inside the `.zip`.
+    pub path: String,
+    /// Base64-encoded file bytes.
+    pub bytes_base64: String,
+    /// Original input byte count for receipt savings.
+    #[serde(default)]
+    pub input_bytes: usize,
+    /// Format string.
+    #[serde(default)]
+    pub format: String,
+}
+
+/// JSON request payload for [`bundle_zip_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmBundleRequest {
+    /// Files to pack into the `.zip` alongside `export2-receipt.json`.
+    pub items: Vec<WasmBundleItem>,
+}
+
+/// JSON request payload for [`compile_nl_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmCompileNlRequest {
+    /// Plain-English automation prompt.
+    pub prompt: String,
+}
+
+/// JSON request payload for [`check_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmCheckRequest {
+    /// Input assets to audit against `policy`.
+    pub items: Vec<WasmCombineItem>,
+    /// Policy budgets to enforce.
+    pub policy: AssetPolicy,
+    /// When `true`, automatically repairs fixable violations and returns updated base64 payloads.
+    #[serde(default)]
+    pub fix: bool,
+}
+
+/// JSON request payload for [`gif_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmGifRequest {
+    /// Input frame assets.
+    pub items: Vec<WasmCombineItem>,
+    /// Frames per second (`1..=60`, default 8).
+    #[serde(default = "default_fps")]
+    pub fps: u32,
+}
+
+const fn default_padding() -> u32 {
+    4
+}
+const fn default_max_width() -> u32 {
+    2048
+}
+const fn default_columns() -> u32 {
+    3
+}
+const fn default_cell_size() -> u32 {
+    220
+}
+const fn default_gap() -> u32 {
+    14
+}
+const fn default_fps() -> u32 {
+    8
+}
+fn default_bg() -> String {
+    "#f5f4f0".to_owned()
+}
+
+/// Inspects an asset encoded as JSON (`WasmInspectRequest`) and returns JSON.
+#[must_use]
+pub fn inspect_json(request_json: &str) -> String {
+    match inspect_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+/// Processes an asset encoded as JSON (`WasmProcessRequest`) and returns JSON.
+#[must_use]
+pub fn process_json(request_json: &str) -> String {
+    match process_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+/// Compares two assets encoded as JSON (`WasmDiffRequest`) and returns JSON.
+#[must_use]
+pub fn diff_json(request_json: &str) -> String {
+    match diff_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+/// Packs multiple assets into a texture atlas PNG + JSON manifest.
+#[must_use]
+pub fn atlas_json(request_json: &str) -> String {
+    match atlas_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+/// Renders multiple assets into a studio contact sheet PNG/PDF.
+#[must_use]
+pub fn contact_sheet_json(request_json: &str) -> String {
+    match contact_sheet_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+/// Packs multiple files + `export2-receipt.json` (SHA-256) into a single `.zip` archive.
+#[must_use]
+pub fn bundle_zip_json(request_json: &str) -> String {
+    match bundle_zip_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+/// Compiles a plain-English automation goal into a validated Export² recipe + YAML.
+#[must_use]
+pub fn compile_nl_json(request_json: &str) -> String {
+    match compile_nl_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+/// Audits multiple assets against an [`AssetPolicy`] and optionally returns auto-fixed payloads.
+#[must_use]
+pub fn check_json(request_json: &str) -> String {
+    match check_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+/// Assembles multiple frames into a looping animated GIF.
+#[must_use]
+pub fn gif_json(request_json: &str) -> String {
+    match gif_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) -> Option<Vec<u8>> {
+    match format {
+        Format::Psd
+        | Format::Icns
+        | Format::Tiff
+        | Format::Tga
+        | Format::Bmp
+        | Format::Qoi
+        | Format::Ppm
+        | Format::Hdr
+        | Format::Exr
+        | Format::Pcx
+        | Format::Fits
+        | Format::Dds
+        | Format::Ktx2
+        | Format::Ttf
+        | Format::Otf
+        | Format::Woff
+        | Format::Ff
+        | Format::Pgm
+        | Format::Pbm
+        | Format::Xbm
+        | Format::Xpm
+        | Format::Sgi
+        | Format::Ras
+        | Format::Cur
+        | Format::Heic
+        | Format::Jp2
+        | Format::Ply
+        | Format::Off
+        | Format::Xyz
+        | Format::Pcd
+        | Format::Obj
+        | Format::Stl
+        | Format::Wav
+        | Format::Aiff
+        | Format::Au
+        | Format::Caf
+        | Format::Flac
+        | Format::Midi
+        | Format::M4a
+        | Format::Ase
+        | Format::Gpl
+        | Format::Aco
+        | Format::Cube => process_bytes(bytes, hint, &[], Some(Format::Png), None)
+            .ok()
+            .map(|p| p.bytes),
+        _ => None,
+    }
+}
+
+fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
+    match format {
+        Format::Icns
+        | Format::Tiff
+        | Format::Tga
+        | Format::Bmp
+        | Format::Qoi
+        | Format::Ppm
+        | Format::Hdr
+        | Format::Exr
+        | Format::Pcx
+        | Format::Fits
+        | Format::Dds
+        | Format::Ktx2
+        | Format::Ff
+        | Format::Pgm
+        | Format::Pbm
+        | Format::Xbm
+        | Format::Xpm
+        | Format::Sgi
+        | Format::Ras
+        | Format::Cur
+        | Format::Heic
+        | Format::Jp2
+        | Format::Wav
+        | Format::Aiff
+        | Format::Au
+        | Format::Caf
+        | Format::Flac
+        | Format::Midi
+        | Format::M4a
+        | Format::Ase
+        | Format::Gpl
+        | Format::Aco => process_bytes(bytes, None, &[], Some(Format::Png), None)
+            .ok()
+            .map(|p| p.bytes),
+        _ => None,
+    }
+}
+
+fn inspect_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmInspectRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid request JSON: {e}"))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(req.bytes_base64.trim())
+        .map_err(|e| format!("invalid base64: {e}"))?;
+    let hint = req.file_name.as_deref().map(Path::new);
+    let info = inspect_bytes(&bytes, hint).map_err(|e| e.to_string())?;
+    let preview_png_base64 = preview_png_for_inspect(info.format, &bytes, hint)
+        .map(|p| base64::engine::general_purpose::STANDARD.encode(p));
+    Ok(serde_json::json!({
+        "inspection": info,
+        "previewPngBase64": preview_png_base64,
+    }))
+}
+
+fn inspect_bin_inner(meta_json: &str, bytes: &[u8]) -> Result<(serde_json::Value, Vec<u8>), String> {
+    let req: WasmInspectBinMeta = if meta_json.trim().is_empty() {
+        WasmInspectBinMeta { file_name: None }
+    } else {
+        serde_json::from_str(meta_json).map_err(|e| format!("invalid meta JSON: {e}"))?
+    };
+    let hint = req.file_name.as_deref().map(Path::new);
+    let info = inspect_bytes(bytes, hint).map_err(|e| e.to_string())?;
+    let preview_png = preview_png_for_inspect(info.format, bytes, hint);
+    let has_preview_png = preview_png.is_some();
+    Ok((
+        serde_json::json!({
+            "inspection": info,
+            "hasPreviewPng": has_preview_png,
+        }),
+        preview_png.unwrap_or_default(),
+    ))
+}
+
+fn process_inner(request_json: &str) -> Result<WasmProcessResponse, String> {
+    let req: WasmProcessRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid request JSON: {e}"))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(req.bytes_base64.trim())
+        .map_err(|e| format!("invalid base64: {e}"))?;
+    let hint = req.file_name.as_deref().map(Path::new);
+    let res = process_bytes(&bytes, hint, &req.ops, req.target_format, req.quality)
+        .map_err(|e| e.to_string())?;
+    let preview_png_base64 = preview_png_for_output(res.output_format, &res.bytes)
+        .map(|p| base64::engine::general_purpose::STANDARD.encode(p));
+    Ok(WasmProcessResponse {
+        source_format: res.source_format,
+        output_format: res.output_format,
+        input_bytes: res.before.byte_size,
+        output_bytes: res.after.byte_size,
+        before: res.before,
+        after: res.after,
+        output_base64: base64::engine::general_purpose::STANDARD.encode(&res.bytes),
+        preview_png_base64,
+        applied_ops: res.applied_ops,
+    })
+}
+
+fn process_bin_inner(meta_json: &str, bytes: &[u8]) -> Result<(serde_json::Value, Vec<u8>), String> {
+    let req: WasmProcessBinMeta =
+        serde_json::from_str(meta_json).map_err(|e| format!("invalid meta JSON: {e}"))?;
+    let hint = req.file_name.as_deref().map(Path::new);
+    let res = process_bytes(bytes, hint, &req.ops, req.target_format, req.quality)
+        .map_err(|e| e.to_string())?;
+    let preview_png_base64 = preview_png_for_output(res.output_format, &res.bytes)
+        .map(|p| base64::engine::general_purpose::STANDARD.encode(p));
+    let meta = serde_json::json!({
+        "sourceFormat": res.source_format,
+        "outputFormat": res.output_format,
+        "before": res.before,
+        "after": res.after,
+        "previewPngBase64": preview_png_base64,
+        "inputBytes": res.before.byte_size,
+        "outputBytes": res.after.byte_size,
+        "appliedOps": res.applied_ops,
+    });
+    Ok((meta, res.bytes))
+}
+
+fn diff_bin_inner(
+    meta_json: &str,
+    before: &[u8],
+    after: &[u8],
+) -> Result<(serde_json::Value, Vec<u8>), String> {
+    let req: WasmDiffBinMeta = if meta_json.trim().is_empty() {
+        WasmDiffBinMeta {
+            before_name: None,
+            after_name: None,
+        }
+    } else {
+        serde_json::from_str(meta_json).map_err(|e| format!("invalid diff meta JSON: {e}"))?
+    };
+    let res = diff_bytes(
+        before,
+        req.before_name.as_deref().map(Path::new),
+        after,
+        req.after_name.as_deref().map(Path::new),
+    )
+    .map_err(|e| e.to_string())?;
+    let has_heatmap_png = res.heatmap_png.is_some();
+    Ok((
+        serde_json::json!({
+            "diff": res.diff,
+            "hasHeatmapPng": has_heatmap_png,
+        }),
+        res.heatmap_png.unwrap_or_default(),
+    ))
+}
+
+fn diff_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmDiffRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid request JSON: {e}"))?;
+    let before = base64::engine::general_purpose::STANDARD
+        .decode(req.before_base64.trim())
+        .map_err(|e| format!("invalid before base64: {e}"))?;
+    let after = base64::engine::general_purpose::STANDARD
+        .decode(req.after_base64.trim())
+        .map_err(|e| format!("invalid after base64: {e}"))?;
+    let res = diff_bytes(
+        &before,
+        req.before_name.as_deref().map(Path::new),
+        &after,
+        req.after_name.as_deref().map(Path::new),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "diff": res.diff,
+        "heatmapPngBase64": res.heatmap_png.map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
+    }))
+}
+
+fn decode_combine_items(items: &[WasmCombineItem]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.name))?;
+        out.push((item.name.clone(), bytes));
+    }
+    Ok(out)
+}
+
+fn atlas_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmAtlasRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid atlas JSON: {e}"))?;
+    let decoded = decode_combine_items(&req.items)?;
+    let refs: Vec<CombineInput<'_>> = decoded
+        .iter()
+        .map(|(name, bytes)| CombineInput { name, bytes })
+        .collect();
+    let (png, manifest) = pack_atlas_bytes(&refs, Format::Png, req.padding, req.max_width)
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "imageBase64": base64::engine::general_purpose::STANDARD.encode(png),
+        "manifest": manifest,
+    }))
+}
+
+fn contact_sheet_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmContactSheetRequest = serde_json::from_str(request_json)
+        .map_err(|e| format!("invalid contact sheet JSON: {e}"))?;
+    let decoded = decode_combine_items(&req.items)?;
+    let refs: Vec<CombineInput<'_>> = decoded
+        .iter()
+        .map(|(name, bytes)| CombineInput { name, bytes })
+        .collect();
+    let bg = req
+        .background
+        .parse::<Rgba>()
+        .unwrap_or_else(|_| Rgba::rgb(245, 244, 240));
+    let fmt = req.format.unwrap_or(Format::Png);
+    let (bytes, width, height) =
+        contact_sheet_bytes(&refs, fmt, req.columns, req.cell_size, req.gap, bg)
+            .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "imageBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+        "format": fmt,
+        "width": width,
+        "height": height,
+    }))
+}
+
+fn bundle_zip_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmBundleRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid bundle JSON: {e}"))?;
+    let mut entries = Vec::with_capacity(req.items.len());
+    for item in &req.items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.path))?;
+        entries.push(BundleEntry {
+            path: item.path.clone(),
+            input_bytes: if item.input_bytes > 0 {
+                item.input_bytes
+            } else {
+                bytes.len()
+            },
+            bytes,
+            format: item.format.clone(),
+        });
+    }
+    let (zip_bytes, receipt) = create_zip_bundle(&entries);
+    Ok(serde_json::json!({
+        "zipBase64": base64::engine::general_purpose::STANDARD.encode(&zip_bytes),
+        "zipBytes": zip_bytes.len(),
+        "receipt": receipt,
+    }))
+}
+
+fn compile_nl_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmCompileNlRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid prompt JSON: {e}"))?;
+    let compiled = compile_natural_language_recipe(&req.prompt);
+    serde_json::to_value(compiled).map_err(|e| e.to_string())
+}
+
+fn check_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmCheckRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid check JSON: {e}"))?;
+    let mut results = Vec::with_capacity(req.items.len());
+    let mut passed = 0usize;
+    let mut fixed_count = 0usize;
+    for item in &req.items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.name))?;
+        let checked = check_bytes(&item.name, &bytes, &req.policy, req.fix)
+            .map_err(|e| format!("{}: {e}", item.name))?;
+        if checked.violations.is_empty() {
+            passed += 1;
+        }
+        if checked.fixed {
+            fixed_count += 1;
+        }
+        let fixed_base64 = checked
+            .fixed_bytes
+            .as_ref()
+            .map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+        results.push(serde_json::json!({
+            "name": checked.name,
+            "format": checked.format,
+            "beforeBytes": checked.before_bytes,
+            "afterBytes": checked.after_bytes,
+            "violations": checked.violations,
+            "fixed": checked.fixed,
+            "appliedFixes": checked.applied_fixes,
+            "fixedBase64": fixed_base64,
+        }));
+    }
+    Ok(serde_json::json!({
+        "checkedFiles": results.len(),
+        "passedFiles": passed,
+        "fixedFiles": fixed_count,
+        "results": results,
+    }))
+}
+
+fn gif_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmGifRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid gif JSON: {e}"))?;
+    let decoded = decode_combine_items(&req.items)?;
+    let refs: Vec<CombineInput<'_>> = decoded
+        .iter()
+        .map(|(name, bytes)| CombineInput { name, bytes })
+        .collect();
+    let (gif, frames) = assemble_gif_bytes(&refs, req.fps).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "gifBase64": base64::engine::general_purpose::STANDARD.encode(gif),
+        "frames": frames,
+    }))
+}
+
+fn apng_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmGifRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid apng JSON: {e}"))?;
+    let decoded = decode_combine_items(&req.items)?;
+    let refs: Vec<CombineInput<'_>> = decoded
+        .iter()
+        .map(|(name, bytes)| CombineInput { name, bytes })
+        .collect();
+    let (apng, frames) = assemble_apng_bytes(&refs, req.fps).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "apngBase64": base64::engine::general_purpose::STANDARD.encode(apng),
+        "frames": frames,
+    }))
+}
+
+fn explode_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmInspectRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid explode JSON: {e}"))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(req.bytes_base64.trim())
+        .map_err(|e| format!("invalid base64: {e}"))?;
+    let hint = req.file_name.as_deref().map(Path::new);
+    let exploded = explode_bytes(&bytes, hint).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "sourceFormat": exploded.source_format,
+        "zipBase64": base64::engine::general_purpose::STANDARD.encode(&exploded.zip_bytes),
+        "zipBytes": exploded.zip_bytes.len(),
+        "receipt": exploded.receipt,
+    }))
+}
+
+fn error_json(message: &str) -> String {
+    serde_json::json!({ "error": message }).to_string()
+}
+
+// ---------- Zero-import C-ABI WebAssembly exports (matches wrong.systems/stack ABI) ----------
+
+thread_local! {
+    static RESULT_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static OUT_BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static RESULT_ERR: RefCell<bool> = const { RefCell::new(false) };
+}
+
+fn set_result(s: String, is_err: bool) {
+    RESULT_BUF.with(|buf| *buf.borrow_mut() = s.into_bytes());
+    OUT_BYTES.with(|buf| buf.borrow_mut().clear());
+    RESULT_ERR.with(|flag| *flag.borrow_mut() = is_err);
+}
+
+fn set_bin_result(meta_json: String, raw_bytes: Vec<u8>) {
+    RESULT_BUF.with(|buf| *buf.borrow_mut() = meta_json.into_bytes());
+    OUT_BYTES.with(|buf| *buf.borrow_mut() = raw_bytes);
+    RESULT_ERR.with(|flag| *flag.borrow_mut() = false);
+}
+
+#[allow(unsafe_code)]
+fn read_input_bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], String> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if ptr.is_null() {
+        return Err("null input pointer".to_owned());
+    }
+    // SAFETY: Caller allocated `[ptr, ptr+len)` via `export2_alloc` in linear memory.
+    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+}
+
+#[allow(unsafe_code)]
+fn read_input_str(ptr: *const u8, len: usize) -> Result<String, String> {
+    let slice = read_input_bytes(ptr, len)?;
+    std::str::from_utf8(slice)
+        .map(ToOwned::to_owned)
+        .map_err(|e| format!("invalid UTF-8 input: {e}"))
+}
+
+/// Allocates a linear-memory byte buffer of length `len` for passing UTF-8 JSON requests into WASM.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_alloc(len: usize) -> *mut u8 {
+    let mut buf = Vec::<u8>::with_capacity(len.max(1));
+    let ptr = buf.as_mut_ptr();
+    std::mem::forget(buf);
+    ptr
+}
+
+/// Releases a buffer previously allocated via [`export2_alloc`].
+///
+/// # Safety
+///
+/// `ptr` must have been returned by [`export2_alloc`] with the same `len` and must not be freed twice.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn export2_dealloc(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() {
+        // SAFETY: `ptr` and `len.max(1)` match the allocation made by `export2_alloc`.
+        let _ = unsafe { Vec::from_raw_parts(ptr, 0, len.max(1)) };
+    }
+}
+
+/// Returns a pointer to the last result payload in linear memory.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_result_ptr() -> *const u8 {
+    RESULT_BUF.with(|buf| buf.borrow().as_ptr())
+}
+
+/// Returns the byte length of the last result payload.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_result_len() -> usize {
+    RESULT_BUF.with(|buf| buf.borrow().len())
+}
+
+/// Returns a pointer to the raw binary output buffer produced by `*_bin` entrypoints.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_out_bytes_ptr() -> *const u8 {
+    OUT_BYTES.with(|buf| buf.borrow().as_ptr())
+}
+
+/// Returns the byte length of the raw binary output buffer produced by `*_bin` entrypoints.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_out_bytes_len() -> usize {
+    OUT_BYTES.with(|buf| buf.borrow().len())
+}
+
+/// Returns `1` if the last call produced an error, or `0` on success.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_result_is_err() -> i32 {
+    RESULT_ERR.with(|flag| i32::from(*flag.borrow()))
+}
+
+fn dispatch_c_abi(ptr: *const u8, len: usize, f: impl FnOnce(&str) -> Result<String, String>) {
+    match read_input_str(ptr, len).and_then(|s| f(&s)) {
+        Ok(json) => set_result(json, false),
+        Err(msg) => set_result(error_json(&msg), true),
+    }
+}
+
+/// Zero-Base64 binary C-ABI entrypoint for `inspect`.
+/// Metadata JSON is written to `RESULT_BUF`; optional preview PNG bytes are written to `OUT_BYTES`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_inspect_bin(
+    meta_ptr: *const u8,
+    meta_len: usize,
+    data_ptr: *const u8,
+    data_len: usize,
+) {
+    let run = || -> Result<(String, Vec<u8>), String> {
+        let meta = read_input_str(meta_ptr, meta_len)?;
+        let bytes = read_input_bytes(data_ptr, data_len)?;
+        let (val, out_bytes) = inspect_bin_inner(&meta, bytes)?;
+        let json = serde_json::to_string(&val).map_err(|e| e.to_string())?;
+        Ok((json, out_bytes))
+    };
+    match run() {
+        Ok((json, out_bytes)) => set_bin_result(json, out_bytes),
+        Err(msg) => set_result(error_json(&msg), true),
+    }
+}
+
+/// Zero-Base64 binary C-ABI entrypoint for `process`.
+/// Response metadata JSON is written to `RESULT_BUF`; raw output asset bytes are written to `OUT_BYTES`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_process_bin(
+    meta_ptr: *const u8,
+    meta_len: usize,
+    data_ptr: *const u8,
+    data_len: usize,
+) {
+    let run = || -> Result<(String, Vec<u8>), String> {
+        let meta = read_input_str(meta_ptr, meta_len)?;
+        let bytes = read_input_bytes(data_ptr, data_len)?;
+        let (val, out_bytes) = process_bin_inner(&meta, bytes)?;
+        let json = serde_json::to_string(&val).map_err(|e| e.to_string())?;
+        Ok((json, out_bytes))
+    };
+    match run() {
+        Ok((json, out_bytes)) => set_bin_result(json, out_bytes),
+        Err(msg) => set_result(error_json(&msg), true),
+    }
+}
+
+/// Zero-Base64 binary C-ABI entrypoint for `diff`.
+/// Diff metrics JSON is written to `RESULT_BUF`; optional heatmap PNG bytes are written to `OUT_BYTES`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_diff_bin(
+    meta_ptr: *const u8,
+    meta_len: usize,
+    before_ptr: *const u8,
+    before_len: usize,
+    after_ptr: *const u8,
+    after_len: usize,
+) {
+    let run = || -> Result<(String, Vec<u8>), String> {
+        let meta = read_input_str(meta_ptr, meta_len)?;
+        let before = read_input_bytes(before_ptr, before_len)?;
+        let after = read_input_bytes(after_ptr, after_len)?;
+        let (val, out_bytes) = diff_bin_inner(&meta, before, after)?;
+        let json = serde_json::to_string(&val).map_err(|e| e.to_string())?;
+        Ok((json, out_bytes))
+    };
+    match run() {
+        Ok((json, out_bytes)) => set_bin_result(json, out_bytes),
+        Err(msg) => set_result(error_json(&msg), true),
+    }
+}
+
+/// C-ABI WASM entrypoint for `inspect`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_inspect(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = inspect_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `process`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_process(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = process_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `diff`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_diff(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = diff_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `pack_atlas`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_atlas(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = atlas_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `contact_sheet`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_contact_sheet(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = contact_sheet_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `assemble_gif`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_gif(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = gif_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `check_bytes` (Asset Budget Linter + Auto-Fix).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_check(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = check_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `create_zip_bundle` (ZIP + SHA-256 receipt).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_bundle_zip(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = bundle_zip_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `compile_natural_language_recipe`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_compile_nl(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = compile_nl_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `assemble_apng_bytes` (lossless Animated PNG).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_apng(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = apng_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `explode_bytes` (1-to-N PSD/SVG/GIF/Lottie split into `.zip` + SHA-256 receipt).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_explode(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = explode_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wasm_bridge_inspects_recolors_and_combines() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" fill="#ff0000"/></svg>"##;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(svg.as_bytes());
+        let proc_req = serde_json::json!({
+            "bytesBase64": b64,
+            "fileName": "icon.svg",
+            "ops": [
+                { "op": "recolor", "from": "#ff0000", "to": "#1d4ed8", "tolerance": 0.25 },
+                { "op": "stamp", "text": "V2", "anchor": "bottom-right", "scale": 1 }
+            ],
+            "targetFormat": "icns"
+        });
+        let raw = process_json(&proc_req.to_string());
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+        assert_eq!(parsed["outputFormat"], "icns");
+        assert!(parsed["previewPngBase64"].is_string());
+
+        let atlas_req = serde_json::json!({
+            "items": [
+                { "name": "a.svg", "bytesBase64": b64 },
+                { "name": "b.svg", "bytesBase64": b64 }
+            ],
+            "padding": 4,
+            "maxWidth": 256
+        });
+        let atlas_raw = atlas_json(&atlas_req.to_string());
+        let atlas_val: serde_json::Value = serde_json::from_str(&atlas_raw).unwrap_or_default();
+        assert_eq!(atlas_val["manifest"]["sprites"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn binary_entrypoints_match_json_outputs() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" fill="#ff0000"/></svg>"##;
+        let (insp_meta, insp_preview) =
+            inspect_bin_inner(r#"{"fileName":"icon.svg"}"#, svg).unwrap_or_default();
+        assert_eq!(insp_meta["inspection"]["format"], "svg");
+        assert_eq!(insp_preview.len(), 0);
+
+        let (proc_meta, png_bytes) = process_bin_inner(
+            r#"{"fileName":"icon.svg","ops":[],"targetFormat":"png"}"#,
+            svg,
+        )
+        .unwrap_or_default();
+        assert_eq!(proc_meta["outputFormat"], "png");
+        assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let (diff_meta, heatmap_png) = diff_bin_inner(
+            r#"{"beforeName":"a.png","afterName":"b.png"}"#,
+            &png_bytes,
+            &png_bytes,
+        )
+        .unwrap_or_default();
+        assert_eq!(diff_meta["hasHeatmapPng"], true);
+        assert!(heatmap_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+}

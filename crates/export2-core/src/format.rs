@@ -1,0 +1,1272 @@
+//! Supported media formats and magic-byte/extension detection (59 pure-Rust core formats).
+
+use std::fmt;
+use std::path::Path;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::bundle::read_stored_zip;
+use crate::error::{Error, Result};
+
+/// Broad media category for a [`Format`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum MediaKind {
+    /// Pixel-based raster, HDR, VFX, scientific, or GPU texture image.
+    Raster,
+    /// Layered design document or design token sheet.
+    Design,
+    /// Structured vector graphic, print document, CNC toolpath, or vector code export.
+    Vector,
+    /// Vector motion graphic (Lottie JSON / dotLottie / SMIL).
+    Animation,
+    /// 3D scene, CAD, robotics, or point-cloud mesh asset.
+    Model3d,
+    /// OpenType / TrueType vector font file.
+    Font,
+    /// Uncompressed PCM audio file (WAV, AIFF, AU).
+    Audio,
+    /// Color swatch palette or 3D color-grading LUT (ASE, GPL, ACO, CUBE).
+    Palette,
+}
+
+/// File formats supported natively by `export2-core`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum Format {
+    /// Portable Network Graphics (`.png`).
+    Png,
+    /// JPEG image (`.jpg`, `.jpeg`).
+    Jpeg,
+    /// WebP image (`.webp`).
+    Webp,
+    /// Graphics Interchange Format (`.gif`).
+    Gif,
+    /// Animated PNG (`.apng`).
+    Apng,
+    /// Windows Bitmap (`.bmp`).
+    Bmp,
+    /// Quite OK Image (`.qoi`).
+    Qoi,
+    /// Netpbm Portable Pixmap / Arbitrary Map (`.ppm`, `.pam`).
+    Ppm,
+    /// Radiance RGBE High Dynamic Range image (`.hdr`).
+    Hdr,
+    /// `OpenEXR` uncompressed float VFX raster (`.exr`).
+    Exr,
+    /// `ZSoft` PCX raster image (`.pcx`).
+    Pcx,
+    /// NASA FITS 16-bit scientific/astronomy raster (`.fits`).
+    Fits,
+    /// `DirectDraw` Surface GPU texture (`.dds`).
+    Dds,
+    /// Khronos Texture 2.0 GPU container (`.ktx2`).
+    Ktx2,
+    /// Icon container with embedded PNG (`.ico`).
+    Ico,
+    /// Apple macOS icon bundle with embedded PNG (`.icns`).
+    Icns,
+    /// Tagged Image File Format (`.tif`, `.tiff`).
+    Tiff,
+    /// Truevision TGA texture format (`.tga`).
+    Tga,
+    /// Portable Document Format (`.pdf`).
+    Pdf,
+    /// Encapsulated PostScript (`.eps`).
+    Eps,
+    /// Scalable Vector Graphics (`.svg`).
+    Svg,
+    /// Zero-JS SMIL animated SVG (`.smil.svg`).
+    Smil,
+    /// React TSX vector icon component (`.tsx`).
+    Tsx,
+    /// Android `VectorDrawable` XML (`.vd.xml`).
+    VectorDrawable,
+    /// Apple `SwiftUI` Shape path source (`.swift`).
+    SwiftUi,
+    /// Self-contained Base64 HTML preview card (`.html`).
+    Html,
+    /// Godot 4 `AtlasTexture` resource (`.tres`).
+    Tres,
+    /// Plain-text ASCII art (`.txt`).
+    Ascii,
+    /// 24-bit `TrueColor` Unicode half-block ANSI art (`.ans`).
+    Ansi,
+    /// Plotter / laser / CNC 2.5D toolpath (`.gcode`).
+    Gcode,
+    /// Adobe Photoshop Document (`.psd`).
+    Psd,
+    /// W3C DTCG Design Tokens JSON (`.tokens.json`).
+    Tokens,
+    /// CSS custom properties & data-URI stylesheet (`.css`).
+    Css,
+    /// Adobe Swatch Exchange color palette (`.ase`).
+    Ase,
+    /// GIMP / Inkscape color palette (`.gpl`).
+    Gpl,
+    /// Adobe Photoshop color swatches (`.aco`).
+    Aco,
+    /// Adobe 3D Color Grading LUT (`.cube`).
+    Cube,
+    /// Bodymovin / Lottie JSON animation (`.json`, `.lottie.json`).
+    Lottie,
+    /// `dotLottie` archive bundle (`.lottie`).
+    DotLottie,
+    /// Binary glTF 2.0 3D asset (`.glb`).
+    Glb,
+    /// JSON glTF 2.0 3D asset (`.gltf`).
+    Gltf,
+    /// Wavefront OBJ 3D mesh (`.obj`).
+    Obj,
+    /// Binary STL 3D mesh (`.stl`).
+    Stl,
+    /// Polygon File Format 3D scan/mesh (`.ply`).
+    Ply,
+    /// Object File Format 3D mesh (`.off`).
+    Off,
+    /// ASCII XYZ `LiDAR` point cloud (`.xyz`).
+    Xyz,
+    /// Point Cloud Data ASCII format (`.pcd`).
+    Pcd,
+    /// Apple AR Quick Look / `VisionOS` 64-byte aligned USDZ archive (`.usdz`).
+    Usdz,
+    /// Autodesk FBX ASCII 3D mesh (`.fbx`).
+    Fbx,
+    /// COLLADA 3D interchange XML (`.dae`).
+    Dae,
+    /// ISO X3D XML 3D scene (`.x3d`).
+    X3d,
+    /// VRML97 3D scene text (`.wrl`).
+    Wrl,
+    /// `MuJoCo` Robotics MJCF XML scene (`.mjcf`).
+    Mjcf,
+    /// `OpenSCAD` polyhedron script (`.scad`).
+    Scad,
+    /// TrueType vector font (`.ttf`).
+    Ttf,
+    /// OpenType CFF/SFNT vector font (`.otf`).
+    Otf,
+    /// PCM Waveform Audio (`.wav`).
+    Wav,
+    /// Apple Audio Interchange File Format (`.aiff`).
+    Aiff,
+    /// Sun/NeXT PCM Audio (`.au`).
+    Au,
+    /// Apple Core Audio Format (`.caf`).
+    Caf,
+    /// Free Lossless Audio Codec (`.flac`).
+    Flac,
+    /// Standard MIDI Sequence (`.mid`).
+    Midi,
+    /// Apple MPEG-4 Audio (`.m4a`).
+    M4a,
+    /// Farbfeld 16-bit RGBA raster (`.ff`).
+    Ff,
+    /// Netpbm Grayscale Pixmap (`.pgm`).
+    Pgm,
+    /// Netpbm 1-bit Portable Bitmap (`.pbm`).
+    Pbm,
+    /// X11 C-header 1-bit Bitmap (`.xbm`).
+    Xbm,
+    /// X11 `PixMap` C-array raster (`.xpm`).
+    Xpm,
+    /// Silicon Graphics RGB image (`.sgi`).
+    Sgi,
+    /// Sun Raster image (`.ras`).
+    Ras,
+    /// Mouse Cursor with hotspot (`.cur`).
+    Cur,
+    /// Apple HEIF/HEIC image (`.heic`, native macOS `sips` + ISOBMFF).
+    Heic,
+    /// JPEG 2000 image (`.jp2`, native macOS `sips` + JP2 box).
+    Jp2,
+    /// Web Open Font Format 1.0 (`.woff`).
+    Woff,
+    /// Vue 3 Single-File icon component (`.vue`).
+    Vue,
+    /// Svelte 5 icon component (`.svelte`).
+    Svelte,
+    /// HP-GL/2 pen plotter vector toolpath (`.hpgl`).
+    Hpgl,
+    /// Standalone `PostScript` Level 2 document (`.ps`).
+    Ps,
+    /// Apple XML Property List metadata/palette (`.plist`).
+    Plist,
+    /// Apple Xcode Asset Catalog `Contents.json` (`.xcassets.json`).
+    Xcassets,
+    /// RFC 7946 `GeoJSON` `FeatureCollection` (`.geojson`).
+    Geojson,
+    /// WebGL / GLSL 3.00 fragment shader (`.glsl`).
+    Glsl,
+    /// Inline Base64 Data URI string (`.uri.txt`).
+    DataUri,
+}
+
+const RASTER_EXPORT_TARGETS: &[Format] = &[
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Heic,
+    Format::Jp2,
+    Format::Gif,
+    Format::Apng,
+    Format::Bmp,
+    Format::Qoi,
+    Format::Ppm,
+    Format::Ff,
+    Format::Pgm,
+    Format::Pbm,
+    Format::Xbm,
+    Format::Xpm,
+    Format::Sgi,
+    Format::Ras,
+    Format::Hdr,
+    Format::Exr,
+    Format::Pcx,
+    Format::Fits,
+    Format::Dds,
+    Format::Ktx2,
+    Format::Tiff,
+    Format::Tga,
+    Format::Ico,
+    Format::Cur,
+    Format::Icns,
+    Format::Pdf,
+    Format::Eps,
+    Format::Ps,
+    Format::Svg,
+    Format::Smil,
+    Format::Html,
+    Format::Ascii,
+    Format::Ansi,
+    Format::Gcode,
+    Format::Cube,
+    Format::Ase,
+    Format::Gpl,
+    Format::Aco,
+    Format::Tokens,
+    Format::Css,
+    Format::Plist,
+    Format::Xcassets,
+    Format::Glsl,
+    Format::DataUri,
+];
+
+const VECTOR_EXPORT_TARGETS: &[Format] = &[
+    Format::Svg,
+    Format::Smil,
+    Format::Tsx,
+    Format::Vue,
+    Format::Svelte,
+    Format::VectorDrawable,
+    Format::SwiftUi,
+    Format::Gcode,
+    Format::Hpgl,
+    Format::Geojson,
+    Format::Html,
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Heic,
+    Format::Qoi,
+    Format::Tiff,
+    Format::Ico,
+    Format::Cur,
+    Format::Icns,
+    Format::Pdf,
+    Format::Eps,
+    Format::Ps,
+    Format::Ascii,
+    Format::Ansi,
+    Format::Ase,
+    Format::Gpl,
+    Format::Tokens,
+    Format::Css,
+    Format::Plist,
+    Format::Xcassets,
+    Format::Glsl,
+    Format::DataUri,
+];
+
+const MODEL3D_EXPORT_TARGETS: &[Format] = &[
+    Format::Glb,
+    Format::Gltf,
+    Format::Usdz,
+    Format::Obj,
+    Format::Stl,
+    Format::Ply,
+    Format::Off,
+    Format::Xyz,
+    Format::Pcd,
+    Format::Fbx,
+    Format::Dae,
+    Format::X3d,
+    Format::Wrl,
+    Format::Mjcf,
+    Format::Scad,
+    Format::Gcode,
+    Format::Hpgl,
+    Format::Geojson,
+    Format::Png,
+    Format::Webp,
+    Format::Html,
+    Format::Ascii,
+    Format::Ansi,
+    Format::Pdf,
+    Format::Tokens,
+    Format::Plist,
+    Format::Glsl,
+    Format::DataUri,
+];
+
+const AUDIO_EXPORT_TARGETS: &[Format] = &[
+    Format::Wav,
+    Format::Aiff,
+    Format::Au,
+    Format::Caf,
+    Format::Flac,
+    Format::M4a,
+    Format::Midi,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Lottie,
+    Format::DotLottie,
+    Format::Tsx,
+    Format::Vue,
+    Format::Svelte,
+    Format::Html,
+    Format::Ascii,
+    Format::Ansi,
+    Format::Plist,
+    Format::DataUri,
+];
+
+const PALETTE_EXPORT_TARGETS: &[Format] = &[
+    Format::Ase,
+    Format::Gpl,
+    Format::Aco,
+    Format::Cube,
+    Format::Tokens,
+    Format::Css,
+    Format::Plist,
+    Format::Xcassets,
+    Format::Glsl,
+    Format::Svg,
+    Format::Png,
+    Format::Html,
+    Format::DataUri,
+];
+
+impl Format {
+    /// Returns the canonical lowercase file extension for this format.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Webp => "webp",
+            Self::Gif => "gif",
+            Self::Apng => "apng",
+            Self::Bmp => "bmp",
+            Self::Qoi => "qoi",
+            Self::Ppm => "ppm",
+            Self::Hdr => "hdr",
+            Self::Exr => "exr",
+            Self::Pcx => "pcx",
+            Self::Fits => "fits",
+            Self::Dds => "dds",
+            Self::Ktx2 => "ktx2",
+            Self::Ico => "ico",
+            Self::Icns => "icns",
+            Self::Tiff => "tiff",
+            Self::Tga => "tga",
+            Self::Pdf => "pdf",
+            Self::Eps => "eps",
+            Self::Svg => "svg",
+            Self::Smil => "smil.svg",
+            Self::Tsx => "tsx",
+            Self::VectorDrawable => "xml",
+            Self::SwiftUi => "swift",
+            Self::Html => "html",
+            Self::Tres => "tres",
+            Self::Ascii => "txt",
+            Self::Ansi => "ans",
+            Self::Gcode => "gcode",
+            Self::Psd => "psd",
+            Self::Tokens => "tokens.json",
+            Self::Css => "css",
+            Self::Ase => "ase",
+            Self::Gpl => "gpl",
+            Self::Aco => "aco",
+            Self::Cube => "cube",
+            Self::Lottie => "json",
+            Self::DotLottie => "lottie",
+            Self::Glb => "glb",
+            Self::Gltf => "gltf",
+            Self::Obj => "obj",
+            Self::Stl => "stl",
+            Self::Ply => "ply",
+            Self::Off => "off",
+            Self::Xyz => "xyz",
+            Self::Pcd => "pcd",
+            Self::Usdz => "usdz",
+            Self::Fbx => "fbx",
+            Self::Dae => "dae",
+            Self::X3d => "x3d",
+            Self::Wrl => "wrl",
+            Self::Mjcf => "mjcf",
+            Self::Scad => "scad",
+            Self::Ttf => "ttf",
+            Self::Otf => "otf",
+            Self::Wav => "wav",
+            Self::Aiff => "aiff",
+            Self::Au => "au",
+            Self::Caf => "caf",
+            Self::Flac => "flac",
+            Self::Midi => "mid",
+            Self::M4a => "m4a",
+            Self::Ff => "ff",
+            Self::Pgm => "pgm",
+            Self::Pbm => "pbm",
+            Self::Xbm => "xbm",
+            Self::Xpm => "xpm",
+            Self::Sgi => "sgi",
+            Self::Ras => "ras",
+            Self::Cur => "cur",
+            Self::Heic => "heic",
+            Self::Jp2 => "jp2",
+            Self::Woff => "woff",
+            Self::Vue => "vue",
+            Self::Svelte => "svelte",
+            Self::Hpgl => "hpgl",
+            Self::Ps => "ps",
+            Self::Plist => "plist",
+            Self::Xcassets => "xcassets.json",
+            Self::Geojson => "geojson",
+            Self::Glsl => "glsl",
+            Self::DataUri => "uri.txt",
+        }
+    }
+
+    /// Returns the media category for this format.
+    #[must_use]
+    pub const fn kind(self) -> MediaKind {
+        match self {
+            Self::Png
+            | Self::Jpeg
+            | Self::Webp
+            | Self::Gif
+            | Self::Apng
+            | Self::Bmp
+            | Self::Qoi
+            | Self::Ppm
+            | Self::Hdr
+            | Self::Exr
+            | Self::Pcx
+            | Self::Fits
+            | Self::Dds
+            | Self::Ktx2
+            | Self::Ico
+            | Self::Cur
+            | Self::Icns
+            | Self::Tiff
+            | Self::Tga
+            | Self::Ff
+            | Self::Pgm
+            | Self::Pbm
+            | Self::Xbm
+            | Self::Xpm
+            | Self::Sgi
+            | Self::Ras
+            | Self::Heic
+            | Self::Jp2 => MediaKind::Raster,
+            Self::Psd
+            | Self::Tokens
+            | Self::Css
+            | Self::Html
+            | Self::Tres
+            | Self::Plist
+            | Self::Xcassets
+            | Self::Glsl
+            | Self::DataUri => MediaKind::Design,
+            Self::Svg
+            | Self::Pdf
+            | Self::Eps
+            | Self::Ps
+            | Self::Tsx
+            | Self::Vue
+            | Self::Svelte
+            | Self::VectorDrawable
+            | Self::SwiftUi
+            | Self::Gcode
+            | Self::Hpgl
+            | Self::Geojson
+            | Self::Ascii
+            | Self::Ansi => MediaKind::Vector,
+            Self::Lottie | Self::DotLottie | Self::Smil => MediaKind::Animation,
+            Self::Glb
+            | Self::Gltf
+            | Self::Obj
+            | Self::Stl
+            | Self::Ply
+            | Self::Off
+            | Self::Xyz
+            | Self::Pcd
+            | Self::Usdz
+            | Self::Fbx
+            | Self::Dae
+            | Self::X3d
+            | Self::Wrl
+            | Self::Mjcf
+            | Self::Scad => MediaKind::Model3d,
+            Self::Ttf | Self::Otf | Self::Woff => MediaKind::Font,
+            Self::Wav
+            | Self::Aiff
+            | Self::Au
+            | Self::Caf
+            | Self::Flac
+            | Self::Midi
+            | Self::M4a => MediaKind::Audio,
+            Self::Ase | Self::Gpl | Self::Aco | Self::Cube => MediaKind::Palette,
+        }
+    }
+
+    /// Returns `true` when this format is a flat raster or GPU texture image.
+    #[must_use]
+    pub const fn is_raster(self) -> bool {
+        matches!(self.kind(), MediaKind::Raster)
+    }
+
+    /// Returns `true` when this format is an audio waveform format.
+    #[must_use]
+    pub const fn is_audio(self) -> bool {
+        matches!(self.kind(), MediaKind::Audio)
+    }
+
+    /// Returns MIME type used for data-URI previews and browser rendering.
+    #[must_use]
+    pub const fn mime_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Webp => "image/webp",
+            Self::Gif => "image/gif",
+            Self::Apng => "image/apng",
+            Self::Bmp => "image/bmp",
+            Self::Qoi => "image/qoi",
+            Self::Ppm => "image/x-portable-pixmap",
+            Self::Hdr => "image/vnd.radiance",
+            Self::Exr => "image/x-exr",
+            Self::Pcx => "image/vnd.zbrush.pcx",
+            Self::Fits => "image/fits",
+            Self::Dds => "image/vnd-ms.dds",
+            Self::Ktx2 => "image/ktx2",
+            Self::Ico => "image/x-icon",
+            Self::Icns => "image/icns",
+            Self::Tiff => "image/tiff",
+            Self::Tga => "image/x-tga",
+            Self::Pdf => "application/pdf",
+            Self::Eps | Self::Ps => "application/postscript",
+            Self::Svg | Self::Smil => "image/svg+xml",
+            Self::Tsx => "text/tsx",
+            Self::VectorDrawable | Self::Mjcf | Self::Dae | Self::X3d => "application/xml",
+            Self::SwiftUi => "text/x-swift",
+            Self::Html => "text/html",
+            Self::Psd => "image/vnd.adobe.photoshop",
+            Self::Tokens | Self::Lottie | Self::Xcassets | Self::Geojson => "application/json",
+            Self::Css => "text/css",
+            Self::DotLottie => "application/zip",
+            Self::Glb => "model/gltf-binary",
+            Self::Gltf => "model/gltf+json",
+            Self::Obj
+            | Self::Ply
+            | Self::Off
+            | Self::Xyz
+            | Self::Pcd
+            | Self::Fbx
+            | Self::Wrl
+            | Self::Scad
+            | Self::Gcode
+            | Self::Gpl
+            | Self::Cube
+            | Self::Tres
+            | Self::Ascii
+            | Self::Ansi
+            | Self::Vue
+            | Self::Svelte
+            | Self::Hpgl
+            | Self::Glsl
+            | Self::DataUri => "text/plain",
+            Self::Stl => "model/stl",
+            Self::Usdz => "model/vnd.usdz+zip",
+            Self::Ase | Self::Aco => "application/octet-stream",
+            Self::Ttf => "font/ttf",
+            Self::Otf => "font/otf",
+            Self::Woff => "font/woff",
+            Self::Wav => "audio/wav",
+            Self::Aiff => "audio/aiff",
+            Self::Au => "audio/basic",
+            Self::Caf => "audio/x-caf",
+            Self::Flac => "audio/flac",
+            Self::Midi => "audio/midi",
+            Self::M4a => "audio/mp4",
+            Self::Ff => "image/farbfeld",
+            Self::Pgm => "image/x-portable-graymap",
+            Self::Pbm => "image/x-portable-bitmap",
+            Self::Xbm => "image/x-xbitmap",
+            Self::Xpm => "image/x-xpixmap",
+            Self::Sgi => "image/x-sgi",
+            Self::Ras => "image/x-cmu-raster",
+            Self::Cur => "image/x-win-bitmap",
+            Self::Heic => "image/heic",
+            Self::Jp2 => "image/jp2",
+            Self::Plist => "application/x-plist",
+        }
+    }
+
+    /// Returns all valid target formats this source format can export to.
+    #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "maps all 83 pure-Rust core formats to their valid target slices"
+    )]
+    pub const fn export_targets(self) -> &'static [Self] {
+        match self {
+            Self::Png
+            | Self::Jpeg
+            | Self::Webp
+            | Self::Gif
+            | Self::Apng
+            | Self::Bmp
+            | Self::Qoi
+            | Self::Ppm
+            | Self::Hdr
+            | Self::Exr
+            | Self::Pcx
+            | Self::Fits
+            | Self::Dds
+            | Self::Ktx2
+            | Self::Ico
+            | Self::Cur
+            | Self::Icns
+            | Self::Tiff
+            | Self::Tga
+            | Self::Ff
+            | Self::Pgm
+            | Self::Pbm
+            | Self::Xbm
+            | Self::Xpm
+            | Self::Sgi
+            | Self::Ras
+            | Self::Heic
+            | Self::Jp2
+            | Self::Psd => RASTER_EXPORT_TARGETS,
+            Self::Svg | Self::Smil => VECTOR_EXPORT_TARGETS,
+            Self::Pdf => &[Self::Pdf],
+            Self::Eps => &[Self::Eps],
+            Self::Ps => &[Self::Ps],
+            Self::Tsx => &[Self::Tsx],
+            Self::Vue => &[Self::Vue],
+            Self::Svelte => &[Self::Svelte],
+            Self::VectorDrawable => &[Self::VectorDrawable],
+            Self::SwiftUi => &[Self::SwiftUi],
+            Self::Html => &[Self::Html],
+            Self::Tres => &[Self::Tres],
+            Self::Ascii => &[Self::Ascii],
+            Self::Ansi => &[Self::Ansi],
+            Self::Gcode => &[Self::Gcode],
+            Self::Hpgl => &[Self::Hpgl],
+            Self::Geojson => &[Self::Geojson],
+            Self::Plist => &[Self::Plist],
+            Self::Xcassets => &[Self::Xcassets],
+            Self::Glsl => &[Self::Glsl],
+            Self::DataUri => &[Self::DataUri],
+            Self::Tokens => &[Self::Tokens, Self::Css, Self::Ase, Self::Gpl, Self::Aco],
+            Self::Css => &[Self::Css],
+            Self::Ase | Self::Gpl | Self::Aco | Self::Cube => PALETTE_EXPORT_TARGETS,
+            Self::Lottie | Self::DotLottie => &[
+                Self::Lottie,
+                Self::DotLottie,
+                Self::Smil,
+                Self::Png,
+                Self::Webp,
+                Self::Jpeg,
+                Self::Apng,
+                Self::Ico,
+                Self::Pdf,
+                Self::Html,
+                Self::Ase,
+                Self::Tokens,
+                Self::Css,
+            ],
+            Self::Glb
+            | Self::Gltf
+            | Self::Ply
+            | Self::Off
+            | Self::Xyz
+            | Self::Pcd
+            | Self::Obj
+            | Self::Stl => MODEL3D_EXPORT_TARGETS,
+            Self::Usdz => &[Self::Usdz],
+            Self::Fbx => &[Self::Fbx],
+            Self::Dae => &[Self::Dae],
+            Self::X3d => &[Self::X3d],
+            Self::Wrl => &[Self::Wrl],
+            Self::Mjcf => &[Self::Mjcf],
+            Self::Scad => &[Self::Scad],
+            Self::Ttf | Self::Otf | Self::Woff => &[
+                Self::Svg,
+                Self::Woff,
+                Self::Png,
+                Self::Webp,
+                Self::Tsx,
+                Self::Vue,
+                Self::Svelte,
+                Self::SwiftUi,
+                Self::Gcode,
+                Self::Hpgl,
+                Self::Html,
+                Self::Pdf,
+                Self::Obj,
+                Self::Stl,
+                Self::Usdz,
+                Self::Plist,
+                Self::DataUri,
+            ],
+            Self::Wav
+            | Self::Aiff
+            | Self::Au
+            | Self::Caf
+            | Self::Flac
+            | Self::Midi
+            | Self::M4a => AUDIO_EXPORT_TARGETS,
+        }
+    }
+
+    /// Detects a format from file contents first, falling back to the path extension.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnsupportedFormat`] when neither bytes nor filename match a supported format.
+    pub fn detect(path: Option<&Path>, bytes: &[u8]) -> Result<Self> {
+        if let Some(detected) = Self::sniff_bytes(bytes) {
+            return Ok(detected);
+        }
+        if let Some(p) = path
+            && let Some(ext) = p.extension().and_then(|e| e.to_str())
+            && let Ok(fmt) = ext.parse::<Self>()
+        {
+            return Ok(fmt);
+        }
+        let hint = path.map_or_else(
+            || format!("{} bytes", bytes.len()),
+            |p| p.display().to_string(),
+        );
+        Err(Error::UnsupportedFormat { detail: hint })
+    }
+
+    /// Detects format purely from leading magic bytes or structural markers.
+    #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single sequential magic-byte table covering all 59 pure-Rust formats"
+    )]
+    pub fn sniff_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            if png_has_actl_chunk(bytes) {
+                return Some(Self::Apng);
+            }
+            return Some(Self::Png);
+        }
+        if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            return Some(Self::Jpeg);
+        }
+        if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            return Some(Self::Webp);
+        }
+        if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+            return Some(Self::Wav);
+        }
+        if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && &bytes[8..12] == b"AIFF" {
+            return Some(Self::Aiff);
+        }
+        if bytes.len() >= 24 && bytes.starts_with(b".snd") {
+            return Some(Self::Au);
+        }
+        if bytes.len() >= 12 && bytes.starts_with(b"caff") {
+            return Some(Self::Caf);
+        }
+        if bytes.len() >= 42 && bytes.starts_with(b"fLaC") {
+            return Some(Self::Flac);
+        }
+        if bytes.len() >= 14 && bytes.starts_with(b"MThd") {
+            return Some(Self::Midi);
+        }
+        if bytes.len() >= 16 && bytes.starts_with(b"farbfeld") {
+            return Some(Self::Ff);
+        }
+        if bytes.len() >= 44 && bytes.starts_with(b"wOFF") {
+            return Some(Self::Woff);
+        }
+        if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+            let brand = &bytes[8..12];
+            if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc") {
+                return Some(Self::Heic);
+            }
+            if matches!(brand, b"M4A " | b"M4B " | b"mp42") {
+                return Some(Self::M4a);
+            }
+        }
+        if bytes.len() >= 12
+            && bytes.starts_with(&[
+                0x00, 0x00, 0x00, 0x0C, 0x6A, 0x50, 0x20, 0x20, 0x0D, 0x0A, 0x87, 0x0A,
+            ])
+        {
+            return Some(Self::Jp2);
+        }
+        if bytes.len() >= 32
+            && u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) == 0x59A6_6A95
+        {
+            return Some(Self::Ras);
+        }
+        if bytes.len() >= 512 && u16::from_be_bytes([bytes[0], bytes[1]]) == 474 && bytes[2] <= 1 {
+            return Some(Self::Sgi);
+        }
+        if bytes.len() >= 22 && bytes.starts_with(&[0x00, 0x00, 0x02, 0x00]) {
+            let count = u16::from_le_bytes([bytes[4], bytes[5]]);
+            if (1..=64).contains(&count) {
+                return Some(Self::Cur);
+            }
+        }
+        if bytes.starts_with(b"P5\n") || bytes.starts_with(b"P5 ") || bytes.starts_with(b"P2\n") {
+            return Some(Self::Pgm);
+        }
+        if bytes.starts_with(b"P4\n") || bytes.starts_with(b"P4 ") || bytes.starts_with(b"P1\n") {
+            return Some(Self::Pbm);
+        }
+        if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            return Some(Self::Gif);
+        }
+        if bytes.len() >= 54 && bytes.starts_with(b"BM") {
+            let file_size = u32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]) as usize;
+            if file_size >= 54 && file_size <= bytes.len().saturating_add(16) {
+                return Some(Self::Bmp);
+            }
+        }
+        if bytes.len() >= 14 && bytes.starts_with(b"qoif") {
+            return Some(Self::Qoi);
+        }
+        if bytes.starts_with(b"#?RADIANCE") || bytes.starts_with(b"#?RGBE") {
+            return Some(Self::Hdr);
+        }
+        if bytes.len() >= 16 && bytes.starts_with(&[0x76, 0x2F, 0x31, 0x01]) {
+            return Some(Self::Exr);
+        }
+        if bytes.len() >= 128 && bytes[0] == 0x0A && bytes[1] <= 5 && bytes[2] == 1 && bytes[3] == 8
+        {
+            return Some(Self::Pcx);
+        }
+        if bytes.len() >= 2880 && bytes.starts_with(b"SIMPLE  =") {
+            return Some(Self::Fits);
+        }
+        if bytes.len() >= 128 && bytes.starts_with(b"DDS ") {
+            return Some(Self::Dds);
+        }
+        if bytes.len() >= 80
+            && bytes.starts_with(&[
+                0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
+            ])
+        {
+            return Some(Self::Ktx2);
+        }
+        if bytes.starts_with(b"P6\n") || bytes.starts_with(b"P6 ") || bytes.starts_with(b"P7\n") {
+            return Some(Self::Ppm);
+        }
+        if bytes.len() >= 12 && bytes.starts_with(b"ASEF") {
+            return Some(Self::Ase);
+        }
+        if bytes.len() >= 22 && bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+            let count = u16::from_le_bytes([bytes[4], bytes[5]]);
+            if (1..=64).contains(&count) {
+                return Some(Self::Ico);
+            }
+        }
+        if bytes.len() >= 16 && bytes.starts_with(b"icns") {
+            return Some(Self::Icns);
+        }
+        if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+            return Some(Self::Tiff);
+        }
+        if bytes.starts_with(b"%PDF-") {
+            return Some(Self::Pdf);
+        }
+        if bytes.starts_with(b"%!PS-Adobe-") {
+            let head = &bytes[..bytes.len().min(64)];
+            if head.windows(5).any(|w| w == b"EPSF-") {
+                return Some(Self::Eps);
+            }
+            return Some(Self::Ps);
+        }
+        if bytes.len() >= 26 && &bytes[bytes.len() - 18..] == b"TRUEVISION-XFILE.\0" {
+            return Some(Self::Tga);
+        }
+        if bytes.starts_with(b"8BPS") {
+            return Some(Self::Psd);
+        }
+        if bytes.starts_with(b"glTF") {
+            return Some(Self::Glb);
+        }
+        // SFNT OpenType / TrueType font headers (12-byte offset table)
+        if bytes.len() >= 12 {
+            let sfnt = &bytes[0..4];
+            if sfnt == b"OTTO" {
+                return Some(Self::Otf);
+            }
+            if sfnt == [0x00, 0x01, 0x00, 0x00] || sfnt == b"true" {
+                let num_tables = u16::from_be_bytes([bytes[4], bytes[5]]);
+                if (1..=64).contains(&num_tables) && bytes.len() >= 12 + usize::from(num_tables) * 16
+                {
+                    return Some(Self::Ttf);
+                }
+            }
+        }
+        // Stored ZIP container sniffing (.lottie vs .usdz)
+        if bytes.starts_with(b"PK\x03\x04") {
+            let entries = read_stored_zip(bytes);
+            if entries.iter().any(|(n, _)| {
+                Path::new(n).extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("usda")
+                        || e.eq_ignore_ascii_case("usdc")
+                        || e.eq_ignore_ascii_case("usd")
+                })
+            }) {
+                return Some(Self::Usdz);
+            }
+            if entries
+                .iter()
+                .any(|(n, _)| n == "manifest.json" || n.starts_with("animations/"))
+            {
+                return Some(Self::DotLottie);
+            }
+        }
+        // Binary STL: 80-byte header + u32 triangle count + 50 * tri_count bytes
+        if bytes.len() >= 84 {
+            let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
+            if let Some(expected) = tri_count.checked_mul(50).and_then(|n| n.checked_add(84))
+                && tri_count > 0
+                && expected == bytes.len()
+            {
+                return Some(Self::Stl);
+            }
+        }
+        if bytes.starts_with(b"ply\n") || bytes.starts_with(b"ply\r\n") {
+            return Some(Self::Ply);
+        }
+        // Adobe Color Swatches (.aco): version 1 or 2 followed by count and 10-byte swatches
+        if bytes.len() >= 14
+            && (bytes[0..2] == [0x00, 0x01] || bytes[0..2] == [0x00, 0x02])
+        {
+            let count = usize::from(u16::from_be_bytes([bytes[2], bytes[3]]));
+            if count > 0 && count <= 512 && bytes.len() == 4 + count * 10 {
+                return Some(Self::Aco);
+            }
+        }
+
+        // Text-based XML / JSON / 3D / Palette / G-Code detection.
+        let prefix = std::str::from_utf8(&bytes[..bytes.len().min(4096)]).ok()?;
+        let trimmed = prefix.trim_start_matches('\u{feff}').trim_start();
+        if trimmed.starts_with("/* XPM */") {
+            return Some(Self::Xpm);
+        }
+        if trimmed.starts_with("#define ") && trimmed.contains("_width") && trimmed.contains("_bits") {
+            return Some(Self::Xbm);
+        }
+        if trimmed.starts_with("GIMP Palette") {
+            return Some(Self::Gpl);
+        }
+        if trimmed.contains("LUT_3D_SIZE") {
+            return Some(Self::Cube);
+        }
+        if trimmed.starts_with("# .PCD") || trimmed.starts_with("VERSION .7") || trimmed.contains("\nDATA ascii") {
+            return Some(Self::Pcd);
+        }
+        if trimmed.starts_with("OFF\n") || trimmed.starts_with("OFF\r\n") || trimmed.starts_with("OFF ")
+        {
+            return Some(Self::Off);
+        }
+        if trimmed.starts_with("#VRML V2.0") {
+            return Some(Self::Wrl);
+        }
+        if trimmed.starts_with("; Export2 G-Code") {
+            return Some(Self::Gcode);
+        }
+        if trimmed.starts_with("<COLLADA") || (trimmed.starts_with("<?xml") && trimmed.contains("<COLLADA")) {
+            return Some(Self::Dae);
+        }
+        if trimmed.starts_with("<X3D") || (trimmed.starts_with("<?xml") && trimmed.contains("<X3D")) {
+            return Some(Self::X3d);
+        }
+        if trimmed.starts_with("<svg")
+            || ((trimmed.starts_with("<?xml") || trimmed.starts_with("<!--"))
+                && trimmed.contains("<svg"))
+        {
+            if trimmed.contains("<animate")
+                || std::str::from_utf8(bytes).is_ok_and(|full| full.contains("<animate"))
+            {
+                return Some(Self::Smil);
+            }
+            return Some(Self::Svg);
+        }
+        if trimmed.starts_with("<!DOCTYPE html") || trimmed.starts_with("<html") {
+            return Some(Self::Html);
+        }
+        if trimmed.starts_with("<mujoco") {
+            return Some(Self::Mjcf);
+        }
+        if trimmed.starts_with("; FBX") {
+            return Some(Self::Fbx);
+        }
+        if trimmed.starts_with("# Export2 Wavefront OBJ")
+            || (trimmed.lines().any(|l| l.starts_with("v "))
+                && trimmed.lines().any(|l| l.starts_with("f ")))
+        {
+            return Some(Self::Obj);
+        }
+        if trimmed.starts_with('{') {
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(bytes) {
+                if val.get("asset").and_then(|a| a.get("version")).is_some()
+                    && (val.get("scenes").is_some()
+                        || val.get("nodes").is_some()
+                        || val.get("meshes").is_some())
+                {
+                    return Some(Self::Gltf);
+                }
+                if val.get("layers").is_some()
+                    && (val.get("v").is_some()
+                        || val.get("fr").is_some()
+                        || val.get("op").is_some())
+                {
+                    return Some(Self::Lottie);
+                }
+                if val.get("color").is_some() && val.get("$schema").is_some() {
+                    return Some(Self::Tokens);
+                }
+            }
+        }
+        None
+    }
+}
+
+fn png_has_actl_chunk(bytes: &[u8]) -> bool {
+    let mut pos = 8usize;
+    while bytes.len().saturating_sub(pos) >= 12 {
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
+        let kind = &bytes[pos + 4..pos + 8];
+        if kind == b"acTL" {
+            return true;
+        }
+        if kind == b"IDAT" || kind == b"IEND" {
+            return false;
+        }
+        let Some(next) = pos.checked_add(12).and_then(|n| n.checked_add(len)) else {
+            return false;
+        };
+        pos = next;
+    }
+    false
+}
+
+impl fmt::Display for Format {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+            Self::Webp => "webp",
+            Self::Gif => "gif",
+            Self::Apng => "apng",
+            Self::Bmp => "bmp",
+            Self::Qoi => "qoi",
+            Self::Ppm => "ppm",
+            Self::Hdr => "hdr",
+            Self::Exr => "exr",
+            Self::Pcx => "pcx",
+            Self::Fits => "fits",
+            Self::Dds => "dds",
+            Self::Ktx2 => "ktx2",
+            Self::Ico => "ico",
+            Self::Icns => "icns",
+            Self::Tiff => "tiff",
+            Self::Tga => "tga",
+            Self::Pdf => "pdf",
+            Self::Eps => "eps",
+            Self::Svg => "svg",
+            Self::Smil => "smil",
+            Self::Tsx => "tsx",
+            Self::VectorDrawable => "vectordrawable",
+            Self::SwiftUi => "swiftui",
+            Self::Html => "html",
+            Self::Tres => "tres",
+            Self::Ascii => "ascii",
+            Self::Ansi => "ansi",
+            Self::Gcode => "gcode",
+            Self::Psd => "psd",
+            Self::Tokens => "tokens",
+            Self::Css => "css",
+            Self::Ase => "ase",
+            Self::Gpl => "gpl",
+            Self::Aco => "aco",
+            Self::Cube => "cube",
+            Self::Lottie => "lottie",
+            Self::DotLottie => "dotlottie",
+            Self::Glb => "glb",
+            Self::Gltf => "gltf",
+            Self::Obj => "obj",
+            Self::Stl => "stl",
+            Self::Ply => "ply",
+            Self::Off => "off",
+            Self::Xyz => "xyz",
+            Self::Pcd => "pcd",
+            Self::Usdz => "usdz",
+            Self::Fbx => "fbx",
+            Self::Dae => "dae",
+            Self::X3d => "x3d",
+            Self::Wrl => "wrl",
+            Self::Mjcf => "mjcf",
+            Self::Scad => "scad",
+            Self::Ttf => "ttf",
+            Self::Otf => "otf",
+            Self::Wav => "wav",
+            Self::Aiff => "aiff",
+            Self::Au => "au",
+            Self::Caf => "caf",
+            Self::Flac => "flac",
+            Self::Midi => "midi",
+            Self::M4a => "m4a",
+            Self::Ff => "ff",
+            Self::Pgm => "pgm",
+            Self::Pbm => "pbm",
+            Self::Xbm => "xbm",
+            Self::Xpm => "xpm",
+            Self::Sgi => "sgi",
+            Self::Ras => "ras",
+            Self::Cur => "cur",
+            Self::Heic => "heic",
+            Self::Jp2 => "jp2",
+            Self::Woff => "woff",
+            Self::Vue => "vue",
+            Self::Svelte => "svelte",
+            Self::Hpgl => "hpgl",
+            Self::Ps => "ps",
+            Self::Plist => "plist",
+            Self::Xcassets => "xcassets",
+            Self::Geojson => "geojson",
+            Self::Glsl => "glsl",
+            Self::DataUri => "datauri",
+        })
+    }
+}
+
+impl FromStr for Format {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "png" => Ok(Self::Png),
+            "jpg" | "jpeg" => Ok(Self::Jpeg),
+            "webp" => Ok(Self::Webp),
+            "gif" => Ok(Self::Gif),
+            "apng" => Ok(Self::Apng),
+            "bmp" => Ok(Self::Bmp),
+            "qoi" => Ok(Self::Qoi),
+            "ppm" | "pam" | "pnm" => Ok(Self::Ppm),
+            "hdr" | "rgbe" => Ok(Self::Hdr),
+            "exr" => Ok(Self::Exr),
+            "pcx" => Ok(Self::Pcx),
+            "fits" | "fit" => Ok(Self::Fits),
+            "dds" => Ok(Self::Dds),
+            "ktx2" => Ok(Self::Ktx2),
+            "ico" => Ok(Self::Ico),
+            "icns" => Ok(Self::Icns),
+            "tif" | "tiff" => Ok(Self::Tiff),
+            "tga" => Ok(Self::Tga),
+            "pdf" => Ok(Self::Pdf),
+            "eps" => Ok(Self::Eps),
+            "svg" => Ok(Self::Svg),
+            "smil" => Ok(Self::Smil),
+            "tsx" | "jsx" => Ok(Self::Tsx),
+            "vectordrawable" | "vd" | "xml" => Ok(Self::VectorDrawable),
+            "swiftui" | "swift" => Ok(Self::SwiftUi),
+            "html" | "htm" => Ok(Self::Html),
+            "tres" => Ok(Self::Tres),
+            "ascii" | "txt" => Ok(Self::Ascii),
+            "ansi" | "ans" => Ok(Self::Ansi),
+            "gcode" | "nc" => Ok(Self::Gcode),
+            "psd" => Ok(Self::Psd),
+            "tokens" | "dtcg" => Ok(Self::Tokens),
+            "css" => Ok(Self::Css),
+            "ase" => Ok(Self::Ase),
+            "gpl" => Ok(Self::Gpl),
+            "aco" => Ok(Self::Aco),
+            "cube" | "lut" => Ok(Self::Cube),
+            "lottie" | "json" => Ok(Self::Lottie),
+            "dotlottie" => Ok(Self::DotLottie),
+            "glb" => Ok(Self::Glb),
+            "gltf" => Ok(Self::Gltf),
+            "obj" => Ok(Self::Obj),
+            "stl" => Ok(Self::Stl),
+            "ply" => Ok(Self::Ply),
+            "off" => Ok(Self::Off),
+            "xyz" => Ok(Self::Xyz),
+            "pcd" => Ok(Self::Pcd),
+            "usdz" => Ok(Self::Usdz),
+            "fbx" => Ok(Self::Fbx),
+            "dae" | "collada" => Ok(Self::Dae),
+            "x3d" => Ok(Self::X3d),
+            "wrl" | "vrml" => Ok(Self::Wrl),
+            "mjcf" => Ok(Self::Mjcf),
+            "scad" => Ok(Self::Scad),
+            "ttf" => Ok(Self::Ttf),
+            "otf" => Ok(Self::Otf),
+            "wav" | "wave" => Ok(Self::Wav),
+            "aiff" | "aif" => Ok(Self::Aiff),
+            "au" | "snd" => Ok(Self::Au),
+            "caf" => Ok(Self::Caf),
+            "flac" => Ok(Self::Flac),
+            "mid" | "midi" => Ok(Self::Midi),
+            "m4a" | "aac" => Ok(Self::M4a),
+            "ff" | "farbfeld" => Ok(Self::Ff),
+            "pgm" => Ok(Self::Pgm),
+            "pbm" => Ok(Self::Pbm),
+            "xbm" => Ok(Self::Xbm),
+            "xpm" => Ok(Self::Xpm),
+            "sgi" | "rgb" => Ok(Self::Sgi),
+            "ras" | "sun" => Ok(Self::Ras),
+            "cur" => Ok(Self::Cur),
+            "heic" | "heif" => Ok(Self::Heic),
+            "jp2" | "j2k" => Ok(Self::Jp2),
+            "woff" => Ok(Self::Woff),
+            "vue" => Ok(Self::Vue),
+            "svelte" => Ok(Self::Svelte),
+            "hpgl" | "plt" => Ok(Self::Hpgl),
+            "ps" => Ok(Self::Ps),
+            "plist" => Ok(Self::Plist),
+            "xcassets" => Ok(Self::Xcassets),
+            "geojson" => Ok(Self::Geojson),
+            "glsl" | "frag" => Ok(Self::Glsl),
+            "datauri" | "uri" => Ok(Self::DataUri),
+            other => Err(Error::UnsupportedFormat {
+                detail: other.to_owned(),
+            }),
+        }
+    }
+}

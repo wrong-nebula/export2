@@ -1,0 +1,43 @@
+name: Design & Vector Brand Swap
+description: Strip hidden/guide layers, shift red accents to brand blue, and export clean SVG + WebP assets
+rules:
+  - name: Clean & recolor SVGs
+    when:
+      glob: "*.svg"
+      formats: [svg]
+    ops:
+      - op: strip-layers
+        target:
+          mode: hidden
+      - op: strip-layers
+        target:
+          mode: matching
+          pattern: "guide*"
+      - op: recolor
+        from: red
+        to: "#2563eb"
+        tolerance: 0.25
+      - op: optimize
+    export:
+      format: svg
+      subdir: vectors
+
+  - name: Flatten PSDs to WebP
+    when:
+      glob: "*.psd"
+      formats: [psd]
+    ops:
+      - op: strip-layers
+        target:
+          mode: hidden
+      - op: recolor
+        from: red
+        to: "#2563eb"
+        tolerance: 0.30
+      - op: resize
+        width: 1600
+        mode: fit
+    export:
+      format: webp
+      subdir: raster
+      quality: 88

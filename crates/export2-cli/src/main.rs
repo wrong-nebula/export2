@@ -1,0 +1,1777 @@
+//! `export2`: CLI for Export², the IFTTT of visual, vector, animation, and 3D files.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use anyhow::{Context, Result, anyhow, bail};
+use clap::{Parser, Subcommand};
+use export2_core::{
+    Anchor, AspectFrameMode, AssetPolicy, BundleEntry, ColorSwap, DEFAULT_COLOR_TOLERANCE,
+    ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
+    Recipe, ResizeMode, Rgba, WatchEvent, assemble_gif, check_path,
+    compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
+    inspect_file, pack_atlas, process_bytes_with_options, process_file, run_recipe_with_options,
+    watch_folder, watch_multiple,
+};
+
+mod mcp;
+mod scaffold;
+mod video;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "export2",
+    version,
+    about = "Export²: programmable file automation for 2D, PSD, SVG, Lottie, and 3D (GLB/glTF)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Inspect an asset's dimensions, layers, colors, animations, or 3D materials.
+    Inspect {
+        /// Path to the file to inspect.
+        input: PathBuf,
+        /// Emit machine-readable JSON instead of formatted summary.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Transform and convert a single file with inline flags (no recipe file required).
+    Convert(Box<ConvertArgs>),
+
+    /// Execute a YAML/JSON recipe across a file or directory in parallel.
+    Run {
+        /// Path to the recipe file (`.yaml` or `.json`).
+        recipe: PathBuf,
+        /// Input file or directory to process.
+        input: PathBuf,
+        /// Output directory for exported files.
+        #[arg(short, long, default_value = "./export2-out")]
+        output: PathBuf,
+        /// Simulate execution without writing files.
+        #[arg(long)]
+        dry_run: bool,
+        /// Permit opt-in `exec` external plugin operations in the recipe.
+        #[arg(long)]
+        allow_exec: bool,
+        /// Override recipe template variables (`--var key=val`). Repeatable.
+        #[arg(long = "var")]
+        vars: Vec<String>,
+        /// Emit report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Lint assets against size, dimension, hidden-layer, animation, or 3D triangle budgets (CI / pre-commit).
+    Check {
+        /// File or directory to check.
+        input: PathBuf,
+        /// Maximum file size in bytes.
+        #[arg(long)]
+        max_bytes: Option<usize>,
+        /// Maximum pixel width.
+        #[arg(long)]
+        max_width: Option<u32>,
+        /// Maximum pixel height.
+        #[arg(long)]
+        max_height: Option<u32>,
+        /// Fail on hidden layers (SVG/PSD/Lottie).
+        #[arg(long)]
+        forbid_hidden_layers: bool,
+        /// Fail on animations or 3D clips.
+        #[arg(long)]
+        forbid_animations: bool,
+        /// Maximum 3D triangle count.
+        #[arg(long)]
+        max_triangles: Option<usize>,
+        /// Automatically repair fixable violations in place.
+        #[arg(long)]
+        fix: bool,
+        /// Emit report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Watch a folder and automatically run a recipe on new or modified files (IFTTT mode).
+    Watch {
+        /// Path to the recipe file (`.yaml` or `.json`).
+        recipe: PathBuf,
+        /// Directory to watch recursively.
+        input: PathBuf,
+        /// Output directory for exported files.
+        #[arg(short, long, default_value = "./export2-out")]
+        output: PathBuf,
+    },
+
+    /// Run multiple watched-folder rules concurrently from a YAML multi-watch config.
+    WatchAll {
+        /// Path to multi-watcher YAML config (`watchers: [{ name, recipe, input, output }]`).
+        config: PathBuf,
+    },
+
+    /// Write a starter multi-format Export² YAML recipe to disk.
+    Init {
+        /// Destination recipe path.
+        #[arg(default_value = "export2.yaml")]
+        path: PathBuf,
+    },
+
+    /// Start the Export² Model Context Protocol (MCP) server over stdio for AI agents.
+    Mcp,
+
+    /// Perceptual & structural diff between two assets with optional PNG heatmap.
+    Diff {
+        /// Original (`before`) asset path.
+        before: PathBuf,
+        /// Modified (`after`) asset path.
+        after: PathBuf,
+        /// Optional path to write a highlighted PNG diff heatmap.
+        #[arg(long)]
+        heatmap: Option<PathBuf>,
+        /// Fail (exit non-zero) if changed pixel percentage exceeds this threshold (`0.0..=100.0`).
+        #[arg(long)]
+        threshold: Option<f64>,
+        /// Emit report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Pack multiple assets (PNG, SVG, PSD, Lottie, GLB) into a single texture atlas + JSON manifest.
+    Atlas {
+        /// Input asset paths.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output atlas image path (`.png` or `.webp`).
+        #[arg(short, long, default_value = "atlas.png")]
+        output: PathBuf,
+        /// Optional JSON sprite manifest path.
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// Padding in pixels between sprites.
+        #[arg(long, default_value_t = 4)]
+        padding: u32,
+        /// Maximum atlas row width in pixels.
+        #[arg(long, default_value_t = 2048)]
+        max_width: u32,
+    },
+
+    /// Render mixed 2D/SVG/PSD/Lottie/3D assets into a studio contact sheet grid image.
+    ContactSheet {
+        /// Input asset paths.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output image path.
+        #[arg(short, long, default_value = "contact-sheet.png")]
+        output: PathBuf,
+        /// Number of columns in the grid.
+        #[arg(long, default_value_t = 4)]
+        columns: u32,
+        /// Cell width & height in pixels.
+        #[arg(long, default_value_t = 192)]
+        cell_size: u32,
+        /// Gap between cells in pixels.
+        #[arg(long, default_value_t = 12)]
+        gap: u32,
+        /// Background hex/name color (default `#f5f4f0`).
+        #[arg(long, default_value = "#f5f4f0")]
+        background: String,
+    },
+
+    /// Assemble multiple frames (PNG/SVG/WebP) into a looping animated GIF.
+    Gif {
+        /// Ordered input frame paths.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output `.gif` path.
+        #[arg(short, long, default_value = "animation.gif")]
+        output: PathBuf,
+        /// Playback framerate (`1..=60`).
+        #[arg(long, default_value_t = 12)]
+        fps: u32,
+    },
+
+    /// Convert MP4/MOV/WebM video clips to looping GIF, WebP, MP4, or PNG thumbnails (via auto-detected `ffmpeg`).
+    Video {
+        /// Input video file path.
+        input: PathBuf,
+        /// Output file path (`.gif`, `.webp`, `.mp4`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional framerate.
+        #[arg(long)]
+        fps: Option<u32>,
+        /// Optional output width in pixels (aspect-preserving).
+        #[arg(long)]
+        width: Option<u32>,
+        /// Optional start time in seconds.
+        #[arg(long)]
+        start: Option<f32>,
+        /// Optional duration in seconds.
+        #[arg(long)]
+        duration: Option<f32>,
+    },
+
+    /// Compile a plain-English automation goal into a deterministic Export² YAML recipe.
+    Make {
+        /// Plain-English description (e.g. "make all PNGs 1:1 smart-crop WebP under 150KB").
+        prompt: String,
+        /// Optional path to write the compiled YAML recipe.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Emit compiled intent as JSON instead of YAML.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Package files into a `.zip` archive containing a SHA-256 `export2-receipt.json`.
+    Bundle {
+        /// Files to include in the archive.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output `.zip` archive path.
+        #[arg(short, long, default_value = "export2-bundle.zip")]
+        output: PathBuf,
+    },
+
+    /// Scaffold a GitHub Actions asset-linting workflow and optional Git pre-commit hook.
+    CiInit {
+        /// Target repository directory (default: current directory).
+        #[arg(default_value = ".")]
+        root: PathBuf,
+        /// Also install a `.git/hooks/pre-commit` script.
+        #[arg(long)]
+        pre_commit: bool,
+    },
+
+    /// Print shell completion script (`zsh`, `bash`, or `fish`).
+    Completions {
+        /// Target shell: `zsh`, `bash`, or `fish`.
+        shell: String,
+    },
+
+    /// Generate a macOS Finder Quick Action `.workflow` bundle for any Export² recipe.
+    QuickAction {
+        /// Recipe YAML/JSON path invoked by Finder.
+        recipe: PathBuf,
+        /// Quick Action display name in Finder context menu.
+        #[arg(short, long, default_value = "Export² Run Recipe")]
+        name: String,
+        /// Output directory for the `.workflow` bundle.
+        #[arg(short, long, default_value = ".")]
+        output_dir: PathBuf,
+    },
+
+    /// Explode a multi-layer (PSD/SVG/Lottie) or multi-frame (GIF) asset into individual files inside a `.zip` bundle.
+    Explode {
+        /// Input PSD, SVG, GIF, Lottie JSON, or dotLottie file.
+        input: PathBuf,
+        /// Output `.zip` archive path.
+        #[arg(short, long, default_value = "exploded.zip")]
+        output: PathBuf,
+    },
+
+    /// Native macOS integrations (Quick Actions, `launchd` `LaunchAgents`, Raycast, Folder Actions, Clipboard, `QuickLook`, Finder tags).
+    Macos {
+        #[command(subcommand)]
+        action: MacosAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum MacosAction {
+    /// Inspect native macOS codec and automation availability (`sips`, `afconvert`, `qlmanage`, `shortcuts`, `launchctl`).
+    Status {
+        /// Emit capabilities as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install a Finder right-click Quick Action `.workflow` directly into `~/Library/Services` (or `--output-dir`).
+    InstallQuickAction {
+        /// Recipe YAML/JSON path.
+        recipe: PathBuf,
+        /// Display name in Finder Quick Actions menu.
+        #[arg(short, long, default_value = "Export2 Pipeline")]
+        name: String,
+        /// Optional custom destination directory (defaults to `~/Library/Services`).
+        #[arg(short, long)]
+        output_dir: Option<PathBuf>,
+    },
+    /// Install a reboot-persistent `launchd` `WatchPaths` `LaunchAgent` `.plist` into `~/Library/LaunchAgents`.
+    InstallLaunchAgent {
+        /// Recipe YAML/JSON path.
+        recipe: PathBuf,
+        /// Input directory to monitor via macOS `WatchPaths`.
+        input: PathBuf,
+        /// Output directory for exported files.
+        #[arg(short, long, default_value = "./export2-out")]
+        output: PathBuf,
+        /// Agent label name.
+        #[arg(short, long, default_value = "studio")]
+        name: String,
+        /// Optional custom destination directory (defaults to `~/Library/LaunchAgents`).
+        #[arg(long)]
+        agents_dir: Option<PathBuf>,
+    },
+    /// Generate an executable Raycast Script Command `.sh` wired to a recipe.
+    RaycastScript {
+        /// Recipe YAML/JSON path.
+        recipe: PathBuf,
+        /// Command title in Raycast.
+        #[arg(short, long, default_value = "Run Pipeline")]
+        name: String,
+        /// Output directory for processed files.
+        #[arg(short, long, default_value = "./export2-out")]
+        output: PathBuf,
+        /// Directory where the `.sh` script will be written.
+        #[arg(long, default_value = ".")]
+        scripts_dir: PathBuf,
+    },
+    /// Generate a Finder Folder Action `.applescript`.
+    FolderAction {
+        /// Recipe YAML/JSON path.
+        recipe: PathBuf,
+        /// Folder Action display name.
+        #[arg(short, long, default_value = "Auto Export")]
+        name: String,
+        /// Output directory for processed files.
+        #[arg(short, long, default_value = "./export2-out")]
+        output: PathBuf,
+        /// Directory where the `.applescript` will be written.
+        #[arg(long, default_value = ".")]
+        scripts_dir: PathBuf,
+    },
+    /// Read an image from the macOS clipboard, convert it, and copy the result back to the clipboard.
+    Clipboard {
+        /// Target format (e.g. `png`, `webp`, `svg`, `datauri`, `ascii`).
+        #[arg(short, long, default_value = "png")]
+        format: Format,
+        /// Optional resize width in pixels.
+        #[arg(long)]
+        width: Option<u32>,
+        /// Optional color swap (`from:to`).
+        #[arg(long)]
+        recolor: Option<String>,
+        /// Show a macOS Notification Center confirmation.
+        #[arg(long)]
+        notify: bool,
+    },
+    /// Render a macOS `QuickLook` PNG thumbnail for any local file using `qlmanage`.
+    Quicklook {
+        /// Input file path.
+        input: PathBuf,
+        /// Output PNG path.
+        #[arg(short, long, default_value = "quicklook-thumb.png")]
+        output: PathBuf,
+        /// Maximum thumbnail edge in pixels.
+        #[arg(long, default_value_t = 512)]
+        size: u32,
+    },
+    /// Apply a macOS Finder color/search tag via `xattr` (and optionally reveal in Finder).
+    Tag {
+        /// File to tag.
+        path: PathBuf,
+        /// Finder tag label (e.g. `Exported`, `Blue`, `Green`).
+        tag: String,
+        /// Also reveal the file in Finder (`open -R`).
+        #[arg(long)]
+        reveal: bool,
+    },
+    /// Apple Vision neural image tasks on Apple Silicon (`cutout`, `ocr`, `classify`, `redact`, `deskew`).
+    Vision {
+        #[command(subcommand)]
+        op: VisionAction,
+    },
+    /// Apple Neural Engine (`ANE`) Core ML runner & model cache (`probe`, `models`, `run`).
+    Ane {
+        #[command(subcommand)]
+        op: AneAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum VisionAction {
+    /// Neural foreground subject cutout (`VNGenerateForegroundInstanceMaskRequest`).
+    Cutout {
+        /// Input image file.
+        input: PathBuf,
+        /// Output transparent PNG path.
+        #[arg(short, long, default_value = "cutout.png")]
+        output: PathBuf,
+    },
+    /// High-accuracy OCR text extraction (`VNRecognizeTextRequest`).
+    Ocr {
+        /// Input image file.
+        input: PathBuf,
+        /// Emit structured JSON with bounding boxes & confidences.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Semantic image classification (`VNClassifyImageRequest`) with optional Finder Spotlight auto-tagging.
+    Classify {
+        /// Input image file.
+        input: PathBuf,
+        /// Number of top labels to return.
+        #[arg(long, default_value_t = 6)]
+        top: usize,
+        /// Apply the top classification label directly as a macOS Finder Spotlight tag!
+        #[arg(long)]
+        tag: bool,
+        /// Emit structured JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Privacy redaction blurring detected faces and/or OCR text lines.
+    Redact {
+        /// Input image file.
+        input: PathBuf,
+        /// Output PNG path.
+        #[arg(short, long, default_value = "redacted.png")]
+        output: PathBuf,
+        /// Blur detected human faces.
+        #[arg(long, default_value_t = true)]
+        faces: bool,
+        /// Blur detected OCR text lines.
+        #[arg(long, default_value_t = true)]
+        text: bool,
+        /// Blur radius in pixels.
+        #[arg(long, default_value_t = 14.0)]
+        radius: f32,
+    },
+    /// Perspective-rectify a photographed document, whiteboard, or sketch.
+    Deskew {
+        /// Input image file.
+        input: PathBuf,
+        /// Output PNG path.
+        #[arg(short, long, default_value = "deskewed.png")]
+        output: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AneAction {
+    /// Probe Apple Silicon `ANE` & Vision capabilities and list cached Core ML models.
+    Probe {
+        /// Emit JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a local `.mlpackage` or `.mlmodelc` Core ML model on the Apple Neural Engine (`ANE`).
+    Run {
+        /// Path or cached filename of `.mlpackage` / `.mlmodelc` model.
+        model: String,
+        /// Input image file.
+        input: PathBuf,
+        /// Output PNG path.
+        #[arg(short, long, default_value = "ane-out.png")]
+        output: PathBuf,
+        /// Compute unit target: `ane`, `all`, `gpu`, or `cpu`.
+        #[arg(long, default_value = "ane")]
+        compute: String,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "CLI boolean flags map directly to clap options"
+)]
+struct ConvertArgs {
+    /// Source asset file (PNG, JPG, WebP, GIF, PSD, SVG, Lottie JSON, GLB, glTF).
+    input: PathBuf,
+    /// Output file path. Format is inferred from extension unless `--format` is set.
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Explicit target format (png, jpg, webp, gif, svg, lottie, glb, gltf).
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Strip layers/nodes: `all`, `hidden`, or a glob pattern (e.g. `guide*`). Repeatable.
+    #[arg(long = "strip-layers")]
+    strip_layers: Vec<String>,
+    /// Flatten layer hierarchy while keeping visible artwork.
+    #[arg(long)]
+    flatten: bool,
+    /// Swap color in `from:to` form (e.g. `red:blue` or `#ff0000:#0055ff`). Repeatable.
+    #[arg(long = "recolor")]
+    recolor: Vec<String>,
+    /// Color match tolerance `0.0..=1.0` for `--recolor`.
+    #[arg(long, default_value_t = DEFAULT_COLOR_TOLERANCE)]
+    tolerance: f32,
+    /// Restrict `--recolor` to materials matching this glob (for GLB/glTF).
+    #[arg(long)]
+    material: Option<String>,
+    /// Resize width in pixels (or max texture width for GLB).
+    #[arg(long)]
+    width: Option<u32>,
+    /// Resize height in pixels (or max texture height for GLB).
+    #[arg(long)]
+    height: Option<u32>,
+    /// Crop uniform or transparent borders.
+    #[arg(long)]
+    trim: bool,
+    /// Remove solid/edge-connected background into transparent alpha.
+    #[arg(long)]
+    remove_bg: bool,
+    /// Color tolerance (`0..=255`) for `--remove-bg`.
+    #[arg(long, default_value_t = 28)]
+    bg_tolerance: u8,
+    /// Soft alpha feathering band (`0..=120`) for `--remove-bg`.
+    #[arg(long, default_value_t = 16)]
+    bg_feather: u8,
+    /// Composite an overlay PNG/SVG watermark onto the asset.
+    #[arg(long)]
+    composite: Option<String>,
+    /// Convert colors to grayscale.
+    #[arg(long)]
+    grayscale: bool,
+    /// Invert RGB channels.
+    #[arg(long)]
+    invert: bool,
+    /// Adjust brightness (`-1.0..=1.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    brightness: Option<f32>,
+    /// Adjust contrast (`-1.0..=1.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    contrast: Option<f32>,
+    /// Adjust saturation (`-1.0..=1.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    saturation: Option<f32>,
+    /// Rotate hue in degrees (`-180..=180`).
+    #[arg(long, allow_hyphen_values = true)]
+    hue: Option<f32>,
+    /// Apply box blur radius (`0..=24` px).
+    #[arg(long)]
+    blur: Option<f32>,
+    /// Apply duotone gradient in `shadow:highlight` form (e.g. `#1e1b4b:#38bdf8`).
+    #[arg(long)]
+    duotone: Option<String>,
+    /// Frame to aspect ratio `W:H` (e.g. `16:9`, `1:1`, `9:16`).
+    #[arg(long)]
+    aspect: Option<String>,
+    /// Output width in pixels for `--aspect` (default `1200`).
+    #[arg(long, default_value_t = 1200)]
+    aspect_width: u32,
+    /// Framing mode for `--aspect`: `crop`, `blur-fill`, or `solid-fill`.
+    #[arg(long, default_value = "blur-fill")]
+    aspect_mode: String,
+    /// Stamp a crisp text label or watermark onto the output (supports `{width}x{height}`).
+    #[arg(long)]
+    stamp: Option<String>,
+    /// Optimize 3D mesh target ratio (`0.05..=1.0`).
+    #[arg(long)]
+    decimate: Option<f32>,
+    /// Cap embedded 3D texture max dimension in pixels.
+    #[arg(long)]
+    max_tex: Option<u32>,
+    /// Target maximum output file size in KB (auto-optimizes quality/scale).
+    #[arg(long)]
+    max_kb: Option<u32>,
+    /// Apply a built-in filmic LUT (`kodak-2383`, `fuji-velvia`, `bleach-bypass`, `warm-film`) or `.cube` file path.
+    #[arg(long)]
+    lut: Option<String>,
+    /// LUT blend intensity (`0.0..=1.0`, default `0.85`).
+    #[arg(long, default_value_t = 0.85)]
+    lut_intensity: f32,
+    /// Strip animation clips (GLB/glTF) or freeze Lottie to frame 0.
+    #[arg(long)]
+    strip_animations: bool,
+    /// Strip editor metadata, comments, and glTF extras.
+    #[arg(long)]
+    strip_metadata: bool,
+    /// Uniform 3D scale multiplier (GLB/glTF).
+    #[arg(long)]
+    scale_3d: Option<f32>,
+    /// Center 3D mesh at origin (combine with `--ground-y` or `--normalize-3d`).
+    #[arg(long)]
+    center_3d: bool,
+    /// Ground 3D mesh bottom at `y = 0` when centering.
+    #[arg(long)]
+    ground_y: bool,
+    /// Normalize 3D mesh bounding extent to `1.0` when centering.
+    #[arg(long)]
+    normalize_3d: bool,
+    /// Fit and center artwork onto a fixed `WxH` canvas (e.g. `1024x1024`).
+    #[arg(long)]
+    pad: Option<String>,
+    /// Safe margin in pixels for `--pad`.
+    #[arg(long, default_value_t = 0)]
+    pad_margin: u32,
+    /// Optional background fill color for `--pad` (e.g. `#ffffff`).
+    #[arg(long)]
+    pad_bg: Option<String>,
+    /// Optimize output (strip comments, round Lottie floats, compact output).
+    #[arg(long)]
+    optimize: bool,
+    /// JPEG/WebP quality (1..=100).
+    #[arg(long)]
+    quality: Option<u8>,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "top-level CLI subcommand dispatch matches all clap variants"
+)]
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .without_time()
+        .init();
+
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Inspect { input, json } => cmd_inspect(&input, json),
+        Command::Convert(args) => cmd_convert(*args),
+        Command::Run {
+            recipe,
+            input,
+            output,
+            dry_run,
+            allow_exec,
+            vars,
+            json,
+        } => cmd_run(&recipe, &input, &output, dry_run, allow_exec, &vars, json),
+        Command::Check {
+            input,
+            max_bytes,
+            max_width,
+            max_height,
+            forbid_hidden_layers,
+            forbid_animations,
+            max_triangles,
+            fix,
+            json,
+        } => cmd_check(
+            &input,
+            &AssetPolicy {
+                max_bytes,
+                max_width,
+                max_height,
+                forbid_hidden_layers,
+                forbid_animations,
+                max_triangles,
+            },
+            fix,
+            json,
+        ),
+        Command::Watch {
+            recipe,
+            input,
+            output,
+        } => cmd_watch(&recipe, &input, &output),
+        Command::WatchAll { config } => cmd_watch_all(&config),
+        Command::Init { path } => cmd_init(&path),
+        Command::Mcp => mcp::run_stdio(),
+        Command::Diff {
+            before,
+            after,
+            heatmap,
+            threshold,
+            json,
+        } => cmd_diff(&before, &after, heatmap.as_deref(), threshold, json),
+        Command::Atlas {
+            inputs,
+            output,
+            manifest,
+            padding,
+            max_width,
+        } => {
+            let m = pack_atlas(&inputs, &output, manifest.as_deref(), padding, max_width)?;
+            println!(
+                "Export² atlas: {} sprites -> {} ({}x{})",
+                m.sprites.len(),
+                output.display(),
+                m.width,
+                m.height
+            );
+            Ok(())
+        }
+        Command::ContactSheet {
+            inputs,
+            output,
+            columns,
+            cell_size,
+            gap,
+            background,
+        } => {
+            let bg = background.parse::<Rgba>().context("parsing --background")?;
+            let (w, h) = contact_sheet(&inputs, &output, columns, cell_size, gap, bg)?;
+            println!(
+                "Export² contact-sheet: {} assets -> {} ({w}x{h})",
+                inputs.len(),
+                output.display()
+            );
+            Ok(())
+        }
+        Command::Gif {
+            inputs,
+            output,
+            fps,
+        } => {
+            let count = assemble_gif(&inputs, &output, fps)?;
+            println!(
+                "Export² gif: {count} frames @ {fps} fps -> {}",
+                output.display()
+            );
+            Ok(())
+        }
+        Command::Video {
+            input,
+            output,
+            fps,
+            width,
+            start,
+            duration,
+        } => {
+            video::convert_video(&video::VideoOptions {
+                input: &input,
+                output: &output,
+                fps,
+                width,
+                start_secs: start,
+                duration_secs: duration,
+            })?;
+            println!(
+                "Export² video: {} -> {}",
+                input.display(),
+                output.display()
+            );
+            Ok(())
+        }
+        Command::Make {
+            prompt,
+            output,
+            json,
+        } => {
+            let compiled = compile_natural_language_recipe(&prompt);
+            if let Some(out_path) = output {
+                fs::write(&out_path, &compiled.yaml)
+                    .with_context(|| format!("writing {}", out_path.display()))?;
+                println!("Wrote {} ({})", out_path.display(), compiled.summary);
+            } else if json {
+                println!("{}", serde_json::to_string_pretty(&compiled)?);
+            } else {
+                println!("# {}", compiled.summary);
+                print!("{}", compiled.yaml);
+            }
+            Ok(())
+        }
+        Command::Bundle { inputs, output } => {
+            let mut entries = Vec::with_capacity(inputs.len());
+            for path in &inputs {
+                let bytes =
+                    fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("asset.bin")
+                    .to_string();
+                let fmt = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("bin")
+                    .to_ascii_lowercase();
+                entries.push(BundleEntry {
+                    path: name,
+                    input_bytes: bytes.len(),
+                    bytes,
+                    format: fmt,
+                });
+            }
+            let (zip_bytes, receipt) = create_zip_bundle(&entries);
+            if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&output, &zip_bytes)
+                .with_context(|| format!("writing {}", output.display()))?;
+            println!(
+                "Export² bundle: {} files -> {} ({} bytes, receipt sha256 included)",
+                receipt.file_count,
+                output.display(),
+                zip_bytes.len()
+            );
+            Ok(())
+        }
+        Command::CiInit { root, pre_commit } => {
+            let created = scaffold::write_ci_scaffold(&root, pre_commit)?;
+            for p in created {
+                println!("Created {}", p.display());
+            }
+            Ok(())
+        }
+        Command::Completions { shell } => {
+            let script = scaffold::completion_script(&shell)?;
+            print!("{script}");
+            Ok(())
+        }
+        Command::QuickAction {
+            recipe,
+            name,
+            output_dir,
+        } => {
+            let bundle = scaffold::write_macos_quick_action(&recipe, &name, &output_dir)?;
+            println!("Created macOS Quick Action: {}", bundle.display());
+            Ok(())
+        }
+        Command::Explode { input, output } => {
+            let bytes = fs::read(&input).with_context(|| format!("reading {}", input.display()))?;
+            let exploded = explode_bytes(&bytes, Some(&input))?;
+            if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&output, &exploded.zip_bytes)
+                .with_context(|| format!("writing {}", output.display()))?;
+            println!(
+                "Export² explode ({}): {} files -> {} ({} bytes)",
+                exploded.source_format,
+                exploded.receipt.file_count,
+                output.display(),
+                exploded.zip_bytes.len()
+            );
+            Ok(())
+        }
+        Command::Macos { action } => cmd_macos(action),
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "dispatches all macOS CLI subcommands in one handler"
+)]
+fn cmd_macos(action: MacosAction) -> Result<()> {
+    match action {
+        MacosAction::Status { json } => {
+            let caps = export2_core::probe_capabilities();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&caps)?);
+            } else {
+                println!("macOS host:     {}", caps.is_macos);
+                println!("sips (HEIC/JP2): {}", caps.has_sips);
+                println!("afconvert (M4A): {}", caps.has_afconvert);
+                println!("qlmanage (QL):   {}", caps.has_qlmanage);
+                println!("shortcuts CLI:   {}", caps.has_shortcuts);
+                println!("launchctl:       {}", caps.has_launchctl);
+                println!("Apple Vision/ANE: {}", caps.has_apple_ml);
+                if let Some(p) = &caps.apple_ml_path {
+                    println!("apple-ml helper: {p}");
+                }
+                if let Some(dir) = &caps.services_dir {
+                    println!("Services dir:    {dir}");
+                }
+                if let Some(dir) = &caps.launch_agents_dir {
+                    println!("LaunchAgents:    {dir}");
+                }
+            }
+            Ok(())
+        }
+        MacosAction::InstallQuickAction {
+            recipe,
+            name,
+            output_dir,
+        } => {
+            let dest = output_dir.unwrap_or_else(|| {
+                let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_owned());
+                PathBuf::from(home).join("Library/Services")
+            });
+            let bundle = scaffold::write_macos_quick_action(&recipe, &name, &dest)?;
+            println!("Installed macOS Quick Action: {}", bundle.display());
+            Ok(())
+        }
+        MacosAction::InstallLaunchAgent {
+            recipe,
+            input,
+            output,
+            name,
+            agents_dir,
+        } => {
+            let dest = agents_dir.unwrap_or_else(|| {
+                let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_owned());
+                PathBuf::from(home).join("Library/LaunchAgents")
+            });
+            let plist = scaffold::write_macos_launch_agent(&recipe, &name, &input, &output, &dest)?;
+            println!("Installed LaunchAgent: {}", plist.display());
+            println!("Load with: launchctl load -w \"{}\"", plist.display());
+            Ok(())
+        }
+        MacosAction::RaycastScript {
+            recipe,
+            name,
+            output,
+            scripts_dir,
+        } => {
+            let path = scaffold::write_macos_raycast_script(&recipe, &name, &output, &scripts_dir)?;
+            println!("Created Raycast Script Command: {}", path.display());
+            Ok(())
+        }
+        MacosAction::FolderAction {
+            recipe,
+            name,
+            output,
+            scripts_dir,
+        } => {
+            let path = scaffold::write_macos_folder_action(&recipe, &name, &output, &scripts_dir)?;
+            println!("Created Finder Folder Action: {}", path.display());
+            Ok(())
+        }
+        MacosAction::Clipboard {
+            format,
+            width,
+            recolor,
+            notify,
+        } => {
+            let png = export2_core::macos::read_clipboard_png()?;
+            let mut ops = Vec::new();
+            if let Some(w) = width {
+                ops.push(Operation::Resize {
+                    width: Some(w),
+                    height: None,
+                    mode: ResizeMode::Fit,
+                });
+            }
+            if let Some(pair) = recolor {
+                let (from, to) = parse_color_pair(&pair)?;
+                ops.push(Operation::Recolor {
+                    from,
+                    to,
+                    tolerance: DEFAULT_COLOR_TOLERANCE,
+                    target_name: None,
+                });
+            }
+            let res = process_bytes_with_options(
+                &png,
+                Some(Path::new("clipboard.png")),
+                &ops,
+                Some(format),
+                None,
+                ProcessOptions::default(),
+            )?;
+            let is_text = matches!(
+                format,
+                Format::Svg
+                    | Format::Smil
+                    | Format::Tsx
+                    | Format::Vue
+                    | Format::Svelte
+                    | Format::SwiftUi
+                    | Format::VectorDrawable
+                    | Format::Html
+                    | Format::Ascii
+                    | Format::Ansi
+                    | Format::Tokens
+                    | Format::Css
+                    | Format::Plist
+                    | Format::Xcassets
+                    | Format::Glsl
+                    | Format::DataUri
+            );
+            export2_core::macos::write_clipboard(&res.bytes, is_text)?;
+            println!(
+                "Export² clipboard: PNG ({} B) -> {} ({} B, {} ms)",
+                res.before.byte_size,
+                res.output_format,
+                res.after.byte_size,
+                res.elapsed_ms
+            );
+            if notify {
+                let _ = export2_core::macos::send_notification(
+                    "Export2 Clipboard",
+                    &format!("Converted to {} ({} B)", res.output_format, res.after.byte_size),
+                );
+            }
+            Ok(())
+        }
+        MacosAction::Quicklook {
+            input,
+            output,
+            size,
+        } => {
+            let png = export2_core::macos::quicklook_thumbnail_png(&input, size)?;
+            fs::write(&output, &png)
+                .with_context(|| format!("writing {}", output.display()))?;
+            println!(
+                "Export² QuickLook: {} -> {} ({} bytes)",
+                input.display(),
+                output.display(),
+                png.len()
+            );
+            Ok(())
+        }
+        MacosAction::Tag { path, tag, reveal } => {
+            export2_core::macos::tag_finder_file(&path, &tag)?;
+            println!("Tagged {} with Finder tag `{tag}`", path.display());
+            if reveal {
+                export2_core::macos::reveal_in_finder(&path)?;
+            }
+            Ok(())
+        }
+        MacosAction::Vision { op } => cmd_macos_vision(op),
+        MacosAction::Ane { op } => cmd_macos_ane(op),
+    }
+}
+
+fn load_as_png_bytes(path: &Path) -> Result<Vec<u8>> {
+    let raw = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let res = process_bytes_with_options(
+        &raw,
+        Some(path),
+        &[],
+        Some(Format::Png),
+        None,
+        ProcessOptions::default(),
+    )?;
+    Ok(res.bytes)
+}
+
+fn cmd_macos_vision(op: VisionAction) -> Result<()> {
+    match op {
+        VisionAction::Cutout { input, output } => {
+            let png = load_as_png_bytes(&input)?;
+            let cut = export2_core::macos::vision_cutout_png(&png)?;
+            fs::write(&output, &cut)?;
+            println!("Apple Vision Cutout: {} -> {} ({} B)", input.display(), output.display(), cut.len());
+            Ok(())
+        }
+        VisionAction::Ocr { input, json } => {
+            let png = load_as_png_bytes(&input)?;
+            let res = export2_core::macos::vision_ocr_png(&png)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!("{}", res.text);
+                eprintln!("[Apple Vision OCR: {} blocks in {} ms]", res.blocks.len(), res.elapsed_ms);
+            }
+            Ok(())
+        }
+        VisionAction::Classify {
+            input,
+            top,
+            tag,
+            json,
+        } => {
+            let png = load_as_png_bytes(&input)?;
+            let res = export2_core::macos::vision_classify_png(&png, top)?;
+            if tag && let Some(best) = res.labels.first() {
+                let _ = export2_core::macos::tag_finder_file(&input, &best.label);
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                for item in &res.labels {
+                    println!("  {:>5.1}%  {}", item.confidence * 100.0, item.label);
+                }
+                eprintln!("[Apple Vision Classify: {} ms]", res.elapsed_ms);
+            }
+            Ok(())
+        }
+        VisionAction::Redact {
+            input,
+            output,
+            faces,
+            text,
+            radius,
+        } => {
+            let png = load_as_png_bytes(&input)?;
+            let out = export2_core::macos::vision_redact_png(&png, faces, text, radius)?;
+            fs::write(&output, &out)?;
+            println!("Apple Vision Redact: {} -> {} ({} B)", input.display(), output.display(), out.len());
+            Ok(())
+        }
+        VisionAction::Deskew { input, output } => {
+            let png = load_as_png_bytes(&input)?;
+            let out = export2_core::macos::vision_deskew_png(&png)?;
+            fs::write(&output, &out)?;
+            println!("Apple Vision Deskew: {} -> {} ({} B)", input.display(), output.display(), out.len());
+            Ok(())
+        }
+    }
+}
+
+fn cmd_macos_ane(op: AneAction) -> Result<()> {
+    match op {
+        AneAction::Probe { json } => {
+            let p = export2_core::macos::apple_ml_probe()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&p)?);
+            } else {
+                println!("Apple Silicon arch:  {} (macOS {})", p.arch, p.os_version);
+                println!("Core ML ANE ready:   {}", p.coreml_ane);
+                println!("Vision Subject Mask: {}", p.vision_subject_cutout);
+                println!("Vision OCR/Classify: {} / {}", p.vision_ocr, p.vision_classify);
+                println!("Models cache dir:    {}", p.models_dir);
+                println!("Cached models ({}):   {}", p.cached_models.len(), p.cached_models.join(", "));
+            }
+            Ok(())
+        }
+        AneAction::Run {
+            model,
+            input,
+            output,
+            compute,
+        } => {
+            let png = load_as_png_bytes(&input)?;
+            let (out_png, meta) = export2_core::macos::ane_infer_png(&model, &png, &compute)?;
+            fs::write(&output, &out_png)?;
+            println!(
+                "Core ML ANE `{}` ({}): {} -> {} ({}x{}, {} ms)",
+                meta.model,
+                meta.compute_units,
+                input.display(),
+                output.display(),
+                meta.width,
+                meta.height,
+                meta.elapsed_ms
+            );
+            Ok(())
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps all CLI convert flags and stdin/stdout piping in one entrypoint"
+)]
+fn cmd_convert(args: ConvertArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    for spec in args.strip_layers {
+        ops.push(Operation::StripLayers {
+            target: parse_layer_target(&spec),
+        });
+    }
+    if args.flatten {
+        ops.push(Operation::Flatten);
+    }
+    if args.recolor.len() > 1 {
+        let mut pairs = Vec::with_capacity(args.recolor.len());
+        for pair in args.recolor {
+            let (from, to) = parse_color_pair(&pair)?;
+            pairs.push(ColorSwap { from, to });
+        }
+        ops.push(Operation::RecolorMap {
+            pairs,
+            tolerance: args.tolerance,
+            target_name: args.material.clone(),
+        });
+    } else if let Some(pair) = args.recolor.into_iter().next() {
+        let (from, to) = parse_color_pair(&pair)?;
+        ops.push(Operation::Recolor {
+            from,
+            to,
+            tolerance: args.tolerance,
+            target_name: args.material.clone(),
+        });
+    }
+    if args.width.is_some() || args.height.is_some() {
+        ops.push(Operation::Resize {
+            width: args.width,
+            height: args.height,
+            mode: ResizeMode::Fit,
+        });
+    }
+    if let Some(pad_spec) = &args.pad {
+        let (pw, ph) = parse_dimensions(pad_spec)?;
+        let background = args
+            .pad_bg
+            .as_deref()
+            .map(str::parse::<Rgba>)
+            .transpose()
+            .context("parsing --pad-bg color")?;
+        ops.push(Operation::Pad {
+            width: pw,
+            height: ph,
+            background,
+            margin: args.pad_margin,
+        });
+    }
+    if args.trim {
+        ops.push(Operation::Trim { tolerance: 0 });
+    }
+    if args.remove_bg {
+        ops.push(Operation::RemoveBg {
+            tolerance: args.bg_tolerance,
+            feather: args.bg_feather,
+            background: None,
+        });
+    }
+    if let Some(overlay_path) = args.composite {
+        ops.push(Operation::Composite {
+            overlay_path,
+            anchor: Anchor::BottomRight,
+            scale: 0.22,
+            opacity: 0.85,
+            margin: 16,
+        });
+    }
+    if args.grayscale {
+        ops.push(Operation::Grayscale);
+    }
+    if args.invert {
+        ops.push(Operation::Invert);
+    }
+    if args.brightness.is_some()
+        || args.contrast.is_some()
+        || args.saturation.is_some()
+        || args.hue.is_some()
+        || args.blur.is_some()
+    {
+        ops.push(Operation::AdjustColor {
+            brightness: args.brightness.unwrap_or(0.0),
+            contrast: args.contrast.unwrap_or(0.0),
+            saturation: args.saturation.unwrap_or(0.0),
+            hue_rotate: args.hue.unwrap_or(0.0),
+            blur: args.blur.unwrap_or(0.0),
+        });
+    }
+    if let Some(spec) = &args.duotone {
+        let (s_str, h_str) = spec
+            .split_once(':')
+            .ok_or_else(|| anyhow!("--duotone expects `shadow:highlight` (got `{spec}`)"))?;
+        ops.push(Operation::Duotone {
+            shadow: s_str.parse::<Rgba>()?,
+            highlight: h_str.parse::<Rgba>()?,
+        });
+    }
+    if let Some(ratio) = &args.aspect {
+        let (w_part, h_part) = ratio
+            .split_once(':')
+            .ok_or_else(|| anyhow!("--aspect expects `W:H` (got `{ratio}`)"))?;
+        let mode = match args.aspect_mode.to_ascii_lowercase().as_str() {
+            "crop" => AspectFrameMode::Crop,
+            "smart-crop" | "smart" => AspectFrameMode::SmartCrop,
+            "solid-fill" | "solid" => AspectFrameMode::SolidFill,
+            _ => AspectFrameMode::BlurFill,
+        };
+        ops.push(Operation::AspectFrame {
+            ratio_w: w_part.parse::<u32>()?,
+            ratio_h: h_part.parse::<u32>()?,
+            width: args.aspect_width,
+            mode,
+            background: None,
+        });
+    }
+    if let Some(label) = &args.stamp {
+        ops.push(Operation::Stamp {
+            text: label.clone(),
+            anchor: Anchor::BottomRight,
+            color: Rgba::rgb(255, 255, 255),
+            opacity: 0.9,
+            scale: 2,
+        });
+    }
+    if args.decimate.is_some() || args.max_tex.is_some() {
+        ops.push(Operation::Decimate3d {
+            ratio: args.decimate.unwrap_or(1.0),
+            max_texture_size: args.max_tex,
+        });
+    }
+    if let Some(lut_spec) = &args.lut {
+        let lut_path = Path::new(lut_spec);
+        let (preset, cube_data) = if lut_path.is_file() {
+            let text = fs::read_to_string(lut_path)
+                .with_context(|| format!("reading .cube LUT {}", lut_path.display()))?;
+            (lut_spec.clone(), Some(text))
+        } else {
+            (lut_spec.clone(), None)
+        };
+        ops.push(Operation::Lut3d {
+            preset,
+            cube_data,
+            intensity: args.lut_intensity,
+        });
+    }
+    if let Some(max_kb) = args.max_kb {
+        ops.push(Operation::TargetSize {
+            max_kb,
+            min_quality: 35,
+        });
+    }
+    if args.strip_animations {
+        ops.push(Operation::StripAnimations { pattern: None });
+    }
+    if args.strip_metadata {
+        ops.push(Operation::StripMetadata);
+    }
+    if args.center_3d || args.ground_y || args.normalize_3d {
+        ops.push(Operation::Center3d {
+            ground_y: args.ground_y,
+            normalize_unit: args.normalize_3d,
+        });
+    }
+    if let Some(factor) = args.scale_3d {
+        ops.push(Operation::Scale3d { factor });
+    }
+    if args.optimize {
+        ops.push(Operation::Optimize);
+    }
+
+    let read_stdin = args.input == Path::new("-");
+    let write_stdout = args.output == Path::new("-");
+    if read_stdin || write_stdout {
+        let input_bytes = if read_stdin {
+            let mut buf = Vec::new();
+            io::stdin()
+                .read_to_end(&mut buf)
+                .context("reading asset from stdin")?;
+            buf
+        } else {
+            fs::read(&args.input)
+                .with_context(|| format!("reading {}", args.input.display()))?
+        };
+        let hint = if read_stdin {
+            None
+        } else {
+            Some(args.input.as_path())
+        };
+        let target = args.format.or_else(|| {
+            if write_stdout {
+                None
+            } else {
+                args.output
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .and_then(|e| e.parse::<Format>().ok())
+            }
+        });
+        let res = process_bytes_with_options(
+            &input_bytes,
+            hint,
+            &ops,
+            target,
+            args.quality,
+            ProcessOptions::default(),
+        )?;
+        if write_stdout {
+            io::stdout()
+                .write_all(&res.bytes)
+                .context("writing asset to stdout")?;
+            eprintln!(
+                "Export²: {} -> {} | {} B -> {} B | {} ms",
+                res.source_format,
+                res.output_format,
+                res.before.byte_size,
+                res.after.byte_size,
+                res.elapsed_ms
+            );
+        } else {
+            if let Some(parent) = args.output.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&args.output, &res.bytes)?;
+            println!(
+                "Export²: stdin ({}) -> {} ({}) | {} B -> {} B | {} ms",
+                res.source_format,
+                args.output.display(),
+                res.output_format,
+                res.before.byte_size,
+                res.after.byte_size,
+                res.elapsed_ms
+            );
+        }
+        return Ok(());
+    }
+
+    let res = process_file(&args.input, &args.output, &ops, args.format, args.quality)
+        .with_context(|| format!("processing {}", args.input.display()))?;
+
+    println!(
+        "Export²: {} ({}) -> {} ({}) | {} B -> {} B | {} ms",
+        args.input.display(),
+        res.source_format,
+        args.output.display(),
+        res.output_format,
+        res.before.byte_size,
+        res.after.byte_size,
+        res.elapsed_ms
+    );
+    for step in &res.applied_ops {
+        println!("  • {step}");
+    }
+    Ok(())
+}
+
+fn cmd_run(
+    recipe: &Path,
+    input: &Path,
+    output: &Path,
+    dry_run: bool,
+    allow_exec: bool,
+    raw_vars: &[String],
+    as_json: bool,
+) -> Result<()> {
+    let loaded = if raw_vars.is_empty() {
+        Recipe::from_file(recipe)
+            .with_context(|| format!("loading recipe {}", recipe.display()))?
+    } else {
+        let mut overrides = std::collections::BTreeMap::new();
+        for pair in raw_vars {
+            let (k, v) = pair
+                .split_once('=')
+                .ok_or_else(|| anyhow!("invalid --var `{pair}`; expected key=value"))?;
+            overrides.insert(k.trim().to_owned(), v.trim().to_owned());
+        }
+        let raw = fs::read_to_string(recipe)
+            .with_context(|| format!("reading recipe {}", recipe.display()))?;
+        Recipe::from_yaml_with_vars(&raw, &overrides)
+            .with_context(|| format!("loading recipe {}", recipe.display()))?
+    };
+    let mode = if dry_run {
+        ExecutionMode::DryRun
+    } else {
+        ExecutionMode::Apply
+    };
+    let report =
+        run_recipe_with_options(&loaded, input, output, mode, ProcessOptions { allow_exec })?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    println!(
+        "Export² `{}`: {} processed, {} skipped, {} failed",
+        loaded.name,
+        report.processed.len(),
+        report.skipped.len(),
+        report.failed.len()
+    );
+    for item in &report.processed {
+        let tag = if item.dry_run { "PLAN" } else { "OK" };
+        println!(
+            "  [{tag}] {} -> {} ({} -> {}, {} ms)",
+            item.input.display(),
+            item.output.display(),
+            item.source_format,
+            item.output_format,
+            item.elapsed_ms
+        );
+    }
+    for fail in &report.failed {
+        eprintln!("  [ERR] {}: {}", fail.input.display(), fail.error);
+    }
+    if !report.failed.is_empty() {
+        bail!("{} file(s) failed", report.failed.len());
+    }
+    Ok(())
+}
+
+fn cmd_diff(
+    before: &Path,
+    after: &Path,
+    heatmap: Option<&Path>,
+    threshold: Option<f64>,
+    as_json: bool,
+) -> Result<()> {
+    let report = diff_files(before, after, heatmap)?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "Export² diff: {} ({}) vs {} ({})",
+            before.display(),
+            report.before_format,
+            after.display(),
+            report.after_format
+        );
+        println!(
+            "  pixels changed: {:.2}% (RMSE {:.2}, max channel delta {})",
+            report.changed_pixel_pct, report.rmse, report.max_channel_delta
+        );
+        println!(
+            "  size delta: {:+} B ({:+.1}%)",
+            report.byte_delta, report.byte_delta_pct
+        );
+        if !report.removed_layers.is_empty() {
+            println!("  removed layers: {}", report.removed_layers.join(", "));
+        }
+        if !report.added_layers.is_empty() {
+            println!("  added layers: {}", report.added_layers.join(", "));
+        }
+        if let Some(hm) = heatmap {
+            println!("  heatmap: {}", hm.display());
+        }
+    }
+    if let Some(limit) = threshold
+        && report.changed_pixel_pct > limit
+    {
+        bail!(
+            "visual diff {:.2}% exceeded threshold {:.2}%",
+            report.changed_pixel_pct,
+            limit
+        );
+    }
+    Ok(())
+}
+
+fn cmd_check(input: &Path, policy: &AssetPolicy, fix: bool, as_json: bool) -> Result<()> {
+    let report = check_path(input, policy, fix)?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "Export² check: {} checked, {} passed, {} fixed",
+            report.checked_files, report.passed_files, report.fixed_files
+        );
+        for item in &report.results {
+            if item.fixed {
+                println!(
+                    "  [FIX] {} ({})",
+                    item.path.display(),
+                    item.applied_fixes.join(", ")
+                );
+            }
+            for v in &item.violations {
+                eprintln!("  [FAIL] {} [{}]: {}", item.path.display(), v.code, v.message);
+            }
+        }
+    }
+    if !report.is_clean() {
+        bail!("asset policy check failed");
+    }
+    Ok(())
+}
+
+fn cmd_watch_all(config_path: &Path) -> Result<()> {
+    let cfg = MultiWatchConfig::from_file(config_path)
+        .with_context(|| format!("loading multi-watch config {}", config_path.display()))?;
+    println!(
+        "Export² watching {} folder rule(s) concurrently. Press Ctrl+C to stop.",
+        cfg.watchers.len()
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    watch_multiple(&cfg, &stop, |name, event| match event {
+        WatchEvent::Processed(rep) => {
+            println!(
+                "  [{name}] [OK] {} -> {} ({} ms)",
+                rep.input.display(),
+                rep.output.display(),
+                rep.elapsed_ms
+            );
+        }
+        WatchEvent::Failed { path, error } => {
+            eprintln!("  [{name}] [ERR] {}: {error}", path.display());
+        }
+    })?;
+    Ok(())
+}
+
+fn parse_dimensions(raw: &str) -> Result<(u32, u32)> {
+    let lower = raw.trim().to_ascii_lowercase();
+    let Some((ws, hs)) = lower.split_once('x') else {
+        bail!("invalid --pad `{raw}`: expected `WxH` (e.g. `1024x1024`)");
+    };
+    let w: u32 = ws.trim().parse().context("parsing pad width")?;
+    let h: u32 = hs.trim().parse().context("parsing pad height")?;
+    if w == 0 || h == 0 {
+        bail!("pad dimensions must be greater than zero");
+    }
+    Ok((w, h))
+}
+
+fn cmd_watch(recipe: &Path, input: &Path, output: &Path) -> Result<()> {
+    let loaded = Recipe::from_file(recipe)
+        .with_context(|| format!("loading recipe {}", recipe.display()))?;
+    println!(
+        "Export² watching {} with `{}` -> {}",
+        input.display(),
+        loaded.name,
+        output.display()
+    );
+    println!("Press Ctrl+C to stop.");
+    let stop = Arc::new(AtomicBool::new(false));
+    watch_folder(&loaded, input, output, &stop, |event| match event {
+        WatchEvent::Processed(rep) => {
+            println!(
+                "  [OK] {} -> {} ({} ms)",
+                rep.input.display(),
+                rep.output.display(),
+                rep.elapsed_ms
+            );
+        }
+        WatchEvent::Failed { path, error } => {
+            eprintln!("  [ERR] {}: {error}", path.display());
+        }
+    })?;
+    Ok(())
+}
+
+fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
+    let info = inspect_file(path).with_context(|| format!("inspecting {}", path.display()))?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&info)?);
+        return Ok(());
+    }
+
+    println!(
+        "{}: {} ({:?}, {} bytes)",
+        path.display(),
+        info.format,
+        info.kind,
+        info.byte_size
+    );
+    if let (Some(w), Some(h)) = (info.width, info.height) {
+        println!("  dimensions: {w}x{h}");
+    }
+    if !info.layers.is_empty() {
+        println!("  layers ({}):", info.layers.len());
+        for layer in &info.layers {
+            let vis = if layer.visible { "visible" } else { "hidden" };
+            println!("    - {} [{}, {vis}]", layer.name, layer.layer_type);
+        }
+    }
+    if !info.colors.is_empty() {
+        println!("  colors: {}", info.colors.join(", "));
+    }
+    if let Some(anim) = &info.animation {
+        if let (Some(fps), Some(frames)) = (anim.fps, anim.frames) {
+            println!("  animation: {frames} frames @ {fps} fps");
+        }
+        if !anim.clips.is_empty() {
+            println!("  clips: {}", anim.clips.join(", "));
+        }
+    }
+    if let Some(scene) = &info.scene3d {
+        println!(
+            "  3d scene: {} meshes, {} tris, {} textures, {} animations",
+            scene.mesh_count, scene.triangle_count, scene.texture_count, scene.animation_count
+        );
+        if !scene.nodes.is_empty() {
+            println!("  nodes: {}", scene.nodes.join(", "));
+        }
+        for mat in &scene.materials {
+            println!(
+                "  material #{}: {} ({})",
+                mat.index, mat.name, mat.base_color
+            );
+        }
+    }
+    Ok(())
+}
+
+fn cmd_init(path: &Path) -> Result<()> {
+    let sample = Recipe {
+        name: "Export² Starter Pipeline".to_owned(),
+        description: Some(
+            "Strip guide layers, swap red to brand blue, and export web-ready 2D, Lottie, and 3D assets"
+                .to_owned(),
+        ),
+        vars: std::collections::BTreeMap::new(),
+        rules: vec![
+            export2_core::Rule {
+                name: "Clean SVGs & turn red blue".to_owned(),
+                when: export2_core::MatchFilter {
+                    glob: Some("*.svg".to_owned()),
+                    formats: vec![Format::Svg],
+                    ..Default::default()
+                },
+                ops: vec![
+                    Operation::StripLayers {
+                        target: LayerTarget::Hidden,
+                    },
+                    Operation::Recolor {
+                        from: Rgba::rgb(255, 0, 0),
+                        to: Rgba::rgb(37, 99, 235),
+                        tolerance: 0.25,
+                        target_name: None,
+                    },
+                    Operation::Optimize,
+                ],
+                export: OutputSpec {
+                    format: Some(Format::Svg),
+                    filename: Some("{stem}.clean.{ext}".to_owned()),
+                    subdir: Some("svg".to_owned()),
+                    quality: None,
+                },
+                exports: Vec::new(),
+            },
+            export2_core::Rule {
+                name: "Flatten PSDs to WebP".to_owned(),
+                when: export2_core::MatchFilter {
+                    glob: Some("*.psd".to_owned()),
+                    formats: vec![Format::Psd],
+                    ..Default::default()
+                },
+                ops: vec![
+                    Operation::StripLayers {
+                        target: LayerTarget::Hidden,
+                    },
+                    Operation::Resize {
+                        width: Some(1600),
+                        height: None,
+                        mode: ResizeMode::Fit,
+                    },
+                ],
+                export: OutputSpec {
+                    format: Some(Format::Webp),
+                    filename: Some("{stem}.{ext}".to_owned()),
+                    subdir: Some("images".to_owned()),
+                    quality: Some(88),
+                },
+                exports: Vec::new(),
+            },
+            export2_core::Rule {
+                name: "Optimize GLB 3D Assets".to_owned(),
+                when: export2_core::MatchFilter {
+                    glob: Some("*.glb".to_owned()),
+                    formats: vec![Format::Glb],
+                    ..Default::default()
+                },
+                ops: vec![
+                    Operation::StripAnimations { pattern: None },
+                    Operation::Resize {
+                        width: Some(1024),
+                        height: Some(1024),
+                        mode: ResizeMode::Fit,
+                    },
+                    Operation::StripMetadata,
+                ],
+                export: OutputSpec {
+                    format: Some(Format::Glb),
+                    filename: Some("{stem}.opt.{ext}".to_owned()),
+                    subdir: Some("3d".to_owned()),
+                    quality: Some(85),
+                },
+                exports: Vec::new(),
+            },
+        ],
+    };
+
+    let yaml = sample.to_yaml_string()?;
+    fs::write(path, yaml).with_context(|| format!("writing {}", path.display()))?;
+    println!("Wrote starter recipe to {}", path.display());
+    Ok(())
+}
+
+fn parse_layer_target(raw: &str) -> LayerTarget {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "all" => LayerTarget::All,
+        "hidden" => LayerTarget::Hidden,
+        _ => LayerTarget::Matching {
+            pattern: raw.trim().to_owned(),
+        },
+    }
+}
+
+fn parse_color_pair(raw: &str) -> Result<(Rgba, Rgba)> {
+    let Some((from_s, to_s)) = raw.split_once(':').or_else(|| raw.split_once("->")) else {
+        bail!(
+            "invalid --recolor `{raw}`: expected `from:to` (e.g. `red:blue` or `#ff0000:#0055ff`)"
+        );
+    };
+    let from = from_s
+        .trim()
+        .parse::<Rgba>()
+        .with_context(|| format!("parsing source color `{from_s}`"))?;
+    let to = to_s
+        .trim()
+        .parse::<Rgba>()
+        .with_context(|| format!("parsing target color `{to_s}`"))?;
+    Ok((from, to))
+}

@@ -1,0 +1,1149 @@
+//! Declarative IFTTT-style recipes: match rules, operation pipelines, and output templates.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use globset::{Glob, GlobMatcher};
+use serde::{Deserialize, Serialize};
+
+use crate::color::Rgba;
+use crate::error::{Error, Result};
+use crate::format::Format;
+use crate::inspect::AssetInspection;
+
+/// Default color matching tolerance (`0.0..=1.0`).
+pub const DEFAULT_COLOR_TOLERANCE: f32 = 0.25;
+
+/// A complete Export² automation recipe containing one or more IFTTT rules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Recipe {
+    /// Human-readable recipe name.
+    pub name: String,
+    /// Optional description of what the recipe automates.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Named template variables (`{{key}}`) resolved before parsing rules.
+    #[serde(default)]
+    pub vars: BTreeMap<String, String>,
+    /// Ordered list of rules evaluated against incoming files.
+    pub rules: Vec<Rule>,
+}
+
+impl Recipe {
+    /// Loads a recipe from a `.yaml`, `.yml`, or `.json` file on disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] if the file cannot be read or [`Error::InvalidRecipe`] if parsing or
+    /// validation fails.
+    pub fn from_file(path: &Path) -> Result<Self> {
+        let content = fs::read_to_string(path).map_err(|err| Error::io(path, err))?;
+        let is_json = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        let recipe = if is_json {
+            Self::from_json_str(&content)?
+        } else {
+            Self::from_yaml_str(&content)?
+        };
+        recipe.validate()?;
+        Ok(recipe)
+    }
+
+    /// Parses a recipe from a YAML string.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidRecipe`] if YAML syntax or schema validation fails.
+    pub fn from_yaml_str(yaml: &str) -> Result<Self> {
+        let recipe: Self = serde_yaml::from_str(yaml).map_err(|err| Error::InvalidRecipe {
+            detail: err.to_string(),
+        })?;
+        recipe.validate()?;
+        Ok(recipe)
+    }
+
+    /// Parses a recipe from a YAML string, expanding any `{{var}}` placeholders from `vars:` and `overrides`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidRecipe`] if YAML syntax or schema validation fails.
+    pub fn from_yaml_with_vars(yaml: &str, overrides: &BTreeMap<String, String>) -> Result<Self> {
+        let mut merged = extract_yaml_vars(yaml);
+        for (k, v) in overrides {
+            merged.insert(k.clone(), v.clone());
+        }
+        let mut expanded = yaml.to_owned();
+        for (k, v) in &merged {
+            expanded = expanded.replace(&format!("{{{{{k}}}}}"), v);
+        }
+        Self::from_yaml_str(&expanded)
+    }
+
+    /// Parses a recipe from a JSON string.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidRecipe`] if JSON syntax or schema validation fails.
+    pub fn from_json_str(json: &str) -> Result<Self> {
+        let recipe: Self = serde_json::from_str(json).map_err(|err| Error::InvalidRecipe {
+            detail: err.to_string(),
+        })?;
+        recipe.validate()?;
+        Ok(recipe)
+    }
+
+    /// Serializes this recipe to formatted YAML.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidRecipe`] if serialization fails.
+    pub fn to_yaml_string(&self) -> Result<String> {
+        serde_yaml::to_string(self).map_err(|err| Error::InvalidRecipe {
+            detail: err.to_string(),
+        })
+    }
+
+    /// Validates all rules, globs, and operation parameters in this recipe.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidRecipe`] or [`Error::InvalidGlob`] on invalid configuration.
+    pub fn validate(&self) -> Result<()> {
+        if self.name.trim().is_empty() {
+            return Err(Error::InvalidRecipe {
+                detail: "recipe name cannot be empty".to_owned(),
+            });
+        }
+        if self.rules.is_empty() {
+            return Err(Error::InvalidRecipe {
+                detail: "recipe must define at least one rule".to_owned(),
+            });
+        }
+        for rule in &self.rules {
+            rule.validate()?;
+        }
+        Ok(())
+    }
+
+    /// Finds the first rule matching `path` and detected `format`.
+    #[must_use]
+    pub fn matching_rule(&self, path: &Path, format: Format) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.matches(path, format))
+    }
+
+    /// Finds the first rule matching `path` and full inspected asset metadata.
+    #[must_use]
+    pub fn matching_rule_for_inspection(
+        &self,
+        path: &Path,
+        inspection: &AssetInspection,
+    ) -> Option<&Rule> {
+        self.rules
+            .iter()
+            .find(|r| r.matches_inspection(path, inspection))
+    }
+}
+
+/// An additional fan-out output branch on a [`Rule`], allowing 1 input → N outputs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FanoutTarget {
+    /// Extra operations appended after the rule's shared `ops` for this output branch.
+    #[serde(default)]
+    pub ops: Vec<Operation>,
+    /// Output format, filename template, subdirectory, and quality for this branch.
+    #[serde(default)]
+    pub export: OutputSpec,
+}
+
+/// A single IFTTT rule: *if* a file matches `when`, *then* run `ops` and write `export` (or fan-out `exports`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rule {
+    /// Human-readable rule label.
+    pub name: String,
+    /// Match filter deciding which incoming files trigger this rule.
+    #[serde(default)]
+    pub when: MatchFilter,
+    /// Ordered sequence of operations to execute on matched files.
+    #[serde(default)]
+    pub ops: Vec<Operation>,
+    /// Primary output format and filename configuration (used when `exports` is empty).
+    #[serde(default)]
+    pub export: OutputSpec,
+    /// Optional multi-output fan-out targets (1 input → N outputs in one pass).
+    #[serde(default)]
+    pub exports: Vec<FanoutTarget>,
+}
+
+impl Rule {
+    /// Validates glob patterns and operation invariants.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidGlob`] or [`Error::InvalidRecipe`] when invalid.
+    pub fn validate(&self) -> Result<()> {
+        if let Some(glob) = &self.when.glob {
+            compile_glob(glob)?;
+        }
+        validate_ops(&self.ops)?;
+        for target in &self.exports {
+            validate_ops(&target.ops)?;
+        }
+        Ok(())
+    }
+
+    /// Returns the resolved `(combined_ops, output_spec)` pairs for this rule.
+    ///
+    /// When `exports` is non-empty, returns one branch per fan-out target (with shared `ops`
+    /// followed by branch-specific `ops`); otherwise returns the single `export` target.
+    #[must_use]
+    pub fn resolved_targets(&self) -> Vec<(Vec<Operation>, OutputSpec)> {
+        if self.exports.is_empty() {
+            return vec![(self.ops.clone(), self.export.clone())];
+        }
+        self.exports
+            .iter()
+            .map(|branch| {
+                let mut combined = self.ops.clone();
+                combined.extend(branch.ops.iter().cloned());
+                (combined, branch.export.clone())
+            })
+            .collect()
+    }
+
+    /// Checks whether a candidate file matches this rule's path & format filters.
+    #[must_use]
+    pub fn matches(&self, path: &Path, format: Format) -> bool {
+        if !self.when.formats.is_empty() && !self.when.formats.contains(&format) {
+            return false;
+        }
+        if let Some(pattern) = &self.when.glob {
+            let Ok(matcher) = compile_glob(pattern) else {
+                return false;
+            };
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            if !matcher.is_match(path) && !matcher.is_match(file_name) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Checks whether a candidate file matches both path/format and inspected metadata filters.
+    #[must_use]
+    pub fn matches_inspection(&self, path: &Path, info: &AssetInspection) -> bool {
+        if !self.matches(path, info.format) {
+            return false;
+        }
+        let f = &self.when;
+        if let Some(min_w) = f.min_width
+            && info.width.is_none_or(|w| w < min_w)
+        {
+            return false;
+        }
+        if let Some(max_w) = f.max_width
+            && info.width.is_none_or(|w| w > max_w)
+        {
+            return false;
+        }
+        if let Some(min_h) = f.min_height
+            && info.height.is_none_or(|h| h < min_h)
+        {
+            return false;
+        }
+        if let Some(max_h) = f.max_height
+            && info.height.is_none_or(|h| h > max_h)
+        {
+            return false;
+        }
+        if let Some(min_b) = f.min_bytes
+            && info.byte_size < min_b
+        {
+            return false;
+        }
+        if let Some(max_b) = f.max_bytes
+            && info.byte_size > max_b
+        {
+            return false;
+        }
+        if let Some(want_hidden) = f.has_hidden_layers {
+            let has_hidden = info.layers.iter().any(|l| !l.visible);
+            if has_hidden != want_hidden {
+                return false;
+            }
+        }
+        if let Some(want_anim) = f.has_animations {
+            let has_anim = info.kind == crate::format::MediaKind::Animation
+                || (info.kind != crate::format::MediaKind::Audio
+                    && info.animation.as_ref().is_some_and(|a| {
+                        a.frames.is_some_and(|n| n > 1.0) || !a.clips.is_empty()
+                    }))
+                || info
+                    .scene3d
+                    .as_ref()
+                    .is_some_and(|s| s.animation_count > 0);
+            if has_anim != want_anim {
+                return false;
+            }
+        }
+        if let Some(min_t) = f.min_triangles
+            && info.scene3d.as_ref().is_none_or(|s| s.triangle_count < min_t)
+        {
+            return false;
+        }
+        if let Some(max_t) = f.max_triangles
+            && info.scene3d.as_ref().is_none_or(|s| s.triangle_count > max_t)
+        {
+            return false;
+        }
+        if let Some(target_color) = f.contains_color {
+            let matched = info.colors.iter().any(|hex| {
+                hex.parse::<Rgba>()
+                    .is_ok_and(|c| c.matches_with_tolerance(target_color, DEFAULT_COLOR_TOLERANCE))
+            });
+            if !matched {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn validate_ops(ops: &[Operation]) -> Result<()> {
+    for op in ops {
+        match op {
+            Operation::StripLayers {
+                target: LayerTarget::Matching { pattern },
+            }
+            | Operation::Recolor {
+                target_name: Some(pattern),
+                ..
+            }
+            | Operation::RecolorMap {
+                target_name: Some(pattern),
+                ..
+            }
+            | Operation::StripAnimations {
+                pattern: Some(pattern),
+            } => {
+                compile_glob(pattern)?;
+            }
+            Operation::Scale3d { factor } if *factor <= 0.0 || !factor.is_finite() => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("scale-3d factor must be positive and finite, got {factor}"),
+                });
+            }
+            Operation::Pad { width, height, .. } if *width == 0 || *height == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "pad width and height must be greater than zero".to_owned(),
+                });
+            }
+            Operation::Exec { program, .. } if program.trim().is_empty() => {
+                return Err(Error::InvalidRecipe {
+                    detail: "exec operation requires a non-empty program name".to_owned(),
+                });
+            }
+            Operation::Composite { overlay_path, .. } if overlay_path.trim().is_empty() => {
+                return Err(Error::InvalidRecipe {
+                    detail: "composite operation requires a non-empty overlay_path".to_owned(),
+                });
+            }
+            Operation::AspectFrame {
+                ratio_w,
+                ratio_h,
+                width,
+                ..
+            } if *ratio_w == 0 || *ratio_h == 0 || *width == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "aspect-frame requires positive ratio_w, ratio_h, and width".to_owned(),
+                });
+            }
+            Operation::Decimate3d { ratio, .. }
+                if !ratio.is_finite() || *ratio <= 0.0 || *ratio > 1.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("decimate-3d ratio must be in (0.0, 1.0], got {ratio}"),
+                });
+            }
+            Operation::TargetSize { max_kb, .. } if *max_kb == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "target-size max_kb must be greater than zero".to_owned(),
+                });
+            }
+            Operation::Lut3d { intensity, .. }
+                if !intensity.is_finite() || *intensity < 0.0 || *intensity > 1.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("lut-3d intensity must be in 0.0..=1.0, got {intensity}"),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Predicate controlling which input assets trigger a [`Rule`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchFilter {
+    /// Optional glob matched against filename or relative path (e.g. `"*.psd"`, `"icons/**"`).
+    #[serde(default)]
+    pub glob: Option<String>,
+    /// Optional allow-list of source formats. Empty means all supported formats match.
+    #[serde(default)]
+    pub formats: Vec<Format>,
+    /// Optional minimum width in pixels.
+    #[serde(default)]
+    pub min_width: Option<u32>,
+    /// Optional maximum width in pixels.
+    #[serde(default)]
+    pub max_width: Option<u32>,
+    /// Optional minimum height in pixels.
+    #[serde(default)]
+    pub min_height: Option<u32>,
+    /// Optional maximum height in pixels.
+    #[serde(default)]
+    pub max_height: Option<u32>,
+    /// Optional minimum file size in bytes.
+    #[serde(default)]
+    pub min_bytes: Option<usize>,
+    /// Optional maximum file size in bytes.
+    #[serde(default)]
+    pub max_bytes: Option<usize>,
+    /// Require (`true`) or forbid (`false`) hidden layers.
+    #[serde(default)]
+    pub has_hidden_layers: Option<bool>,
+    /// Require (`true`) or forbid (`false`) animations or 3D clips.
+    #[serde(default)]
+    pub has_animations: Option<bool>,
+    /// Optional minimum 3D triangle count.
+    #[serde(default)]
+    pub min_triangles: Option<usize>,
+    /// Optional maximum 3D triangle count.
+    #[serde(default)]
+    pub max_triangles: Option<usize>,
+    /// Trigger only when the inspected asset contains a color matching this target.
+    #[serde(default)]
+    pub contains_color: Option<Rgba>,
+}
+
+/// Output format, quality, and naming specification.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputSpec {
+    /// Target format. When omitted, preserves the source format (or PNG for PSD).
+    #[serde(default)]
+    pub format: Option<Format>,
+    /// Output filename template supporting `{stem}` and `{ext}` (defaults to `"{stem}.{ext}"`).
+    #[serde(default)]
+    pub filename: Option<String>,
+    /// Optional relative subdirectory inside the output root.
+    #[serde(default)]
+    pub subdir: Option<String>,
+    /// JPEG/WebP quality (`1..=100`). Defaults to `88`.
+    #[serde(default)]
+    pub quality: Option<u8>,
+}
+
+impl OutputSpec {
+    /// Resolves the output file path given `input_path`, `output_root`, and final `target_format`.
+    #[must_use]
+    pub fn resolve_output_path(
+        &self,
+        input_path: &Path,
+        output_root: &Path,
+        target_format: Format,
+    ) -> PathBuf {
+        let stem = input_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("output");
+        let ext = target_format.extension();
+        let template = self.filename.as_deref().unwrap_or("{stem}.{ext}");
+        let file_name = template.replace("{stem}", stem).replace("{ext}", ext);
+
+        let mut dest = output_root.to_path_buf();
+        if let Some(sub) = &self.subdir
+            && !sub.trim().is_empty()
+        {
+            for comp in Path::new(sub).components() {
+                if let std::path::Component::Normal(seg) = comp {
+                    dest.push(seg);
+                }
+            }
+        }
+        let mut pushed_file = false;
+        for comp in Path::new(&file_name).components() {
+            if let std::path::Component::Normal(seg) = comp {
+                dest.push(seg);
+                pushed_file = true;
+            }
+        }
+        if !pushed_file {
+            dest.push(format!("{stem}.{ext}"));
+        }
+        dest
+    }
+}
+
+/// Selector for layer or node stripping operations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum LayerTarget {
+    /// Strip every layer/group wrapper (flattens PSD/SVG hierarchy; clears Lottie layers).
+    All,
+    /// Strip only hidden layers (`visible == false`, `display:none`, `hd: true`).
+    Hidden,
+    /// Strip layers or scene nodes whose name/ID matches a glob pattern (e.g. `"guide*"`).
+    Matching {
+        /// Case-insensitive glob pattern.
+        pattern: String,
+    },
+}
+
+/// Sizing strategy for [`Operation::Resize`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum ResizeMode {
+    /// Fit inside `(width, height)` preserving aspect ratio.
+    #[default]
+    Fit,
+    /// Stretch to exact `(width, height)`.
+    Exact,
+    /// Cover `(width, height)` preserving aspect ratio and center-cropping overflow.
+    Fill,
+}
+
+/// Framing strategy for [`Operation::AspectFrame`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum AspectFrameMode {
+    /// Fill target aspect ratio and center-crop overflow.
+    #[default]
+    Crop,
+    /// Saliency-weighted smart crop centered on the highest-energy subject region.
+    SmartCrop,
+    /// Fit subject inside target aspect ratio over a soft blurred copy of the image.
+    BlurFill,
+    /// Fit subject inside target aspect ratio over a solid backdrop color.
+    SolidFill,
+}
+
+/// Anchor placement for [`Operation::Composite`] overlays and watermarks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum Anchor {
+    /// Top-left corner.
+    TopLeft,
+    /// Top-right corner.
+    TopRight,
+    /// Bottom-left corner.
+    BottomLeft,
+    /// Bottom-right corner (default for watermarks).
+    #[default]
+    BottomRight,
+    /// Centered on the canvas.
+    Center,
+}
+
+/// Tone-mapping operator for [`Operation::Tonemap`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum TonemapMode {
+    /// ACES Filmic studio curve.
+    #[default]
+    Aces,
+    /// `AgX` neutral highlight desaturation curve.
+    Agx,
+    /// Simple Reinhard global curve.
+    Reinhard,
+}
+
+/// PBR channel packing mode for [`Operation::ChannelPack`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum ChannelPackMode {
+    /// glTF ORM (`R` = Occlusion, `G` = Roughness, `B` = Metallic).
+    #[default]
+    Orm,
+    /// Unity HDRP Mask (`R` = Metallic, `G` = AO, `B` = Detail, `A` = Smoothness).
+    MaskHdrp,
+    /// Grayscale luminance in RGB preserving original Alpha.
+    GrayAlpha,
+}
+
+/// Ordered/error-diffusion dithering strategy for [`Operation::Dither`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum DitherMode {
+    /// Classic 4-neighbor Floyd-Steinberg error diffusion.
+    #[default]
+    FloydSteinberg,
+    /// 4x4 Bayer ordered threshold matrix.
+    Bayer4,
+    /// 4-shade retro handheld green palette.
+    Gameboy,
+    /// Crisp 1-bit high-contrast monochrome dither.
+    Mono,
+}
+
+/// A single `from -> to` entry inside [`Operation::RecolorMap`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColorSwap {
+    /// Source color to match.
+    pub from: Rgba,
+    /// Destination color.
+    pub to: Rgba,
+}
+
+/// A deterministic transformation step in an Export² pipeline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum Operation {
+    /// Remove layers (PSD, SVG, Lottie) or scene nodes (GLB/glTF).
+    StripLayers {
+        /// Which layers or nodes to strip.
+        target: LayerTarget,
+    },
+    /// Flatten layer hierarchy while keeping visible artwork.
+    Flatten,
+    /// Replace or shift a color across pixels, vectors, Lottie keyframes, or 3D materials.
+    Recolor {
+        /// Source color to match (hex, `rgb(...)`, or CSS name like `"red"`).
+        from: Rgba,
+        /// Destination color (hex, `rgb(...)`, or CSS name like `"blue"`).
+        to: Rgba,
+        /// Match tolerance in `0.0..=1.0` (defaults to `0.25`).
+        #[serde(default = "default_tolerance")]
+        tolerance: f32,
+        /// Optional material or layer name glob to restrict recoloring (primarily 3D materials).
+        #[serde(default)]
+        target_name: Option<String>,
+    },
+    /// Atomically map an entire color palette in a single pass (e.g. Light <-> Dark theme swap).
+    RecolorMap {
+        /// Ordered `from -> to` color mappings evaluated once per pixel/element.
+        pairs: Vec<ColorSwap>,
+        /// Match tolerance in `0.0..=1.0` (defaults to `0.25`).
+        #[serde(default = "default_tolerance")]
+        tolerance: f32,
+        /// Optional material name glob for 3D scenes.
+        #[serde(default)]
+        target_name: Option<String>,
+    },
+    /// Resize canvas, raster dimensions, or embedded 3D textures.
+    Resize {
+        /// Target width in pixels.
+        #[serde(default)]
+        width: Option<u32>,
+        /// Target height in pixels.
+        #[serde(default)]
+        height: Option<u32>,
+        /// Aspect-ratio strategy.
+        #[serde(default)]
+        mode: ResizeMode,
+    },
+    /// Fit and center artwork inside a fixed `width x height` canvas with optional margin and background.
+    Pad {
+        /// Final canvas width in pixels.
+        width: u32,
+        /// Final canvas height in pixels.
+        height: u32,
+        /// Optional fill color (`None` = transparent).
+        #[serde(default)]
+        background: Option<Rgba>,
+        /// Safe inner margin in pixels on each side.
+        #[serde(default)]
+        margin: u32,
+    },
+    /// Crop transparent or uniform outer borders (raster, PSD, rasterized SVG).
+    Trim {
+        /// Per-channel delta tolerance (`0..=255`).
+        #[serde(default)]
+        tolerance: u8,
+    },
+    /// Remove a solid/edge-connected backdrop into smooth transparent alpha (raster, PSD, SVG).
+    RemoveBg {
+        /// Color distance tolerance (`0..=255`, defaults to `28`).
+        #[serde(default = "default_bg_tolerance")]
+        tolerance: u8,
+        /// Soft alpha feathering band beyond `tolerance` (`0..=120`, defaults to `16`).
+        #[serde(default = "default_bg_feather")]
+        feather: u8,
+        /// Optional explicit backdrop color (`None` auto-samples the top-left corner).
+        #[serde(default)]
+        background: Option<Rgba>,
+    },
+    /// Composite an external PNG/SVG watermark or badge onto the asset.
+    Composite {
+        /// Path to the overlay PNG or SVG file.
+        overlay_path: String,
+        /// Corner or center placement anchor.
+        #[serde(default)]
+        anchor: Anchor,
+        /// Relative width of overlay compared to base image (`0.05..=1.0`, defaults to `0.22`).
+        #[serde(default = "default_overlay_scale")]
+        scale: f32,
+        /// Overlay opacity (`0.0..=1.0`, defaults to `0.85`).
+        #[serde(default = "default_overlay_opacity")]
+        opacity: f32,
+        /// Margin in pixels from edges (defaults to `16`).
+        #[serde(default = "default_overlay_margin")]
+        margin: u32,
+    },
+    /// Convert asset colors to grayscale.
+    Grayscale,
+    /// Invert RGB color channels.
+    Invert,
+    /// Studio tone and color grading (brightness, contrast, saturation, hue shift, and blur).
+    AdjustColor {
+        /// Brightness offset in `-1.0..=1.0` (`0.0` = neutral).
+        #[serde(default)]
+        brightness: f32,
+        /// Contrast offset in `-1.0..=1.0` (`0.0` = neutral).
+        #[serde(default)]
+        contrast: f32,
+        /// Saturation offset in `-1.0..=1.0` (`0.0` = neutral, `-1.0` = grayscale).
+        #[serde(default)]
+        saturation: f32,
+        /// Hue rotation in degrees (`-180.0..=180.0`).
+        #[serde(default)]
+        hue_rotate: f32,
+        /// Box blur radius in pixels (`0.0..=24.0`).
+        #[serde(default)]
+        blur: f32,
+    },
+    /// Map luminance smoothly from a shadow tint to a highlight tint.
+    Duotone {
+        /// Dark shadow color.
+        shadow: Rgba,
+        /// Bright highlight color.
+        highlight: Rgba,
+    },
+    /// Frame an image to a social or storefront aspect ratio (`1:1`, `16:9`, `9:16`, `4:5`, OG).
+    AspectFrame {
+        /// Aspect ratio width component (e.g. `16`).
+        ratio_w: u32,
+        /// Aspect ratio height component (e.g. `9`).
+        ratio_h: u32,
+        /// Target output width in pixels (height derived from `ratio_w:ratio_h`).
+        #[serde(default = "default_frame_width")]
+        width: u32,
+        /// Framing strategy (`crop`, `blur-fill`, or `solid-fill`).
+        #[serde(default)]
+        mode: AspectFrameMode,
+        /// Optional backdrop color for `solid-fill`.
+        #[serde(default)]
+        background: Option<Rgba>,
+    },
+    /// Stamp a crisp bitmap text label or watermark onto the image.
+    Stamp {
+        /// Label text (supports `{width}x{height}` token).
+        text: String,
+        /// Placement anchor.
+        #[serde(default)]
+        anchor: Anchor,
+        /// Text foreground color (defaults to white).
+        #[serde(default = "default_stamp_color")]
+        color: Rgba,
+        /// Opacity in `0.0..=1.0` (defaults to `0.9`).
+        #[serde(default = "default_overlay_opacity")]
+        opacity: f32,
+        /// Pixel scale multiplier (`1..=6`, defaults to `2`).
+        #[serde(default = "default_stamp_scale")]
+        scale: u32,
+    },
+    /// Optimize 3D mesh density and optionally cap embedded texture dimensions.
+    #[serde(rename = "decimate-3d", alias = "decimate3d")]
+    Decimate3d {
+        /// Target triangle retention ratio in `(0.0, 1.0]` (e.g. `0.5`).
+        #[serde(default = "default_decimate_ratio")]
+        ratio: f32,
+        /// Optional max width/height for embedded 3D textures.
+        #[serde(default)]
+        max_texture_size: Option<u32>,
+    },
+    /// Automatically fit encoded raster output under a target byte budget (KB) by optimizing quality/scale.
+    TargetSize {
+        /// Target maximum file size in kilobytes (e.g. `150`).
+        max_kb: u32,
+        /// Minimum JPEG/WebP quality floor (`10..=95`, defaults to `40`).
+        #[serde(default = "default_min_quality")]
+        min_quality: u8,
+    },
+    /// Apply a `.cube` 3D LUT or built-in filmic studio LUT (`kodak-2383`, `fuji-velvia`, `bleach-bypass`, `warm-film`).
+    #[serde(rename = "lut-3d", alias = "lut3d")]
+    Lut3d {
+        /// Preset name or custom `.cube` title.
+        #[serde(default = "default_lut_preset")]
+        preset: String,
+        /// Optional raw Adobe `.cube` file text (overrides `preset` when non-empty).
+        #[serde(default)]
+        cube_data: Option<String>,
+        /// Blend strength (`0.0..=1.0`, defaults to `0.85`).
+        #[serde(default = "default_overlay_opacity")]
+        intensity: f32,
+    },
+    /// Remove animation clips (GLB/glTF) or freeze animation to its opening frame (Lottie).
+    StripAnimations {
+        /// Optional clip name glob. Omit to strip all animations.
+        #[serde(default)]
+        pattern: Option<String>,
+    },
+    /// Remove editor metadata, XML comments, EXIF chunks, and glTF `extras`.
+    StripMetadata,
+    /// Scale a 3D model uniformly across all axes.
+    #[serde(rename = "scale-3d", alias = "scale3d")]
+    Scale3d {
+        /// Uniform multiplier (e.g. `0.01` to convert cm → m).
+        factor: f32,
+    },
+    /// Center a 3D mesh at the origin, optionally grounding at `y = 0` and normalizing to unit bounds.
+    #[serde(rename = "center-3d", alias = "center3d")]
+    Center3d {
+        /// Align bottom of bounding box to `y = 0`.
+        #[serde(default)]
+        ground_y: bool,
+        /// Uniformly scale so max bounding extent equals `1.0`.
+        #[serde(default)]
+        normalize_unit: bool,
+    },
+    /// Apply HDR/SDR filmic tone mapping (`aces`, `agx`, `reinhard`) with exposure EV adjustment.
+    Tonemap {
+        /// Tone-mapping curve.
+        #[serde(default)]
+        mode: TonemapMode,
+        /// Exposure offset in stops (`-6.0..=6.0`, defaults to `0.0`).
+        #[serde(default)]
+        exposure: f32,
+    },
+    /// Convert height/albedo luminance into a tangent-space normal map using a 3x3 Sobel filter.
+    NormalMap {
+        /// Bump strength multiplier (`0.1..=16.0`, defaults to `2.5`).
+        #[serde(default = "default_normal_strength")]
+        strength: f32,
+        /// Flip green channel for DirectX vs OpenGL convention.
+        #[serde(default)]
+        invert_y: bool,
+    },
+    /// Synthesize a PBR channel-packed texture (`orm`, `mask-hdrp`, `gray-alpha`).
+    ChannelPack {
+        /// Target engine packing layout.
+        #[serde(default)]
+        mode: ChannelPackMode,
+    },
+    /// Offset and cosine-blend seams to synthesize a seamlessly tileable texture.
+    TileSeamless {
+        /// Edge cross-fade fraction (`0.05..=0.45`, defaults to `0.2`).
+        #[serde(default = "default_tile_blend")]
+        blend_pct: f32,
+    },
+    /// Apply ordered or error-diffusion dithering and color quantization.
+    Dither {
+        /// Dithering algorithm or retro palette.
+        #[serde(default)]
+        mode: DitherMode,
+        /// Color levels per channel (`2..=16`, defaults to `4`).
+        #[serde(default = "default_dither_colors")]
+        colors: u8,
+    },
+    /// Mosaic pixelation into crisp square blocks.
+    Pixelate {
+        /// Block width/height in pixels (`2..=64`, defaults to `8`).
+        #[serde(default = "default_pixelate_block")]
+        block_size: u32,
+    },
+    /// Print-inspired halftone dot screen rendering.
+    Halftone {
+        /// Dot cell pitch in pixels (`4..=24`, defaults to `8`).
+        #[serde(default = "default_halftone_cell")]
+        cell_size: u32,
+    },
+    /// Stamp a deterministic high-contrast QR-style verification badge onto the image.
+    QrStamp {
+        /// Payload text or URL encoded into the matrix badge.
+        data: String,
+        /// Corner or center placement anchor.
+        #[serde(default)]
+        anchor: Anchor,
+        /// Relative badge width (`0.10..=0.45`, defaults to `0.18`).
+        #[serde(default = "default_qr_scale")]
+        scale: f32,
+    },
+    /// Peak-normalize PCM audio to `target_db` (default `-1.0` dBFS).
+    AudioNormalize {
+        /// Target peak loudness in dBFS (`-24.0..=0.0`, defaults to `-1.0`).
+        #[serde(default = "default_audio_target_db")]
+        target_db: f32,
+    },
+    /// Trim PCM audio starting at `start_secs` for an optional `duration_secs`.
+    AudioTrim {
+        /// Trim start offset in seconds.
+        #[serde(default)]
+        start_secs: f32,
+        /// Optional output duration in seconds.
+        #[serde(default)]
+        duration_secs: Option<f32>,
+    },
+    /// Apply smooth linear fade-in and fade-out ramps to PCM audio.
+    AudioFade {
+        /// Fade-in duration in seconds.
+        #[serde(default = "default_fade_secs")]
+        fade_in_secs: f32,
+        /// Fade-out duration in seconds.
+        #[serde(default = "default_fade_secs")]
+        fade_out_secs: f32,
+    },
+    /// Adjust PCM audio volume by `gain_db` decibels.
+    AudioGain {
+        /// Gain offset in decibels (`-36.0..=24.0`).
+        #[serde(default)]
+        gain_db: f32,
+    },
+    /// Reverse PCM audio samples in time.
+    AudioReverse,
+    /// Downmix multi-channel PCM audio to mono.
+    AudioMono,
+    /// Resample PCM audio playback speed/pitch by `factor` (`0.25..=4.0`).
+    AudioSpeed {
+        /// Speed multiplier (`1.0` = original).
+        #[serde(default = "default_speed_factor")]
+        factor: f32,
+    },
+    /// Apple Vision neural foreground subject cutout (`VNGenerateForegroundInstanceMaskRequest`)
+    /// on macOS, falling back to edge flood-fill background removal on other platforms/WASM.
+    VisionCutout,
+    /// Apple Vision privacy redaction blurring detected faces and/or OCR text regions.
+    VisionRedact {
+        /// Blur detected human faces (`VNDetectFaceRectanglesRequest`).
+        #[serde(default = "default_true")]
+        faces: bool,
+        /// Blur detected OCR text lines (`VNRecognizeTextRequest`).
+        #[serde(default = "default_true")]
+        text: bool,
+        /// Gaussian blur radius in pixels.
+        #[serde(default = "default_redact_blur")]
+        blur_radius: f32,
+    },
+    /// Apple Vision document segmentation & perspective deskew (`VNDetectDocumentSegmentationRequest`).
+    VisionDeskew,
+    /// Run a local Core ML `.mlpackage` / `.mlmodelc` model on the Apple Neural Engine (`ANE`).
+    #[serde(rename = "coreml")]
+    CoreMl {
+        /// Model path or cached name in `~/.config/export2/models/`.
+        model: String,
+        /// Target compute units (`ane`, `all`, `gpu`, or `cpu`).
+        #[serde(default = "default_coreml_compute")]
+        compute: String,
+    },
+    /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
+    Optimize,
+    /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
+    Exec {
+        /// Executable binary name or path (invoked directly without a shell).
+        program: String,
+        /// Arguments passed to `program`; `{input}` and `{output}` are substituted with temp file paths.
+        #[serde(default)]
+        args: Vec<String>,
+    },
+}
+
+const fn default_tolerance() -> f32 {
+    DEFAULT_COLOR_TOLERANCE
+}
+
+const fn default_bg_tolerance() -> u8 {
+    28
+}
+
+const fn default_bg_feather() -> u8 {
+    16
+}
+
+const fn default_overlay_scale() -> f32 {
+    0.22
+}
+
+const fn default_overlay_opacity() -> f32 {
+    0.85
+}
+
+const fn default_overlay_margin() -> u32 {
+    16
+}
+
+const fn default_frame_width() -> u32 {
+    1200
+}
+
+const fn default_stamp_color() -> Rgba {
+    Rgba::rgb(255, 255, 255)
+}
+
+const fn default_stamp_scale() -> u32 {
+    2
+}
+
+const fn default_decimate_ratio() -> f32 {
+    0.5
+}
+
+const fn default_min_quality() -> u8 {
+    40
+}
+
+fn default_lut_preset() -> String {
+    "kodak-2383".to_owned()
+}
+
+const fn default_normal_strength() -> f32 {
+    2.5
+}
+
+const fn default_tile_blend() -> f32 {
+    0.2
+}
+
+const fn default_dither_colors() -> u8 {
+    4
+}
+
+const fn default_pixelate_block() -> u32 {
+    8
+}
+
+const fn default_halftone_cell() -> u32 {
+    8
+}
+
+const fn default_qr_scale() -> f32 {
+    0.18
+}
+
+const fn default_audio_target_db() -> f32 {
+    -1.0
+}
+
+const fn default_fade_secs() -> f32 {
+    0.15
+}
+
+const fn default_speed_factor() -> f32 {
+    1.25
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_redact_blur() -> f32 {
+    14.0
+}
+
+fn default_coreml_compute() -> String {
+    "ane".to_owned()
+}
+
+fn extract_yaml_vars(yaml: &str) -> BTreeMap<String, String> {
+    let mut vars = BTreeMap::new();
+    let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(yaml) else {
+        return vars;
+    };
+    if let Some(map) = val.get("vars").and_then(serde_yaml::Value::as_mapping) {
+        for (k, v) in map {
+            if let Some(ks) = k.as_str() {
+                let vs = match v {
+                    serde_yaml::Value::String(s) => s.clone(),
+                    serde_yaml::Value::Number(n) => n.to_string(),
+                    serde_yaml::Value::Bool(b) => b.to_string(),
+                    _ => continue,
+                };
+                vars.insert(ks.to_owned(), vs);
+            }
+        }
+    }
+    vars
+}
+
+impl Operation {
+    /// Returns the canonical kebab-case identifier for this operation.
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::StripLayers { .. } => "strip-layers",
+            Self::Flatten => "flatten",
+            Self::Recolor { .. } => "recolor",
+            Self::RecolorMap { .. } => "recolor-map",
+            Self::Resize { .. } => "resize",
+            Self::Pad { .. } => "pad",
+            Self::Trim { .. } => "trim",
+            Self::RemoveBg { .. } => "remove-bg",
+            Self::Composite { .. } => "composite",
+            Self::Grayscale => "grayscale",
+            Self::Invert => "invert",
+            Self::AdjustColor { .. } => "adjust-color",
+            Self::Duotone { .. } => "duotone",
+            Self::AspectFrame { .. } => "aspect-frame",
+            Self::Stamp { .. } => "stamp",
+            Self::Decimate3d { .. } => "decimate-3d",
+            Self::TargetSize { .. } => "target-size",
+            Self::Lut3d { .. } => "lut-3d",
+            Self::StripAnimations { .. } => "strip-animations",
+            Self::StripMetadata => "strip-metadata",
+            Self::Scale3d { .. } => "scale-3d",
+            Self::Center3d { .. } => "center-3d",
+            Self::Tonemap { .. } => "tonemap",
+            Self::NormalMap { .. } => "normal-map",
+            Self::ChannelPack { .. } => "channel-pack",
+            Self::TileSeamless { .. } => "tile-seamless",
+            Self::Dither { .. } => "dither",
+            Self::Pixelate { .. } => "pixelate",
+            Self::Halftone { .. } => "halftone",
+            Self::QrStamp { .. } => "qr-stamp",
+            Self::AudioNormalize { .. } => "audio-normalize",
+            Self::AudioTrim { .. } => "audio-trim",
+            Self::AudioFade { .. } => "audio-fade",
+            Self::AudioGain { .. } => "audio-gain",
+            Self::AudioReverse => "audio-reverse",
+            Self::AudioMono => "audio-mono",
+            Self::AudioSpeed { .. } => "audio-speed",
+            Self::VisionCutout => "vision-cutout",
+            Self::VisionRedact { .. } => "vision-redact",
+            Self::VisionDeskew => "vision-deskew",
+            Self::CoreMl { .. } => "coreml",
+            Self::Optimize => "optimize",
+            Self::Exec { .. } => "exec",
+        }
+    }
+}
+
+/// Compiles a case-insensitive glob matcher.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidGlob`] if the pattern syntax is invalid.
+pub(crate) fn compile_glob(pattern: &str) -> Result<GlobMatcher> {
+    Glob::new(&pattern.to_ascii_lowercase())
+        .map(|g| g.compile_matcher())
+        .map_err(|source| Error::InvalidGlob {
+            pattern: pattern.to_owned(),
+            source,
+        })
+}
+
+/// Checks whether `name` matches a case-insensitive glob pattern.
+pub(crate) fn name_matches_glob(name: &str, matcher: &GlobMatcher) -> bool {
+    matcher.is_match(name.to_ascii_lowercase())
+}

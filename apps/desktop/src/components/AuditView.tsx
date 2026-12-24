@@ -1,0 +1,297 @@
+import { useEffect, useMemo, useState } from "react";
+import { Badge, Button, Input } from "@export2/ui";
+import { auditAssets } from "../api";
+import type { AssetPolicy, AuditReport, QueuedAsset } from "../types";
+import { CheckIcon, PlusIcon, SparklesIcon } from "./Icons";
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function AuditView({
+  assets,
+  onLoadAllSamples,
+  onApplyFixedAssets,
+  onNotify,
+}: {
+  assets: QueuedAsset[];
+  onLoadAllSamples: () => Promise<void>;
+  onApplyFixedAssets: (updates: { name: string; fixedBase64: string }[]) => Promise<void>;
+  onNotify: (text: string, tone?: "neutral" | "ok" | "error") => void;
+}) {
+  const [maxKb, setMaxKb] = useState<string>("50");
+  const [maxWidth, setMaxWidth] = useState<string>("1024");
+  const [maxHeight, setMaxHeight] = useState<string>("1024");
+  const [forbidHidden, setForbidHidden] = useState<boolean>(true);
+  const [forbidAnim, setForbidAnim] = useState<boolean>(false);
+  const [maxTris, setMaxTris] = useState<string>("50000");
+
+  const [busy, setBusy] = useState(false);
+  const [fixing, setFixing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<AuditReport | null>(null);
+
+  const eligible = useMemo(
+    () => assets.filter((a) => Boolean(a.bytesBase64)),
+    [assets],
+  );
+
+  const policy: AssetPolicy = useMemo(
+    () => ({
+      max_bytes: Number(maxKb) > 0 ? Math.round(Number(maxKb) * 1024) : null,
+      max_width: Number(maxWidth) > 0 ? Number(maxWidth) : null,
+      max_height: Number(maxHeight) > 0 ? Number(maxHeight) : null,
+      forbid_hidden_layers: forbidHidden,
+      forbid_animations: forbidAnim,
+      max_triangles: Number(maxTris) > 0 ? Number(maxTris) : null,
+    }),
+    [maxKb, maxWidth, maxHeight, forbidHidden, forbidAnim, maxTris],
+  );
+
+  useEffect(() => {
+    if (eligible.length === 0) {
+      setReport(null);
+      return;
+    }
+    let cancelled = false;
+    setBusy(true);
+    setError(null);
+    void auditAssets({
+      items: eligible.map((a) => ({ name: a.name, bytesBase64: a.bytesBase64! })),
+      policy,
+      fix: false,
+    })
+      .then((res) => {
+        if (!cancelled) setReport(res);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [eligible, policy]);
+
+  const totalViolations = useMemo(
+    () =>
+      report
+        ? report.results.reduce((acc, r) => acc + r.violations.length, 0)
+        : 0,
+    [report],
+  );
+
+  const fixableCount = useMemo(
+    () =>
+      report
+        ? report.results.filter((r) => r.violations.some((v) => v.fixable)).length
+        : 0,
+    [report],
+  );
+
+  const handleAutoFixAll = async () => {
+    if (eligible.length === 0 || fixing) return;
+    setFixing(true);
+    setError(null);
+    try {
+      const fixedReport = await auditAssets({
+        items: eligible.map((a) => ({ name: a.name, bytesBase64: a.bytesBase64! })),
+        policy,
+        fix: true,
+      });
+      setReport(fixedReport);
+      const updates = fixedReport.results
+        .filter((r) => r.fixed && r.fixedBase64)
+        .map((r) => ({ name: r.name, fixedBase64: r.fixedBase64! }));
+      if (updates.length > 0) {
+        await onApplyFixedAssets(updates);
+        onNotify(`Auto-fixed ${updates.length} asset(s) in place`, "ok");
+      } else {
+        onNotify("No fixable violations found");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      onNotify(msg, "error");
+    } finally {
+      setFixing(false);
+    }
+  };
+
+  return (
+    <main className="single-page">
+      <div className="ds-hero">
+        <div className="ds-hero-copy">
+          <div className="ds-hero-title-row">
+            <h1 className="page-title">Asset Audit</h1>
+            <Badge tone="accent">export2 check --fix</Badge>
+          </div>
+        </div>
+
+        <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+          <Button size="sm" onClick={() => void onLoadAllSamples()}>
+            <PlusIcon size={12} /> Load 4 Fixtures
+          </Button>
+          <Button
+            variant="primary"
+            disabled={fixing || fixableCount === 0}
+            onClick={() => void handleAutoFixAll()}
+          >
+            <SparklesIcon size={13} />
+            {fixing ? "Fixing…" : `Auto-Fix All (${fixableCount})`}
+          </Button>
+        </div>
+      </div>
+
+      {error && <div className="error-banner">{error}</div>}
+
+      {/* Policy budget controls */}
+      <div className="ds-card">
+        <div className="ds-demo-title">
+          <span>Budget Policy Rules</span>
+          {report && (
+            <Badge tone={totalViolations === 0 ? "ok" : "danger"}>
+              {totalViolations === 0
+                ? `All ${report.checkedFiles} Clean`
+                : `${totalViolations} Violation(s) across ${report.checkedFiles - report.passedFiles} file(s)`}
+            </Badge>
+          )}
+        </div>
+
+        <div className="audit-policy-grid">
+          <label className="op-mini-field">
+            <span>Max Size (KB)</span>
+            <Input
+              type="number"
+              numeric
+              value={maxKb}
+              placeholder="No limit"
+              onChange={(e) => setMaxKb(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Width (px)</span>
+            <Input
+              type="number"
+              numeric
+              value={maxWidth}
+              placeholder="No limit"
+              onChange={(e) => setMaxWidth(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Height (px)</span>
+            <Input
+              type="number"
+              numeric
+              value={maxHeight}
+              placeholder="No limit"
+              onChange={(e) => setMaxHeight(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max 3D Triangles</span>
+            <Input
+              type="number"
+              numeric
+              value={maxTris}
+              placeholder="No limit"
+              onChange={(e) => setMaxTris(e.target.value)}
+            />
+          </label>
+        </div>
+
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", paddingTop: 2 }}>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidHidden}
+              onChange={(e) => setForbidHidden(e.target.checked)}
+            />
+            Forbid hidden layers (PSD / SVG / Lottie)
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidAnim}
+              onChange={(e) => setForbidAnim(e.target.checked)}
+            />
+            Forbid animations &amp; 3D clips
+          </label>
+        </div>
+      </div>
+
+      {/* Results table */}
+      {eligible.length === 0 ? (
+        <div className="ds-card" style={{ alignItems: "center", padding: 32, textAlign: "center" }}>
+          <p className="ds-card-desc">No assets queued.</p>
+          <Button onClick={() => void onLoadAllSamples()}>
+            <PlusIcon size={13} /> Load Fixtures
+          </Button>
+        </div>
+      ) : (
+        <div className="audit-results-list">
+          {(report?.results ?? []).map((item) => {
+            const clean = item.violations.length === 0;
+            return (
+              <div key={item.name} className="ds-card audit-row-card">
+                <div className="ds-demo-title">
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <span className="mono" style={{ fontWeight: 600 }}>
+                      {item.name}
+                    </span>
+                    <Badge>{item.format}</Badge>
+                    <span className="num" style={{ fontSize: 11.5, color: "var(--e2-ink-muted)" }}>
+                      {item.fixed && item.beforeBytes !== item.afterBytes
+                        ? `${formatBytes(item.beforeBytes)} -> ${formatBytes(item.afterBytes)}`
+                        : formatBytes(item.afterBytes)}
+                    </span>
+                  </div>
+                  <Badge tone={clean ? "ok" : "danger"}>
+                    {clean ? (
+                      <>
+                        <CheckIcon size={11} /> {item.fixed ? "Fixed" : "Pass"}
+                      </>
+                    ) : (
+                      `${item.violations.length} issue(s)`
+                    )}
+                  </Badge>
+                </div>
+
+                {item.violations.length > 0 && (
+                  <div className="pill-list">
+                    {item.violations.map((v, i) => (
+                      <Badge key={`${v.code}-${i}`} tone="danger">
+                        {v.code}: {v.message}
+                        {v.fixable ? " (auto-fixable)" : ""}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+
+                {item.appliedFixes.length > 0 && (
+                  <div className="pill-list">
+                    {item.appliedFixes.map((f, i) => (
+                      <Badge key={i} tone="ok">
+                        Applied: {f}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {busy && (
+            <div style={{ fontSize: 12, color: "var(--e2-ink-muted)" }}>
+              Auditing queued assets via export2-wasm…
+            </div>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}

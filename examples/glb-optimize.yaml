@@ -1,0 +1,25 @@
+name: Indie 3D GLB Web Delivery
+description: Strip helper nodes & animations, recolor red materials, cap embedded textures at 1024px, and export clean GLB
+rules:
+  - name: Optimize GLB & glTF assets
+    when:
+      formats: [glb, gltf]
+    ops:
+      - op: strip-layers
+        target:
+          mode: matching
+          pattern: "helper*"
+      - op: strip-animations
+      - op: recolor
+        from: red
+        to: "#2563eb"
+        tolerance: 0.25
+      - op: resize
+        width: 1024
+        height: 1024
+        mode: fit
+      - op: strip-metadata
+    export:
+      format: glb
+      filename: "{stem}.web.{ext}"
+      quality: 86

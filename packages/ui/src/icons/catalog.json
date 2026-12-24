@@ -1,0 +1,1538 @@
+[
+  {
+    "id": "extrude",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Extrude"
+  },
+  {
+    "id": "bevel",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Bevel / Chamfer"
+  },
+  {
+    "id": "loft",
+    "category": "3D Modeling & CAD",
+    "apps": "CAD \u00b7 C4D \u00b7 Blender",
+    "label": "Loft Surface"
+  },
+  {
+    "id": "revolve",
+    "category": "3D Modeling & CAD",
+    "apps": "CAD \u00b7 C4D \u00b7 Blender",
+    "label": "Revolve / Lathe"
+  },
+  {
+    "id": "subdivide",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 C4D",
+    "label": "Subdivide"
+  },
+  {
+    "id": "loop-cut",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 C4D",
+    "label": "Loop Cut"
+  },
+  {
+    "id": "mirror",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Mirror / Symmetry"
+  },
+  {
+    "id": "cloner",
+    "category": "3D Modeling & CAD",
+    "apps": "Cinema 4D \u00b7 Blender",
+    "label": "Cloner / Array"
+  },
+  {
+    "id": "sweep",
+    "category": "3D Modeling & CAD",
+    "apps": "CAD \u00b7 Blender \u00b7 C4D",
+    "label": "Sweep Along Path"
+  },
+  {
+    "id": "shell",
+    "category": "3D Modeling & CAD",
+    "apps": "CAD \u00b7 C4D \u00b7 Blender",
+    "label": "Shell / Hollow"
+  },
+  {
+    "id": "sketch",
+    "category": "3D Modeling & CAD",
+    "apps": "CAD \u00b7 Blender \u00b7 Figma",
+    "label": "2D Sketch Plane"
+  },
+  {
+    "id": "spin-screw",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 CAD \u00b7 C4D",
+    "label": "Spin / Screw Helix"
+  },
+  {
+    "id": "array-grid",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Array / Matrix"
+  },
+  {
+    "id": "lattice",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Lattice Deform"
+  },
+  {
+    "id": "solidify",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 CAD \u00b7 C4D",
+    "label": "Solidify Thickness"
+  },
+  {
+    "id": "shrinkwrap",
+    "category": "3D Modeling & CAD",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Shrinkwrap / Project"
+  },
+  {
+    "id": "knife",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Knife / Cut"
+  },
+  {
+    "id": "knife-project",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 CAD",
+    "label": "Knife Project"
+  },
+  {
+    "id": "inset",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Inset Faces"
+  },
+  {
+    "id": "bridge",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Bridge / Connect"
+  },
+  {
+    "id": "merge-weld",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Merge / Weld Vertices"
+  },
+  {
+    "id": "weld-distance",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Weld by Distance"
+  },
+  {
+    "id": "smooth",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Smooth Surface"
+  },
+  {
+    "id": "decimate",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Remesh / Decimate"
+  },
+  {
+    "id": "fill-cap",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Fill / Cap Hole"
+  },
+  {
+    "id": "edge-slide",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D",
+    "label": "Edge Slide"
+  },
+  {
+    "id": "vertex-slide",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D",
+    "label": "Vertex Slide"
+  },
+  {
+    "id": "rip-edge",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D",
+    "label": "Rip Edge"
+  },
+  {
+    "id": "dissolve",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D",
+    "label": "Dissolve Edge"
+  },
+  {
+    "id": "split-mesh",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Split Mesh"
+  },
+  {
+    "id": "separate",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Separate Selection"
+  },
+  {
+    "id": "join-mesh",
+    "category": "Mesh Editing",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Join Objects"
+  },
+  {
+    "id": "pivot-origin",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 After Effects",
+    "label": "Pivot / Origin"
+  },
+  {
+    "id": "move",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 Figma",
+    "label": "Move / Translate"
+  },
+  {
+    "id": "rotate",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 Figma",
+    "label": "Rotate Gizmo"
+  },
+  {
+    "id": "scale",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 Figma",
+    "label": "Scale Gizmo"
+  },
+  {
+    "id": "gizmo-toggle",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 Unity",
+    "label": "Gizmo Toggle"
+  },
+  {
+    "id": "select-vertex",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Vertex Select"
+  },
+  {
+    "id": "select-edge",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Edge Select"
+  },
+  {
+    "id": "select-face",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Face Select"
+  },
+  {
+    "id": "select-box",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 Figma \u00b7 PS",
+    "label": "Box Select"
+  },
+  {
+    "id": "select-circle",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 PS",
+    "label": "Circle Select"
+  },
+  {
+    "id": "align-objects",
+    "category": "Transform & Selection",
+    "apps": "Figma \u00b7 Blender \u00b7 C4D",
+    "label": "Align Objects"
+  },
+  {
+    "id": "distribute",
+    "category": "Transform & Selection",
+    "apps": "Figma \u00b7 Illustrator",
+    "label": "Distribute Spacing"
+  },
+  {
+    "id": "proportional-edit",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 Maya \u00b7 C4D",
+    "label": "Proportional Editing"
+  },
+  {
+    "id": "magnet-snap",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Magnet Snap"
+  },
+  {
+    "id": "invert-select",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 PS \u00b7 Figma",
+    "label": "Invert Selection"
+  },
+  {
+    "id": "flip-normals",
+    "category": "Transform & Selection",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Flip Face Normals"
+  },
+  {
+    "id": "sculpt",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 C4D",
+    "label": "Sculpt Brush"
+  },
+  {
+    "id": "weight-paint",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 C4D",
+    "label": "Weight Paint"
+  },
+  {
+    "id": "sculpt-draw",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 ZBrush \u00b7 C4D",
+    "label": "Draw Brush"
+  },
+  {
+    "id": "sculpt-grab",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 ZBrush \u00b7 C4D",
+    "label": "Grab Brush"
+  },
+  {
+    "id": "sculpt-smooth",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 ZBrush \u00b7 C4D",
+    "label": "Smooth Brush"
+  },
+  {
+    "id": "sculpt-inflate",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 ZBrush \u00b7 C4D",
+    "label": "Inflate Brush"
+  },
+  {
+    "id": "sculpt-pinch",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 ZBrush \u00b7 C4D",
+    "label": "Pinch Brush"
+  },
+  {
+    "id": "sculpt-flatten",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 ZBrush \u00b7 C4D",
+    "label": "Flatten Brush"
+  },
+  {
+    "id": "clay-strips",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 ZBrush",
+    "label": "Clay Strips"
+  },
+  {
+    "id": "sculpt-mask",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 ZBrush",
+    "label": "Sculpt Mask"
+  },
+  {
+    "id": "dyntopo",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 Sculpt",
+    "label": "Dynamic Topology"
+  },
+  {
+    "id": "voxel-remesh",
+    "category": "Sculpt & Topology",
+    "apps": "Blender \u00b7 C4D \u00b7 ZBrush",
+    "label": "Voxel Remesh"
+  },
+  {
+    "id": "uv-unwrap",
+    "category": "UV & Texture",
+    "apps": "Blender \u00b7 Substance \u00b7 C4D",
+    "label": "UV Unwrap"
+  },
+  {
+    "id": "normal-map",
+    "category": "UV & Texture",
+    "apps": "Substance \u00b7 Blender \u00b7 V-Ray",
+    "label": "Normal Vector"
+  },
+  {
+    "id": "noise-map",
+    "category": "UV & Texture",
+    "apps": "Substance \u00b7 C4D \u00b7 Blender",
+    "label": "Procedural Noise"
+  },
+  {
+    "id": "bake-texture",
+    "category": "UV & Texture",
+    "apps": "Substance \u00b7 Blender \u00b7 V-Ray",
+    "label": "Texture Bake"
+  },
+  {
+    "id": "pack-islands",
+    "category": "UV & Texture",
+    "apps": "Blender \u00b7 RizomUV \u00b7 C4D",
+    "label": "Pack UV Islands"
+  },
+  {
+    "id": "average-islands",
+    "category": "UV & Texture",
+    "apps": "Blender \u00b7 RizomUV \u00b7 C4D",
+    "label": "Average Island Scale"
+  },
+  {
+    "id": "uv-seam",
+    "category": "UV & Texture",
+    "apps": "Blender \u00b7 RizomUV \u00b7 C4D",
+    "label": "Mark UV Seam"
+  },
+  {
+    "id": "uv-pin",
+    "category": "UV & Texture",
+    "apps": "Blender \u00b7 RizomUV \u00b7 Maya",
+    "label": "Pin UV Vertex"
+  },
+  {
+    "id": "uv-relax",
+    "category": "UV & Texture",
+    "apps": "Blender \u00b7 RizomUV \u00b7 C4D",
+    "label": "Relax UV Mesh"
+  },
+  {
+    "id": "project-view",
+    "category": "UV & Texture",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Project from View"
+  },
+  {
+    "id": "smart-uv",
+    "category": "UV & Texture",
+    "apps": "Blender \u00b7 Substance",
+    "label": "Smart UV Project"
+  },
+  {
+    "id": "checker-map",
+    "category": "UV & Texture",
+    "apps": "Blender \u00b7 Substance \u00b7 C4D",
+    "label": "UV Checker Map"
+  },
+  {
+    "id": "shader-node",
+    "category": "Materials & Shader Nodes",
+    "apps": "Substance \u00b7 Blender \u00b7 V-Ray",
+    "label": "PBR Shader"
+  },
+  {
+    "id": "base-color",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 Substance",
+    "label": "Base Color / Albedo"
+  },
+  {
+    "id": "roughness",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 Substance",
+    "label": "Roughness"
+  },
+  {
+    "id": "metalness",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 Substance",
+    "label": "Metalness"
+  },
+  {
+    "id": "emission",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 V-Ray",
+    "label": "Emission"
+  },
+  {
+    "id": "opacity",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Figma \u00b7 AE",
+    "label": "Opacity / Alpha"
+  },
+  {
+    "id": "node-mix",
+    "category": "Materials & Shader Nodes",
+    "apps": "Blender \u00b7 Substance \u00b7 Nuke",
+    "label": "Mix Node"
+  },
+  {
+    "id": "node-add",
+    "category": "Materials & Shader Nodes",
+    "apps": "Blender \u00b7 Substance \u00b7 Nuke",
+    "label": "Add Math Node"
+  },
+  {
+    "id": "node-multiply",
+    "category": "Materials & Shader Nodes",
+    "apps": "Blender \u00b7 Substance \u00b7 Nuke",
+    "label": "Multiply Math Node"
+  },
+  {
+    "id": "image-texture",
+    "category": "Materials & Shader Nodes",
+    "apps": "Blender \u00b7 Substance \u00b7 PS",
+    "label": "Image Texture"
+  },
+  {
+    "id": "gradient",
+    "category": "Materials & Shader Nodes",
+    "apps": "Blender \u00b7 Figma \u00b7 Substance",
+    "label": "Gradient Ramp"
+  },
+  {
+    "id": "voronoi",
+    "category": "Materials & Shader Nodes",
+    "apps": "Blender \u00b7 Substance \u00b7 Houdini",
+    "label": "Voronoi Texture"
+  },
+  {
+    "id": "musgrave",
+    "category": "Materials & Shader Nodes",
+    "apps": "Blender \u00b7 Substance \u00b7 C4D",
+    "label": "Fractal / Musgrave"
+  },
+  {
+    "id": "ambient-occlusion",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 V-Ray",
+    "label": "Ambient Occlusion"
+  },
+  {
+    "id": "displacement",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 V-Ray",
+    "label": "Displacement Map"
+  },
+  {
+    "id": "transmission",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 V-Ray",
+    "label": "Transmission / Glass"
+  },
+  {
+    "id": "subsurface",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 V-Ray",
+    "label": "Subsurface Scatter"
+  },
+  {
+    "id": "clearcoat",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 V-Ray",
+    "label": "Clearcoat"
+  },
+  {
+    "id": "anisotropy",
+    "category": "Materials & Shader Nodes",
+    "apps": "OpenPBR \u00b7 Blender \u00b7 V-Ray",
+    "label": "Anisotropic Sheen"
+  },
+  {
+    "id": "material-preview",
+    "category": "Materials & Shader Nodes",
+    "apps": "Blender \u00b7 C4D \u00b7 Unreal",
+    "label": "Material Preview"
+  },
+  {
+    "id": "area-light",
+    "category": "Lighting & Rendering",
+    "apps": "V-Ray \u00b7 Cycles \u00b7 C4D",
+    "label": "Area Light"
+  },
+  {
+    "id": "spot-light",
+    "category": "Lighting & Rendering",
+    "apps": "V-Ray \u00b7 C4D \u00b7 Blender",
+    "label": "Spot Light"
+  },
+  {
+    "id": "hdri-dome",
+    "category": "Lighting & Rendering",
+    "apps": "V-Ray \u00b7 Cycles \u00b7 C4D",
+    "label": "HDRI Dome Light"
+  },
+  {
+    "id": "render-region",
+    "category": "Lighting & Rendering",
+    "apps": "V-Ray \u00b7 Cycles \u00b7 C4D",
+    "label": "Render Region"
+  },
+  {
+    "id": "denoiser",
+    "category": "Lighting & Rendering",
+    "apps": "V-Ray \u00b7 Cycles \u00b7 Lightroom",
+    "label": "Denoiser"
+  },
+  {
+    "id": "point-light",
+    "category": "Lighting & Rendering",
+    "apps": "Blender \u00b7 V-Ray \u00b7 C4D",
+    "label": "Point Light"
+  },
+  {
+    "id": "sun-light",
+    "category": "Lighting & Rendering",
+    "apps": "Blender \u00b7 V-Ray \u00b7 C4D",
+    "label": "Sun / Directional Light"
+  },
+  {
+    "id": "ies-light",
+    "category": "Lighting & Rendering",
+    "apps": "V-Ray \u00b7 Cycles \u00b7 Unreal",
+    "label": "IES Photometric Light"
+  },
+  {
+    "id": "portal-light",
+    "category": "Lighting & Rendering",
+    "apps": "V-Ray \u00b7 Cycles \u00b7 Octane",
+    "label": "Light Portal"
+  },
+  {
+    "id": "light-group",
+    "category": "Lighting & Rendering",
+    "apps": "Cycles \u00b7 V-Ray \u00b7 Arnold",
+    "label": "Light Group"
+  },
+  {
+    "id": "volume-scatter",
+    "category": "Lighting & Rendering",
+    "apps": "Cycles \u00b7 V-Ray \u00b7 Octane",
+    "label": "Volume Scatter"
+  },
+  {
+    "id": "fog-atmosphere",
+    "category": "Lighting & Rendering",
+    "apps": "Cycles \u00b7 V-Ray \u00b7 Unreal",
+    "label": "Fog / Atmosphere"
+  },
+  {
+    "id": "caustics",
+    "category": "Lighting & Rendering",
+    "apps": "V-Ray \u00b7 Octane \u00b7 LuxCore",
+    "label": "Caustics"
+  },
+  {
+    "id": "motion-blur",
+    "category": "Lighting & Rendering",
+    "apps": "Cycles \u00b7 AE \u00b7 V-Ray",
+    "label": "Motion Blur"
+  },
+  {
+    "id": "depth-pass",
+    "category": "Lighting & Rendering",
+    "apps": "Cycles \u00b7 Nuke \u00b7 V-Ray",
+    "label": "Z-Depth Pass"
+  },
+  {
+    "id": "normal-pass",
+    "category": "Lighting & Rendering",
+    "apps": "Cycles \u00b7 Nuke \u00b7 V-Ray",
+    "label": "Normal AOV Pass"
+  },
+  {
+    "id": "cryptomatte",
+    "category": "Lighting & Rendering",
+    "apps": "Nuke \u00b7 Cycles \u00b7 V-Ray",
+    "label": "Cryptomatte ID Pass"
+  },
+  {
+    "id": "render-samples",
+    "category": "Lighting & Rendering",
+    "apps": "Cycles \u00b7 V-Ray \u00b7 Octane",
+    "label": "Render Samples"
+  },
+  {
+    "id": "adaptive-sampling",
+    "category": "Lighting & Rendering",
+    "apps": "Cycles \u00b7 V-Ray \u00b7 Arnold",
+    "label": "Adaptive Sampling"
+  },
+  {
+    "id": "denoise-quality",
+    "category": "Lighting & Rendering",
+    "apps": "OIDN \u00b7 OptiX \u00b7 V-Ray",
+    "label": "Denoise Quality"
+  },
+  {
+    "id": "render-settings",
+    "category": "Lighting & Rendering",
+    "apps": "Blender \u00b7 V-Ray \u00b7 C4D",
+    "label": "Render Settings"
+  },
+  {
+    "id": "output-image",
+    "category": "Lighting & Rendering",
+    "apps": "Blender \u00b7 V-Ray \u00b7 AE",
+    "label": "Output / Save Image"
+  },
+  {
+    "id": "rendered-view",
+    "category": "Lighting & Rendering",
+    "apps": "Blender \u00b7 C4D \u00b7 Unreal",
+    "label": "Rendered Viewport"
+  },
+  {
+    "id": "render-queue",
+    "category": "Lighting & Rendering",
+    "apps": "After Effects \u00b7 C4D \u00b7 V-Ray",
+    "label": "Render Queue"
+  },
+  {
+    "id": "aperture",
+    "category": "Camera & Viewport",
+    "apps": "V-Ray \u00b7 Lightroom \u00b7 C4D",
+    "label": "Aperture / F-Stop"
+  },
+  {
+    "id": "depth-of-field",
+    "category": "Camera & Viewport",
+    "apps": "V-Ray \u00b7 Lightroom \u00b7 AE",
+    "label": "Depth of Field"
+  },
+  {
+    "id": "camera",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Premiere",
+    "label": "Camera"
+  },
+  {
+    "id": "ortho-persp",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Perspective / Ortho"
+  },
+  {
+    "id": "camera-view",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Look Through Camera"
+  },
+  {
+    "id": "focal-length",
+    "category": "Camera & Viewport",
+    "apps": "Lightroom \u00b7 Blender \u00b7 C4D",
+    "label": "Focal Length (mm)"
+  },
+  {
+    "id": "focus-distance",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Lightroom",
+    "label": "Focus Distance"
+  },
+  {
+    "id": "sensor-size",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Camera",
+    "label": "Sensor Size"
+  },
+  {
+    "id": "safe-frame",
+    "category": "Camera & Viewport",
+    "apps": "Premiere \u00b7 AE \u00b7 Blender",
+    "label": "Title / Action Safe"
+  },
+  {
+    "id": "comp-guides",
+    "category": "Camera & Viewport",
+    "apps": "Lightroom \u00b7 Blender \u00b7 FCP",
+    "label": "Composition Guides"
+  },
+  {
+    "id": "camera-track",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 AE \u00b7 Nuke",
+    "label": "Camera Tracking"
+  },
+  {
+    "id": "ortho-views",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 CAD",
+    "label": "Front / Side / Top"
+  },
+  {
+    "id": "local-view",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Local View"
+  },
+  {
+    "id": "isolate",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Figma",
+    "label": "Isolate Selection"
+  },
+  {
+    "id": "xray-mode",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "X-Ray Shading"
+  },
+  {
+    "id": "overlays",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Unreal",
+    "label": "Viewport Overlays"
+  },
+  {
+    "id": "orbit-view",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Sculta",
+    "label": "3D Orbit View"
+  },
+  {
+    "id": "pan-hand",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 Figma \u00b7 PS",
+    "label": "Pan / Hand Tool"
+  },
+  {
+    "id": "frame-selected",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Figma",
+    "label": "Frame Selected"
+  },
+  {
+    "id": "split-viewport",
+    "category": "Camera & Viewport",
+    "apps": "Blender \u00b7 C4D \u00b7 Houdini",
+    "label": "Split Viewport"
+  },
+  {
+    "id": "keyframe",
+    "category": "Animation & Rigging",
+    "apps": "After Effects \u00b7 Blender \u00b7 C4D",
+    "label": "Keyframe"
+  },
+  {
+    "id": "graph-editor",
+    "category": "Animation & Rigging",
+    "apps": "After Effects \u00b7 Blender \u00b7 C4D",
+    "label": "Easing Graph"
+  },
+  {
+    "id": "timeline",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 AE \u00b7 Premiere",
+    "label": "Timeline"
+  },
+  {
+    "id": "dope-sheet",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Dope Sheet"
+  },
+  {
+    "id": "armature",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Bone / Armature"
+  },
+  {
+    "id": "pose-mode",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Pose Mode"
+  },
+  {
+    "id": "rig-ik",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 BoneDry \u00b7 Maya",
+    "label": "Inverse Kinematics (IK)"
+  },
+  {
+    "id": "rig-fk",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Forward Kinematics (FK)"
+  },
+  {
+    "id": "pole-target",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 Maya \u00b7 C4D",
+    "label": "Pole Target"
+  },
+  {
+    "id": "constraint",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Rig Constraint"
+  },
+  {
+    "id": "driver",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 C4D \u00b7 Houdini",
+    "label": "Driver / Expression"
+  },
+  {
+    "id": "shape-key",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Shape Key / Morph"
+  },
+  {
+    "id": "nla-tracks",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 Maya \u00b7 Motion",
+    "label": "NLA Strips"
+  },
+  {
+    "id": "bake-anim",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 C4D \u00b7 Maya",
+    "label": "Bake Animation"
+  },
+  {
+    "id": "pose-library",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 Maya \u00b7 C4D",
+    "label": "Pose Library"
+  },
+  {
+    "id": "mirror-pose",
+    "category": "Animation & Rigging",
+    "apps": "Blender \u00b7 Maya \u00b7 C4D",
+    "label": "Mirror Pose"
+  },
+  {
+    "id": "particles",
+    "category": "Simulation & VFX",
+    "apps": "C4D \u00b7 After Effects \u00b7 Blender",
+    "label": "Particle Emitter"
+  },
+  {
+    "id": "track-matte",
+    "category": "Simulation & VFX",
+    "apps": "After Effects \u00b7 Premiere",
+    "label": "Track Matte"
+  },
+  {
+    "id": "onion-skin",
+    "category": "Simulation & VFX",
+    "apps": "After Effects \u00b7 Blender",
+    "label": "Onion Skin"
+  },
+  {
+    "id": "rigid-body",
+    "category": "Simulation & VFX",
+    "apps": "Blender \u00b7 C4D \u00b7 Houdini",
+    "label": "Rigid Body"
+  },
+  {
+    "id": "cloth",
+    "category": "Simulation & VFX",
+    "apps": "Blender \u00b7 Marvelous \u00b7 C4D",
+    "label": "Cloth Simulation"
+  },
+  {
+    "id": "fluid",
+    "category": "Simulation & VFX",
+    "apps": "Blender \u00b7 Houdini \u00b7 C4D",
+    "label": "Fluid Simulation"
+  },
+  {
+    "id": "smoke-fire",
+    "category": "Simulation & VFX",
+    "apps": "Blender \u00b7 Houdini \u00b7 EmberGen",
+    "label": "Smoke / Fire Sim"
+  },
+  {
+    "id": "force-field",
+    "category": "Simulation & VFX",
+    "apps": "Blender \u00b7 Houdini \u00b7 C4D",
+    "label": "Force Field"
+  },
+  {
+    "id": "collision",
+    "category": "Simulation & VFX",
+    "apps": "Blender \u00b7 Houdini \u00b7 Unity",
+    "label": "Collision Deflector"
+  },
+  {
+    "id": "sim-cache",
+    "category": "Simulation & VFX",
+    "apps": "Houdini \u00b7 Blender \u00b7 C4D",
+    "label": "Simulation Cache"
+  },
+  {
+    "id": "bake-sim",
+    "category": "Simulation & VFX",
+    "apps": "Blender \u00b7 Houdini \u00b7 C4D",
+    "label": "Bake Simulation"
+  },
+  {
+    "id": "glare",
+    "category": "Simulation & VFX",
+    "apps": "Blender \u00b7 Nuke \u00b7 AE",
+    "label": "Glare / Bloom"
+  },
+  {
+    "id": "defocus",
+    "category": "Simulation & VFX",
+    "apps": "Nuke \u00b7 Blender \u00b7 AE",
+    "label": "Defocus / Bokeh"
+  },
+  {
+    "id": "vector-blur",
+    "category": "Simulation & VFX",
+    "apps": "Nuke \u00b7 Blender \u00b7 AE",
+    "label": "Vector Motion Blur"
+  },
+  {
+    "id": "chroma-key",
+    "category": "Simulation & VFX",
+    "apps": "Nuke \u00b7 AE \u00b7 DaVinci",
+    "label": "Chroma Keying"
+  },
+  {
+    "id": "vfx-tracker",
+    "category": "Simulation & VFX",
+    "apps": "Nuke \u00b7 AE \u00b7 Blender",
+    "label": "2D Point Tracker"
+  },
+  {
+    "id": "stabilize",
+    "category": "Simulation & VFX",
+    "apps": "AE \u00b7 Premiere \u00b7 DaVinci",
+    "label": "Stabilize Footage"
+  },
+  {
+    "id": "roto",
+    "category": "Simulation & VFX",
+    "apps": "Nuke \u00b7 AE \u00b7 Silhouette",
+    "label": "Rotoscope Spline"
+  },
+  {
+    "id": "premultiply",
+    "category": "Simulation & VFX",
+    "apps": "Nuke \u00b7 AE \u00b7 Blender",
+    "label": "Premultiply Alpha"
+  },
+  {
+    "id": "alpha-over",
+    "category": "Simulation & VFX",
+    "apps": "Nuke \u00b7 Blender \u00b7 AE",
+    "label": "Alpha Over Composite"
+  },
+  {
+    "id": "curves-tone",
+    "category": "Video & NLE Editing",
+    "apps": "Lightroom \u00b7 Photoshop \u00b7 Premiere",
+    "label": "Tone Curves"
+  },
+  {
+    "id": "color-wheels",
+    "category": "Video & NLE Editing",
+    "apps": "Lightroom \u00b7 Premiere \u00b7 FCP",
+    "label": "Color Wheels"
+  },
+  {
+    "id": "razor-blade",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere Pro \u00b7 Final Cut Pro",
+    "label": "Razor / Blade Cut"
+  },
+  {
+    "id": "ripple-trim",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere Pro \u00b7 Final Cut Pro",
+    "label": "Ripple Trim"
+  },
+  {
+    "id": "playhead",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 After Effects",
+    "label": "Playhead / CTI"
+  },
+  {
+    "id": "waveform",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 Final Cut Pro \u00b7 AE",
+    "label": "Audio Waveform"
+  },
+  {
+    "id": "transition",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 DaVinci",
+    "label": "Cross-Dissolve Transition"
+  },
+  {
+    "id": "speed-remap",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 AE \u00b7 DaVinci",
+    "label": "Speed / Time Remap"
+  },
+  {
+    "id": "nest-clip",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 AE",
+    "label": "Nest / Compound Clip"
+  },
+  {
+    "id": "nle-slip",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 DaVinci",
+    "label": "Slip Edit"
+  },
+  {
+    "id": "nle-slide",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 DaVinci",
+    "label": "Slide Edit"
+  },
+  {
+    "id": "roll-edit",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 DaVinci",
+    "label": "Roll Edit"
+  },
+  {
+    "id": "nle-lift",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 Avid",
+    "label": "Lift Clip (Leave Gap)"
+  },
+  {
+    "id": "nle-extract",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 Avid",
+    "label": "Extract (Ripple Delete)"
+  },
+  {
+    "id": "nle-overwrite",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 DaVinci",
+    "label": "Overwrite Edit"
+  },
+  {
+    "id": "nle-insert",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 DaVinci",
+    "label": "Insert Edit"
+  },
+  {
+    "id": "multicam",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 DaVinci",
+    "label": "Multicam Angle Grid"
+  },
+  {
+    "id": "video-scopes",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 DaVinci \u00b7 FCP",
+    "label": "Lumetri / Video Scopes"
+  },
+  {
+    "id": "media-proxy",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 FCP \u00b7 DaVinci",
+    "label": "Proxy Toggle"
+  },
+  {
+    "id": "conform",
+    "category": "Video & NLE Editing",
+    "apps": "DaVinci \u00b7 Premiere \u00b7 Nuke",
+    "label": "Conform / Relink"
+  },
+  {
+    "id": "play",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 AE \u00b7 Blender",
+    "label": "Play Transport"
+  },
+  {
+    "id": "pause",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 AE \u00b7 Blender",
+    "label": "Pause Transport"
+  },
+  {
+    "id": "loop-playback",
+    "category": "Video & NLE Editing",
+    "apps": "Blender \u00b7 AE \u00b7 Premiere",
+    "label": "Loop Playback"
+  },
+  {
+    "id": "timeline-marker",
+    "category": "Video & NLE Editing",
+    "apps": "Premiere \u00b7 DaVinci \u00b7 AE",
+    "label": "Timeline Marker"
+  },
+  {
+    "id": "pen-tool",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 Illustrator \u00b7 Vector",
+    "label": "Pen / Bezier Tool"
+  },
+  {
+    "id": "boolean-union",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 CAD \u00b7 Blender",
+    "label": "Boolean Union"
+  },
+  {
+    "id": "boolean-subtract",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 CAD \u00b7 Blender",
+    "label": "Boolean Subtract"
+  },
+  {
+    "id": "frame-artboard",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 Photoshop",
+    "label": "Frame / Artboard"
+  },
+  {
+    "id": "auto-layout",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma",
+    "label": "Auto Layout"
+  },
+  {
+    "id": "component",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma",
+    "label": "Component"
+  },
+  {
+    "id": "mask-clip",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 Photoshop \u00b7 AE",
+    "label": "Clipping Mask"
+  },
+  {
+    "id": "snap-grid",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Blender \u00b7 Figma \u00b7 CAD",
+    "label": "Magnet Snap"
+  },
+  {
+    "id": "histogram",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Lightroom \u00b7 Photoshop \u00b7 Substance",
+    "label": "Histogram / Levels"
+  },
+  {
+    "id": "eyedropper",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Photoshop \u00b7 Figma \u00b7 Lightroom",
+    "label": "Eyedropper"
+  },
+  {
+    "id": "lasso-select",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Photoshop \u00b7 Blender",
+    "label": "Lasso Select"
+  },
+  {
+    "id": "magic-wand",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Photoshop \u00b7 After Effects",
+    "label": "Smart Select"
+  },
+  {
+    "id": "clone-stamp",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Photoshop \u00b7 Lightroom",
+    "label": "Clone Sample"
+  },
+  {
+    "id": "healing-patch",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Photoshop \u00b7 Lightroom",
+    "label": "Spot Healing"
+  },
+  {
+    "id": "pathfinder",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Illustrator \u00b7 Figma \u00b7 Clipen",
+    "label": "Pathfinder Intersect"
+  },
+  {
+    "id": "offset-path",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Illustrator \u00b7 Clipen \u00b7 CAD",
+    "label": "Offset Path"
+  },
+  {
+    "id": "simplify-path",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Illustrator \u00b7 Figma \u00b7 Clipen",
+    "label": "Simplify Path"
+  },
+  {
+    "id": "join-paths",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Illustrator \u00b7 Figma \u00b7 Clipen",
+    "label": "Join Paths"
+  },
+  {
+    "id": "text-type",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 Photoshop \u00b7 AE",
+    "label": "Type / Text Tool"
+  },
+  {
+    "id": "layout-constraints",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 UI Design",
+    "label": "Layout Constraints"
+  },
+  {
+    "id": "variants",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 Design Systems",
+    "label": "Component Variants"
+  },
+  {
+    "id": "prototype",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 Prototyping",
+    "label": "Prototype Flow"
+  },
+  {
+    "id": "group",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 Blender \u00b7 C4D",
+    "label": "Group Objects"
+  },
+  {
+    "id": "ungroup",
+    "category": "2D Vector, Photo & UI",
+    "apps": "Figma \u00b7 Blender \u00b7 C4D",
+    "label": "Ungroup Objects"
+  },
+  {
+    "id": "undo",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Undo"
+  },
+  {
+    "id": "redo",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Redo"
+  },
+  {
+    "id": "save",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Save File"
+  },
+  {
+    "id": "export",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Export Asset"
+  },
+  {
+    "id": "import",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Import Asset"
+  },
+  {
+    "id": "duplicate",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Figma",
+    "label": "Duplicate"
+  },
+  {
+    "id": "delete",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Delete"
+  },
+  {
+    "id": "visibility",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Figma",
+    "label": "Visibility (Eye)"
+  },
+  {
+    "id": "lock",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Figma",
+    "label": "Lock Layer"
+  },
+  {
+    "id": "search",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Search"
+  },
+  {
+    "id": "filter",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 Outliner \u00b7 Data",
+    "label": "Filter"
+  },
+  {
+    "id": "sort",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 Outliner \u00b7 Data",
+    "label": "Sort Order"
+  },
+  {
+    "id": "preferences",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Preferences"
+  },
+  {
+    "id": "hotkeys",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Hotkeys / Shortcuts"
+  },
+  {
+    "id": "measure",
+    "category": "General & Utility",
+    "apps": "CAD \u00b7 Blender \u00b7 Figma",
+    "label": "Measure / Dimension"
+  },
+  {
+    "id": "annotate",
+    "category": "General & Utility",
+    "apps": "Blender \u00b7 Figma \u00b7 Review",
+    "label": "Annotate / Grease Pencil"
+  },
+  {
+    "id": "bookmark",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 Browser \u00b7 DCC",
+    "label": "Bookmark"
+  },
+  {
+    "id": "collection",
+    "category": "General & Utility",
+    "apps": "Blender \u00b7 C4D \u00b7 Figma",
+    "label": "Collection / Layer"
+  },
+  {
+    "id": "outliner",
+    "category": "General & Utility",
+    "apps": "Blender \u00b7 Maya \u00b7 C4D",
+    "label": "Scene Outliner"
+  },
+  {
+    "id": "properties",
+    "category": "General & Utility",
+    "apps": "Blender \u00b7 C4D \u00b7 Figma",
+    "label": "Properties Inspector"
+  },
+  {
+    "id": "modifier-stack",
+    "category": "General & Utility",
+    "apps": "Blender \u00b7 C4D \u00b7 3ds Max",
+    "label": "Modifier Stack"
+  },
+  {
+    "id": "multires",
+    "category": "General & Utility",
+    "apps": "Blender \u00b7 ZBrush \u00b7 Mudbox",
+    "label": "Multiresolution"
+  },
+  {
+    "id": "apply",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 Blender \u00b7 C4D",
+    "label": "Apply / Commit"
+  },
+  {
+    "id": "clear",
+    "category": "General & Utility",
+    "apps": "Universal \u00b7 DCC \u00b7 Editor",
+    "label": "Clear / Reset"
+  },
+  {
+    "id": "sculta",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "Sculta \u00b7 NEN \u00b7 3D CAD",
+    "label": "Sculta CSG"
+  },
+  {
+    "id": "hullyeah",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "Hullyeah \u00b7 NEN \u00b7 Physics",
+    "label": "Convex Hull"
+  },
+  {
+    "id": "bonedry",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "BoneDry \u00b7 NEN \u00b7 Rigging",
+    "label": "IK Arm / Joints"
+  },
+  {
+    "id": "jolteon",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "Jolteon \u00b7 NEN \u00b7 OpenPBR",
+    "label": "Path Tracer"
+  },
+  {
+    "id": "rootcause",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "Rootcause \u00b7 Procedural Worlds",
+    "label": "Procedural Flora"
+  },
+  {
+    "id": "clipen",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "Clipen \u00b7 2D Vector CAD",
+    "label": "2D Vector CAD"
+  },
+  {
+    "id": "planner",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "Goal Planner \u00b7 NEN Subgraph",
+    "label": "Node DAG"
+  },
+  {
+    "id": "solid",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "wrong.systems \u00b7 NEN Viewport",
+    "label": "Solid Shading"
+  },
+  {
+    "id": "wireframe",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "wrong.systems \u00b7 NEN Viewport",
+    "label": "3D Wireframe"
+  },
+  {
+    "id": "splat",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "Sillage \u00b7 NEN \u00b7 3DGS",
+    "label": "Gaussian Splats"
+  },
+  {
+    "id": "sdf",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "Fast-SDF-AO \u00b7 NEN Viewport",
+    "label": "Signed Distance Field"
+  },
+  {
+    "id": "soft-body",
+    "category": "wrong.systems & NEN Stack",
+    "apps": "Tiny-NeDO \u00b7 NEN Physics",
+    "label": "Soft-Body Physics"
+  }
+]

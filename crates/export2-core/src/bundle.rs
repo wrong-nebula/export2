@@ -1,0 +1,365 @@
+//! Pure-Rust zero-dependency ZIP archive bundler and SHA-256 build receipt generator.
+//!
+//! Packages multi-output fan-out and batch exports into a single `.zip` archive containing
+//! every generated artifact plus an `export2-receipt.json` manifest with SHA-256 digests.
+
+use serde::{Deserialize, Serialize};
+
+/// A single file entry to pack into a ZIP bundle.
+#[derive(Debug, Clone)]
+pub struct BundleEntry {
+    /// Relative path inside the `.zip` archive (forward slashes, e.g. `"icons/logo@2x.png"`).
+    pub path: String,
+    /// Raw output file bytes.
+    pub bytes: Vec<u8>,
+    /// Original input byte size (for savings telemetry in the receipt).
+    pub input_bytes: usize,
+    /// Output format label (e.g. `"png"`, `"glb"`).
+    pub format: String,
+}
+
+/// Per-file build receipt entry recorded inside `export2-receipt.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReceiptFile {
+    /// Relative path inside the bundle.
+    pub path: String,
+    /// Format string.
+    pub format: String,
+    /// Input byte count.
+    pub input_bytes: usize,
+    /// Output byte count.
+    pub output_bytes: usize,
+    /// Lowercase hex SHA-256 digest of `bytes`.
+    pub sha256: String,
+}
+
+/// Build receipt embedded as `export2-receipt.json` inside every Export² ZIP bundle.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BundleReceipt {
+    /// Generator signature.
+    pub generator: String,
+    /// Total files bundled (excluding the receipt itself).
+    pub file_count: usize,
+    /// Combined input bytes.
+    pub total_input_bytes: usize,
+    /// Combined output bytes.
+    pub total_output_bytes: usize,
+    /// Per-file SHA-256 and size records.
+    pub files: Vec<ReceiptFile>,
+}
+
+/// Bundles `entries` plus an embedded `export2-receipt.json` into a valid `.zip` archive.
+#[must_use]
+pub fn create_zip_bundle(entries: &[BundleEntry]) -> (Vec<u8>, BundleReceipt) {
+    let mut receipt_files = Vec::with_capacity(entries.len());
+    let mut total_in = 0usize;
+    let mut total_out = 0usize;
+
+    for e in entries {
+        total_in += e.input_bytes;
+        total_out += e.bytes.len();
+        receipt_files.push(ReceiptFile {
+            path: sanitize_zip_path(&e.path),
+            format: e.format.clone(),
+            input_bytes: e.input_bytes,
+            output_bytes: e.bytes.len(),
+            sha256: sha256_hex(&e.bytes),
+        });
+    }
+
+    let receipt = BundleReceipt {
+        generator: "Export²".to_owned(),
+        file_count: entries.len(),
+        total_input_bytes: total_in,
+        total_output_bytes: total_out,
+        files: receipt_files,
+    };
+
+    let receipt_bytes = serde_json::to_vec_pretty(&receipt).unwrap_or_default();
+
+    let mut all_files: Vec<(String, &[u8])> = Vec::with_capacity(entries.len() + 1);
+    for e in entries {
+        all_files.push((sanitize_zip_path(&e.path), e.bytes.as_slice()));
+    }
+    all_files.push(("export2-receipt.json".to_owned(), receipt_bytes.as_slice()));
+
+    let zip = encode_stored_zip(&all_files);
+    (zip, receipt)
+}
+
+/// Computes a lowercase hex SHA-256 digest in pure Rust with zero dependencies.
+#[must_use]
+pub fn sha256_hex(data: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let digest = sha256(data);
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        let _ = write!(hex, "{b:02x}");
+    }
+    hex
+}
+
+fn sanitize_zip_path(raw: &str) -> String {
+    let cleaned = raw
+        .replace('\\', "/")
+        .trim_start_matches('/')
+        .replace("../", "");
+    if cleaned.is_empty() {
+        "asset.bin".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+pub(crate) fn encode_stored_zip(files: &[(String, &[u8])]) -> Vec<u8> {
+    encode_stored_zip_aligned(files, 1)
+}
+
+/// Encodes an uncompressed ZIP archive where every file payload starts at a multiple of `align` bytes
+/// (e.g. `align = 64` for Apple `.usdz` specification compliance).
+pub(crate) fn encode_stored_zip_aligned(files: &[(String, &[u8])], align: usize) -> Vec<u8> {
+    let align = align.max(1);
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+
+    for (name, data) in files {
+        let name_bytes = name.as_bytes();
+        let crc = crc32_ieee(data);
+        let size = data.len() as u32;
+        let local_offset = out.len() as u32;
+
+        // Calculate optional extra padding field to align file data offset to `align` bytes.
+        let header_end = out.len() + 30 + name_bytes.len();
+        let extra_len = if align > 1 {
+            let rem = header_end % align;
+            if rem == 0 {
+                0
+            } else {
+                let mut pad = align - rem;
+                // ZIP extra field header needs at least 4 bytes (header ID + data size)
+                if pad < 4 {
+                    pad += align;
+                }
+                pad
+            }
+        } else {
+            0
+        };
+
+        // Local File Header (30 bytes + filename + optional extra field)
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 filename flag
+        out.extend_from_slice(&0u16.to_le_bytes()); // method = Store
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0x5421u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(extra_len as u16).to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        if extra_len >= 4 {
+            out.extend_from_slice(&0x1986u16.to_le_bytes()); // USDZ alignment extra ID
+            out.extend_from_slice(&((extra_len - 4) as u16).to_le_bytes());
+            out.resize(out.len() + (extra_len - 4), 0);
+        }
+        out.extend_from_slice(data);
+
+        // Central Directory File Header (46 bytes + filename)
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        central.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 flag
+        central.extend_from_slice(&0u16.to_le_bytes()); // method = Store
+        central.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        central.extend_from_slice(&0x5421u16.to_le_bytes()); // mod date
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        central.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        central.extend_from_slice(&0u16.to_le_bytes()); // disk number
+        central.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        central.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        central.extend_from_slice(&local_offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = files.len() as u16;
+    out.extend_from_slice(&central);
+
+    // End of Central Directory Record (22 bytes)
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk num
+    out.extend_from_slice(&0u16.to_le_bytes()); // cd start disk
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    out
+}
+
+/// Reads stored (method 0) file entries from a ZIP archive (used for `.lottie` and `.usdz`).
+pub(crate) fn read_stored_zip(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut entries = Vec::new();
+    let mut pos = 0usize;
+    while bytes.len().saturating_sub(pos) >= 30 {
+        let sig = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]);
+        if sig != 0x0403_4b50 {
+            break;
+        }
+        let method = u16::from_le_bytes([bytes[pos + 8], bytes[pos + 9]]);
+        let comp_size = u32::from_le_bytes([
+            bytes[pos + 18],
+            bytes[pos + 19],
+            bytes[pos + 20],
+            bytes[pos + 21],
+        ]) as usize;
+        let name_len = u16::from_le_bytes([bytes[pos + 26], bytes[pos + 27]]) as usize;
+        let extra_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
+        let name_start = pos + 30;
+        let Some(data_start) = name_start.checked_add(name_len).and_then(|n| n.checked_add(extra_len)) else {
+            break;
+        };
+        let Some(data_end) = data_start.checked_add(comp_size) else {
+            break;
+        };
+        if data_end > bytes.len() {
+            break;
+        }
+        let name = String::from_utf8_lossy(&bytes[name_start..name_start + name_len]).into_owned();
+        if method == 0 {
+            entries.push((name, bytes[data_start..data_end].to_vec()));
+        }
+        pos = data_end;
+    }
+    entries
+}
+
+const fn make_crc32_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+}
+
+const CRC32_TABLE: [u32; 256] = make_crc32_table();
+
+pub(crate) fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in bytes {
+        crc = (crc >> 8) ^ CRC32_TABLE[((crc ^ u32::from(byte)) & 0xFF) as usize];
+    }
+    !crc
+}
+
+#[expect(
+    clippy::many_single_char_names,
+    reason = "FIPS 180-4 SHA-256 working variables a..h follow the standard notation"
+)]
+fn sha256(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4,
+        0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe,
+        0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f,
+        0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da, 0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7,
+        0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc,
+        0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
+        0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070, 0x19a4_c116,
+        0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
+        0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7,
+        0xc671_78f2,
+    ];
+
+    let mut state: [u32; 8] = [
+        0x6a09_e667,
+        0xbb67_ae85,
+        0x3c6e_f372,
+        0xa54f_f53a,
+        0x510e_527f,
+        0x9b05_688c,
+        0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut padded = data.to_vec();
+    padded.push(0x80);
+    while (padded.len() % 64) != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
+        state[5] = state[5].wrapping_add(f);
+        state[6] = state[6].wrapping_add(g);
+        state[7] = state[7].wrapping_add(h);
+    }
+
+    let mut out = [0u8; 32];
+    for (idx, word) in state.iter().enumerate() {
+        out[idx * 4..idx * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}

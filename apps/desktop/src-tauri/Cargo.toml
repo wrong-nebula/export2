@@ -1,0 +1,28 @@
+[package]
+name = "export2-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Export² desktop application powered by Tauri v2 and export2-core"
+
+[lib]
+name = "export2_desktop_lib"
+crate-type = ["rlib"]
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64.workspace = true
+export2-core.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tracing.workspace = true
+tracing-subscriber.workspace = true

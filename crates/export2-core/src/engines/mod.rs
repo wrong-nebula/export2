@@ -1,0 +1,16 @@
+//! Format-specific inspection and transformation engines.
+
+pub(crate) mod audio;
+pub(crate) mod codegen;
+pub(crate) mod font;
+pub(crate) mod formats_ext;
+pub(crate) mod glb;
+pub(crate) mod lottie;
+pub(crate) mod mesh_pro;
+pub(crate) mod palette;
+pub(crate) mod psd;
+pub(crate) mod raster;
+pub(crate) mod raster_pro;
+pub(crate) mod raster_vfx;
+pub(crate) mod spatial_fab;
+pub(crate) mod svg;

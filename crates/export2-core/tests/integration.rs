@@ -1,0 +1,1454 @@
+//! End-to-end integration tests covering PNG/WebP/JPEG, PSD, SVG, Lottie, GLB/glTF, and YAML recipes.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::fs;
+use std::io::Cursor;
+
+use export2_core::{
+    ExecutionMode, Format, LayerTarget, Operation, Recipe, ResizeMode, Rgba, inspect_bytes,
+    process_bytes, run_recipe,
+};
+use image::{DynamicImage, ImageFormat, RgbaImage};
+use serde_json::{Value, json};
+use tempfile::tempdir;
+
+fn make_red_green_png() -> Vec<u8> {
+    // 16x16 image with 2px transparent border, left red half, right green half.
+    let mut img = RgbaImage::from_pixel(16, 16, image::Rgba([0, 0, 0, 0]));
+    for y in 2..14 {
+        for x in 2..8 {
+            img.put_pixel(x, y, image::Rgba([230, 20, 20, 255]));
+        }
+        for x in 8..14 {
+            img.put_pixel(x, y, image::Rgba([20, 200, 30, 255]));
+        }
+    }
+    let mut buf = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(img)
+        .write_to(&mut buf, ImageFormat::Png)
+        .expect("encode test png");
+    buf.into_inner()
+}
+
+fn make_minimal_psd() -> Vec<u8> {
+    // Minimal valid uncompressed 4x4 RGB Adobe PSD (version 1, 3 channels, 8-bit, RGB mode = 3)
+    // with empty color mode, empty image resources, empty layer section, raw composite red pixels.
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"8BPS");
+    buf.extend_from_slice(&1u16.to_be_bytes()); // version 1
+    buf.extend_from_slice(&[0u8; 6]); // reserved
+    buf.extend_from_slice(&3u16.to_be_bytes()); // 3 channels (R, G, B)
+    buf.extend_from_slice(&4u32.to_be_bytes()); // height = 4
+    buf.extend_from_slice(&4u32.to_be_bytes()); // width = 4
+    buf.extend_from_slice(&8u16.to_be_bytes()); // 8 bits per channel
+    buf.extend_from_slice(&3u16.to_be_bytes()); // RGB color mode
+
+    buf.extend_from_slice(&0u32.to_be_bytes()); // Color Mode Data length
+    buf.extend_from_slice(&0u32.to_be_bytes()); // Image Resources length
+    buf.extend_from_slice(&0u32.to_be_bytes()); // Layer & Mask Info length
+
+    // Image Data section: compression = 0 (raw), planar R then G then B (16 bytes each).
+    buf.extend_from_slice(&0u16.to_be_bytes());
+    buf.extend_from_slice(&[240u8; 16]); // R
+    buf.extend_from_slice(&[15u8; 16]); // G
+    buf.extend_from_slice(&[15u8; 16]); // B
+    buf
+}
+
+fn make_test_svg() -> Vec<u8> {
+    br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- editor comment -->
+  <metadata>created by test</metadata>
+  <g id="guides" data-name="guides">
+    <line x1="0" y1="32" x2="64" y2="32" stroke="#00ff00"/>
+  </g>
+  <g id="draft" display="none">
+    <rect x="0" y="0" width="10" height="10" fill="red"/>
+  </g>
+  <g id="artwork">
+    <rect x="4" y="4" width="24" height="24" fill="#ff0000"/>
+    <circle cx="44" cy="44" r="12" style="fill:red;stroke:#00ff00"/>
+  </g>
+</svg>"##
+        .to_vec()
+}
+
+fn make_test_lottie() -> Vec<u8> {
+    let doc = json!({
+        "v": "5.9.6",
+        "fr": 60,
+        "ip": 0,
+        "op": 120,
+        "w": 512,
+        "h": 512,
+        "meta": { "g": "test-exporter" },
+        "layers": [
+            {
+                "ind": 1,
+                "ty": 4,
+                "nm": "Watermark",
+                "hd": false,
+                "shapes": []
+            },
+            {
+                "ind": 2,
+                "ty": 4,
+                "nm": "HiddenGuide",
+                "hd": true,
+                "shapes": []
+            },
+            {
+                "ind": 3,
+                "ty": 4,
+                "nm": "HeroBadge",
+                "hd": false,
+                "shapes": [
+                    {
+                        "ty": "fl",
+                        "nm": "Fill 1",
+                        "c": { "a": 0, "k": [1.0, 0.0, 0.0, 1.0] }
+                    },
+                    {
+                        "ty": "st",
+                        "nm": "Stroke 1",
+                        "c": {
+                            "a": 1,
+                            "k": [
+                                { "t": 0, "s": [0.95, 0.05, 0.05, 1.0], "e": [0.0, 1.0, 0.0, 1.0] }
+                            ]
+                        }
+                    }
+                ]
+            }
+        ]
+    });
+    serde_json::to_vec_pretty(&doc).expect("serialize lottie")
+}
+
+fn make_test_glb() -> Vec<u8> {
+    // Build a minimal valid GLB with 1 triangle, 1 red PBR material, 1 embedded 32x32 PNG texture,
+    // 1 helper node, 1 animation clip, and extras metadata.
+    let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let mut bin = Vec::new();
+    for v in positions {
+        bin.extend_from_slice(&v.to_le_bytes());
+    }
+    let pos_len = bin.len();
+
+    let tex_img = RgbaImage::from_pixel(32, 32, image::Rgba([255, 0, 0, 255]));
+    let mut tex_png = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(tex_img)
+        .write_to(&mut tex_png, ImageFormat::Png)
+        .expect("encode texture png");
+    let tex_bytes = tex_png.into_inner();
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let tex_offset = bin.len();
+    bin.extend_from_slice(&tex_bytes);
+
+    let root = json!({
+        "asset": { "version": "2.0", "generator": "export2-test" },
+        "extras": { "author": "unit-test" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0, 1] }],
+        "nodes": [
+            { "name": "HeroMesh", "mesh": 0 },
+            { "name": "HelperRig" }
+        ],
+        "meshes": [{
+            "name": "Triangle",
+            "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0
+            }]
+        }],
+        "materials": [{
+            "name": "BrandRed",
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 0.0, 0.0, 1.0],
+                "metallicFactor": 0.1,
+                "roughnessFactor": 0.6
+            }
+        }],
+        "images": [{
+            "bufferView": 1,
+            "mimeType": "image/png"
+        }],
+        "animations": [{
+            "name": "IdleSpin",
+            "channels": [],
+            "samplers": []
+        }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": pos_len, "target": 34962 },
+            { "buffer": 0, "byteOffset": tex_offset, "byteLength": tex_bytes.len() }
+        ],
+        "accessors": [{
+            "bufferView": 0,
+            "componentType": 5126,
+            "count": 3,
+            "type": "VEC3",
+            "min": [0.0, 0.0, 0.0],
+            "max": [1.0, 1.0, 0.0]
+        }]
+    });
+
+    let mut json_bytes = serde_json::to_vec(&root).expect("serialize gltf json");
+    while json_bytes.len() % 4 != 0 {
+        json_bytes.push(0x20);
+    }
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
+    let mut glb = Vec::with_capacity(total);
+    glb.extend_from_slice(b"glTF");
+    glb.extend_from_slice(&2u32.to_le_bytes());
+    glb.extend_from_slice(&(total as u32).to_le_bytes());
+    glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+    glb.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+    glb.extend_from_slice(&json_bytes);
+    glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    glb.extend_from_slice(&0x004E_4942u32.to_le_bytes());
+    glb.extend_from_slice(&bin);
+    glb
+}
+
+#[test]
+fn raster_recolor_trim_and_webp_export() {
+    let png = make_red_green_png();
+    let ops = vec![
+        Operation::Trim { tolerance: 0 },
+        Operation::Recolor {
+            from: Rgba::rgb(255, 0, 0),
+            to: Rgba::rgb(0, 80, 255),
+            tolerance: 0.30,
+            target_name: None,
+        },
+    ];
+    let res = process_bytes(&png, None, &ops, Some(Format::Webp), Some(90)).expect("process png");
+    assert_eq!(res.output_format, Format::Webp);
+    assert_eq!(res.before.width, Some(16));
+    assert_eq!(res.after.width, Some(12));
+    assert_eq!(res.after.height, Some(12));
+
+    let decoded = image::load_from_memory(&res.bytes)
+        .expect("decode webp")
+        .to_rgba8();
+    let left = decoded.get_pixel(2, 6);
+    let right = decoded.get_pixel(9, 6);
+    assert!(
+        left[2] > left[0] + 100,
+        "left half should be blue: {left:?}"
+    );
+    assert!(
+        right[1] > right[2] + 80,
+        "right half should stay green: {right:?}"
+    );
+}
+
+#[test]
+fn psd_flattens_recolors_and_exports_png() {
+    let psd = make_minimal_psd();
+    let info = inspect_bytes(&psd, None).expect("inspect psd");
+    assert_eq!(info.format, Format::Psd);
+    assert_eq!(info.width, Some(4));
+    assert_eq!(info.height, Some(4));
+
+    let ops = vec![
+        Operation::StripLayers {
+            target: LayerTarget::All,
+        },
+        Operation::Recolor {
+            from: Rgba::rgb(255, 0, 0),
+            to: Rgba::rgb(0, 90, 255),
+            tolerance: 0.30,
+            target_name: None,
+        },
+    ];
+    let res = process_bytes(&psd, None, &ops, Some(Format::Png), None).expect("process psd");
+    assert_eq!(res.output_format, Format::Png);
+    let decoded = image::load_from_memory(&res.bytes)
+        .expect("decode png")
+        .to_rgba8();
+    let px = decoded.get_pixel(1, 1);
+    assert!(
+        px[2] > px[0] + 100,
+        "expected blue pixel from PSD, got {px:?}"
+    );
+}
+
+#[test]
+fn svg_strips_layers_recolors_optimizes_and_rasterizes() {
+    let svg = make_test_svg();
+    let info = inspect_bytes(&svg, None).expect("inspect svg");
+    assert_eq!(info.format, Format::Svg);
+    assert_eq!(info.layers.len(), 3);
+
+    let ops = vec![
+        Operation::StripLayers {
+            target: LayerTarget::Hidden,
+        },
+        Operation::StripLayers {
+            target: LayerTarget::Matching {
+                pattern: "guides*".to_owned(),
+            },
+        },
+        Operation::Flatten,
+        Operation::Recolor {
+            from: Rgba::rgb(255, 0, 0),
+            to: Rgba::rgb(0, 85, 255),
+            tolerance: 0.25,
+            target_name: None,
+        },
+        Operation::Optimize,
+    ];
+
+    let vec_out = process_bytes(&svg, None, &ops, Some(Format::Svg), None).expect("svg -> svg");
+    let text = String::from_utf8(vec_out.bytes).expect("utf8 svg");
+    assert!(!text.contains("<g"), "all <g> wrappers should be unwrapped");
+    assert!(!text.contains("guides"), "guide layer should be removed");
+    assert!(!text.contains("<metadata>"), "metadata should be stripped");
+    assert!(
+        text.contains("#0055ff"),
+        "red fills should be rewritten to #0055ff: {text}"
+    );
+    assert_eq!(vec_out.after.layers.len(), 0);
+
+    // Also rasterize SVG -> PNG at 128x128.
+    let mut raster_ops = ops;
+    raster_ops.push(Operation::Resize {
+        width: Some(128),
+        height: Some(128),
+        mode: ResizeMode::Fit,
+    });
+    let png_out =
+        process_bytes(&svg, None, &raster_ops, Some(Format::Png), None).expect("svg -> png");
+    assert_eq!(png_out.output_format, Format::Png);
+    assert_eq!(png_out.after.width, Some(128));
+    assert_eq!(png_out.after.height, Some(128));
+}
+
+#[test]
+fn lottie_strips_layers_recolors_keyframes_and_compacts() {
+    let lottie = make_test_lottie();
+    let info = inspect_bytes(&lottie, None).expect("inspect lottie");
+    assert_eq!(info.format, Format::Lottie);
+    assert_eq!(info.layers.len(), 3);
+
+    let ops = vec![
+        Operation::StripLayers {
+            target: LayerTarget::Hidden,
+        },
+        Operation::StripLayers {
+            target: LayerTarget::Matching {
+                pattern: "watermark*".to_owned(),
+            },
+        },
+        Operation::Recolor {
+            from: Rgba::rgb(255, 0, 0),
+            to: Rgba::rgb(0, 102, 255),
+            tolerance: 0.25,
+            target_name: None,
+        },
+        Operation::StripMetadata,
+        Operation::Optimize,
+    ];
+
+    let res = process_bytes(&lottie, None, &ops, Some(Format::Lottie), None).expect("lottie ops");
+    assert_eq!(res.after.layers.len(), 1);
+    assert_eq!(res.after.layers[0].name, "HeroBadge");
+    assert!(
+        res.after.colors.contains(&"#0066ff".to_owned()),
+        "expected #0066ff in {:?}",
+        res.after.colors
+    );
+    let parsed: Value = serde_json::from_slice(&res.bytes).expect("valid output json");
+    assert!(parsed.get("meta").is_none(), "meta should be stripped");
+}
+
+#[test]
+fn glb_strips_nodes_animations_recolors_material_resizes_texture_and_converts_gltf() {
+    let glb = make_test_glb();
+    let info = inspect_bytes(&glb, None).expect("inspect glb");
+    assert_eq!(info.format, Format::Glb);
+    let scene = info.scene3d.expect("3d info");
+    assert_eq!(scene.nodes.len(), 2);
+    assert_eq!(scene.materials.len(), 1);
+    assert_eq!(scene.materials[0].base_color, "#ff0000");
+    assert_eq!(scene.animation_count, 1);
+
+    let ops = vec![
+        Operation::StripLayers {
+            target: LayerTarget::Matching {
+                pattern: "helper*".to_owned(),
+            },
+        },
+        Operation::StripAnimations { pattern: None },
+        Operation::Recolor {
+            from: Rgba::rgb(255, 0, 0),
+            to: Rgba::rgb(0, 85, 255),
+            tolerance: 0.25,
+            target_name: None,
+        },
+        Operation::Resize {
+            width: Some(16),
+            height: Some(16),
+            mode: ResizeMode::Fit,
+        },
+        Operation::Scale3d { factor: 0.5 },
+        Operation::StripMetadata,
+    ];
+
+    let out_glb = process_bytes(&glb, None, &ops, Some(Format::Glb), None).expect("glb -> glb");
+    let after_scene = out_glb.after.scene3d.expect("after 3d info");
+    assert_eq!(after_scene.animation_count, 0);
+    assert_eq!(after_scene.materials[0].base_color, "#0055ff");
+
+    // Also verify GLB -> self-contained glTF conversion.
+    let out_gltf = process_bytes(&glb, None, &ops, Some(Format::Gltf), None).expect("glb -> gltf");
+    assert_eq!(out_gltf.output_format, Format::Gltf);
+    let gltf_json: Value = serde_json::from_slice(&out_gltf.bytes).expect("valid gltf json");
+    assert!(gltf_json.get("extras").is_none());
+    assert!(gltf_json.get("animations").is_none());
+    assert_eq!(
+        gltf_json["scenes"][0]["nodes"],
+        json!([0]),
+        "HelperRig node should be detached from scene"
+    );
+}
+
+#[test]
+fn recipe_batch_runs_across_mixed_directory() {
+    let dir = tempdir().expect("tempdir");
+    let in_dir = dir.path().join("in");
+    let out_dir = dir.path().join("out");
+    fs::create_dir_all(&in_dir).expect("mkdir in");
+
+    fs::write(in_dir.join("badge.svg"), make_test_svg()).expect("write svg");
+    fs::write(in_dir.join("hero.json"), make_test_lottie()).expect("write lottie");
+    fs::write(in_dir.join("prop.glb"), make_test_glb()).expect("write glb");
+    fs::write(in_dir.join("banner.png"), make_red_green_png()).expect("write png");
+
+    let yaml = r##"
+name: Brand Swap All
+rules:
+  - name: SVG to PNG + blue
+    when:
+      formats: [svg]
+    ops:
+      - op: strip-layers
+        target:
+          mode: hidden
+      - op: recolor
+        from: red
+        to: "#0055ff"
+    export:
+      format: png
+      subdir: raster
+  - name: Lottie rebrand
+    when:
+      formats: [lottie]
+    ops:
+      - op: recolor
+        from: red
+        to: "#0055ff"
+      - op: optimize
+    export:
+      format: lottie
+      subdir: lottie
+  - name: GLB optimize
+    when:
+      formats: [glb]
+    ops:
+      - op: strip-animations
+      - op: recolor
+        from: red
+        to: "#0055ff"
+    export:
+      format: glb
+      subdir: models
+  - name: PNG to WebP
+    when:
+      formats: [png]
+    ops:
+      - op: trim
+    export:
+      format: webp
+      subdir: raster
+"##;
+
+    let recipe = Recipe::from_yaml_str(yaml).expect("parse yaml recipe");
+    let plan = run_recipe(&recipe, &in_dir, &out_dir, ExecutionMode::DryRun).expect("dry run");
+    assert_eq!(plan.processed.len(), 4);
+    assert!(plan.failed.is_empty());
+
+    let report = run_recipe(&recipe, &in_dir, &out_dir, ExecutionMode::Apply).expect("apply run");
+    assert_eq!(report.processed.len(), 4);
+    assert!(report.failed.is_empty());
+    assert!(out_dir.join("raster/badge.png").exists());
+    assert!(out_dir.join("raster/banner.webp").exists());
+    assert!(out_dir.join("lottie/hero.json").exists());
+    assert!(out_dir.join("models/prop.glb").exists());
+}
+
+#[test]
+fn svg_and_png_export_to_ico_favicon() {
+    let png = make_red_green_png();
+    let ico = process_bytes(&png, None, &[], Some(Format::Ico), None).expect("png -> ico");
+    assert_eq!(ico.output_format, Format::Ico);
+    assert!(ico.bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]));
+    assert_eq!(ico.after.format, Format::Ico);
+    assert_eq!(ico.after.width, Some(16));
+
+    let svg = make_test_svg();
+    let svg_ico = process_bytes(&svg, None, &[], Some(Format::Ico), None).expect("svg -> ico");
+    assert_eq!(svg_ico.output_format, Format::Ico);
+    assert_eq!(svg_ico.after.format, Format::Ico);
+}
+
+#[test]
+fn glb_exports_to_obj_and_binary_stl_with_scale() {
+    let glb = make_test_glb();
+    let ops = vec![Operation::Scale3d { factor: 2.0 }];
+
+    let obj = process_bytes(&glb, None, &ops, Some(Format::Obj), None).expect("glb -> obj");
+    assert_eq!(obj.output_format, Format::Obj);
+    let obj_text = std::str::from_utf8(&obj.bytes).expect("utf8 obj");
+    assert!(obj_text.contains("# Export2 Wavefront OBJ"));
+    assert!(obj_text.contains("2.000000"));
+    assert!(obj_text.contains("f 1 2 3"));
+    assert_eq!(obj.after.format, Format::Obj);
+    assert_eq!(obj.after.scene3d.as_ref().map(|s| s.triangle_count), Some(1));
+
+    let stl = process_bytes(&glb, None, &ops, Some(Format::Stl), None).expect("glb -> stl");
+    assert_eq!(stl.output_format, Format::Stl);
+    assert_eq!(stl.bytes.len(), 84 + 50);
+    assert_eq!(stl.after.format, Format::Stl);
+    assert_eq!(stl.after.scene3d.as_ref().map(|s| s.triangle_count), Some(1));
+}
+
+#[test]
+fn metadata_trigger_and_one_to_many_fanout_recipe() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let in_dir = dir.path().join("in");
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&in_dir).expect("mkdir in");
+    std::fs::write(in_dir.join("brand.svg"), make_test_svg()).expect("write svg");
+
+    let yaml = r##"
+name: Multi-Output Brand Fanout
+rules:
+  - name: Clean hidden SVGs and fan out 3 targets
+    when:
+      formats: [svg]
+      has_hidden_layers: true
+      contains_color: "#ff0000"
+    ops:
+      - op: strip-layers
+        target: { mode: hidden }
+    exports:
+      - ops:
+          - op: recolor-map
+            pairs:
+              - { from: "#ff0000", to: "#1d4ed8" }
+        export:
+          format: svg
+          filename: "{stem}-blue.{ext}"
+      - ops:
+          - op: pad
+            width: 128
+            height: 128
+            margin: 12
+            background: "#ffffff"
+        export:
+          format: png
+          filename: "{stem}@128.{ext}"
+      - export:
+          format: ico
+          filename: "{stem}.{ext}"
+"##;
+    let recipe = Recipe::from_yaml_str(yaml).expect("parse fanout yaml");
+    let report = run_recipe(&recipe, &in_dir, &out_dir, ExecutionMode::Apply).expect("run fanout");
+    assert_eq!(report.processed.len(), 3);
+    assert!(out_dir.join("brand-blue.svg").exists());
+    assert!(out_dir.join("brand@128.png").exists());
+    assert!(out_dir.join("brand.ico").exists());
+
+    let padded = inspect_bytes(
+        &std::fs::read(out_dir.join("brand@128.png")).expect("read padded png"),
+        None,
+    )
+    .expect("inspect padded");
+    assert_eq!(padded.width, Some(128));
+    assert_eq!(padded.height, Some(128));
+}
+
+#[test]
+fn headless_glb_and_lottie_raster_thumbnails_and_center3d() {
+    let glb = make_test_glb();
+    let centered = process_bytes(
+        &glb,
+        None,
+        &[Operation::Center3d {
+            ground_y: true,
+            normalize_unit: true,
+        }],
+        Some(Format::Glb),
+        None,
+    )
+    .expect("center3d");
+    assert_eq!(centered.output_format, Format::Glb);
+
+    let thumb = process_bytes(
+        &glb,
+        None,
+        &[Operation::Resize {
+            width: Some(128),
+            height: Some(128),
+            mode: ResizeMode::Fit,
+        }],
+        Some(Format::Png),
+        None,
+    )
+    .expect("glb -> png thumb");
+    assert_eq!(thumb.output_format, Format::Png);
+    assert_eq!(thumb.after.width, Some(128));
+    assert_eq!(thumb.after.height, Some(128));
+
+    let lottie = make_test_lottie();
+    let lottie_png = process_bytes(&lottie, None, &[], Some(Format::Png), None).expect("lottie -> png");
+    assert_eq!(lottie_png.output_format, Format::Png);
+    assert!(lottie_png.bytes.starts_with(b"\x89PNG"));
+}
+
+#[test]
+fn asset_check_policy_detects_and_autofixes_violations() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let svg_path = dir.path().join("dirty.svg");
+    std::fs::write(&svg_path, make_test_svg()).expect("write svg");
+
+    let policy = export2_core::AssetPolicy {
+        forbid_hidden_layers: true,
+        ..Default::default()
+    };
+    let before = export2_core::check_path(dir.path(), &policy, false).expect("check before");
+    assert!(!before.is_clean());
+    assert_eq!(before.results[0].violations[0].code, "hidden-layers");
+
+    let fixed = export2_core::check_path(dir.path(), &policy, true).expect("check fix");
+    assert!(fixed.is_clean());
+    assert_eq!(fixed.fixed_files, 1);
+}
+
+#[test]
+fn exec_op_requires_explicit_opt_in() {
+    let svg = make_test_svg();
+    let ops = vec![Operation::Exec {
+        program: "cp".to_owned(),
+        args: vec!["{input}".to_owned(), "{output}".to_owned()],
+    }];
+    let denied = process_bytes(&svg, None, &ops, Some(Format::Svg), None);
+    assert!(denied.is_err());
+
+    let allowed = export2_core::process_bytes_with_options(
+        &svg,
+        None,
+        &ops,
+        Some(Format::Svg),
+        None,
+        export2_core::ProcessOptions { allow_exec: true },
+    )
+    .expect("exec allowed");
+    assert_eq!(allowed.output_format, Format::Svg);
+}
+
+#[test]
+fn remove_bg_raster_to_svg_trace_and_icns_export() {
+    // Solid white backdrop with centered red square
+    let mut img = image::RgbaImage::from_pixel(24, 24, image::Rgba([255, 255, 255, 255]));
+    for y in 6..18 {
+        for x in 6..18 {
+            img.put_pixel(x, y, image::Rgba([220, 20, 40, 255]));
+        }
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("encode png");
+    let png_bytes = png.into_inner();
+
+    // Remove white background -> corner becomes transparent while center stays opaque
+    let nobg = process_bytes(
+        &png_bytes,
+        None,
+        &[Operation::RemoveBg {
+            tolerance: 24,
+            feather: 8,
+            background: None,
+        }],
+        Some(Format::Png),
+        None,
+    )
+    .expect("remove bg");
+    let dec = image::load_from_memory(&nobg.bytes)
+        .expect("decode nobg")
+        .to_rgba8();
+    assert_eq!(dec.get_pixel(0, 0)[3], 0);
+    assert_eq!(dec.get_pixel(12, 12)[3], 255);
+
+    // PNG -> traced SVG
+    let traced = process_bytes(&nobg.bytes, None, &[], Some(Format::Svg), None).expect("png -> svg");
+    assert_eq!(traced.output_format, Format::Svg);
+    let svg_text = std::str::from_utf8(&traced.bytes).expect("utf8 svg");
+    assert!(svg_text.contains("<svg") && svg_text.contains("<rect"));
+
+    // PNG -> macOS ICNS
+    let icns = process_bytes(&nobg.bytes, None, &[], Some(Format::Icns), None).expect("png -> icns");
+    assert_eq!(icns.output_format, Format::Icns);
+    assert!(icns.bytes.starts_with(b"icns"));
+    assert_eq!(icns.after.format, Format::Icns);
+}
+
+#[test]
+fn visual_diff_atlas_contact_sheet_and_gif_combinators() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let svg_a = dir.path().join("a.svg");
+    let svg_b = dir.path().join("b.svg");
+    std::fs::write(&svg_a, make_test_svg()).expect("write a");
+    let recolored = process_bytes(
+        &make_test_svg(),
+        None,
+        &[
+            Operation::StripLayers {
+                target: LayerTarget::Hidden,
+            },
+            Operation::Recolor {
+                from: Rgba::rgb(255, 0, 0),
+                to: Rgba::rgb(29, 78, 216),
+                tolerance: 0.3,
+                target_name: None,
+            },
+        ],
+        Some(Format::Svg),
+        None,
+    )
+    .expect("recolor");
+    std::fs::write(&svg_b, &recolored.bytes).expect("write b");
+
+    // 1. Visual & structural diff + heatmap PNG
+    let heatmap_path = dir.path().join("diff.png");
+    let diff = export2_core::diff_files(&svg_a, &svg_b, Some(&heatmap_path)).expect("diff files");
+    assert!(diff.changed_pixel_pct > 1.0);
+    assert!(diff.removed_layers.iter().any(|l| l == "draft"));
+    assert!(heatmap_path.exists());
+
+    // 2. N-to-1 Atlas packer
+    let atlas_img = dir.path().join("atlas.png");
+    let atlas_json = dir.path().join("atlas.json");
+    let manifest = export2_core::pack_atlas(
+        &[svg_a.clone(), svg_b.clone()],
+        &atlas_img,
+        Some(&atlas_json),
+        4,
+        1024,
+    )
+    .expect("pack atlas");
+    assert_eq!(manifest.sprites.len(), 2);
+    assert!(atlas_img.exists() && atlas_json.exists());
+
+    // 3. Contact sheet
+    let sheet = dir.path().join("sheet.png");
+    let (sw, sh) = export2_core::contact_sheet(
+        &[svg_a.clone(), svg_b.clone()],
+        &sheet,
+        2,
+        128,
+        8,
+        Rgba::rgb(245, 244, 240),
+    )
+    .expect("contact sheet");
+    assert!(sw > 256 && sh > 128 && sheet.exists());
+
+    // 4. Animated GIF assembly
+    let gif_out = dir.path().join("loop.gif");
+    let frames = export2_core::assemble_gif(&[svg_a, svg_b], &gif_out, 10).expect("assemble gif");
+    assert_eq!(frames, 2);
+    assert!(std::fs::read(&gif_out).expect("read gif").starts_with(b"GIF8"));
+}
+
+#[test]
+fn pro_formats_tga_tiff_pdf_multires_icons_and_creative_ops() {
+    let png = process_bytes(&make_test_svg(), None, &[], Some(Format::Png), None)
+        .expect("svg->png")
+        .bytes;
+
+    // 1. Color grade + duotone + aspect frame + text stamp -> TIFF roundtrip
+    let tiff_res = process_bytes(
+        &png,
+        None,
+        &[
+            Operation::AdjustColor {
+                brightness: 0.05,
+                contrast: 0.15,
+                saturation: 0.2,
+                hue_rotate: 15.0,
+                blur: 1.0,
+            },
+            Operation::Duotone {
+                shadow: Rgba::rgb(30, 27, 75),
+                highlight: Rgba::rgb(56, 189, 248),
+            },
+            Operation::AspectFrame {
+                ratio_w: 16,
+                ratio_h: 9,
+                width: 160,
+                mode: export2_core::AspectFrameMode::BlurFill,
+                background: None,
+            },
+            Operation::Stamp {
+                text: "PROOF {width}x{height}".to_owned(),
+                anchor: export2_core::Anchor::BottomRight,
+                color: Rgba::rgb(255, 255, 255),
+                opacity: 0.9,
+                scale: 1,
+            },
+        ],
+        Some(Format::Tiff),
+        None,
+    )
+    .expect("tiff pipeline");
+    assert_eq!(tiff_res.output_format, Format::Tiff);
+    assert!(tiff_res.bytes.starts_with(b"II*\0"));
+    assert_eq!(tiff_res.after.width, Some(160));
+    assert_eq!(tiff_res.after.height, Some(90));
+
+    // 2. TIFF -> TGA roundtrip
+    let tga_res =
+        process_bytes(&tiff_res.bytes, None, &[], Some(Format::Tga), None).expect("tiff->tga");
+    assert_eq!(tga_res.output_format, Format::Tga);
+    assert_eq!(tga_res.after.width, Some(160));
+
+    // 3. Multi-res ICO bundle (>1 entry) and PDF 1.4 export
+    let ico_res = process_bytes(&png, None, &[], Some(Format::Ico), None).expect("multi-res ico");
+    let ico_count = u16::from_le_bytes([ico_res.bytes[4], ico_res.bytes[5]]);
+    assert!(ico_count >= 1);
+
+    let pdf_res = process_bytes(&png, None, &[], Some(Format::Pdf), None).expect("png->pdf");
+    assert_eq!(pdf_res.output_format, Format::Pdf);
+    assert!(pdf_res.bytes.starts_with(b"%PDF-1.4"));
+
+    // 4. WASM-safe byte combinator (contact sheet -> PDF)
+    let (sheet_pdf, sw, sh) = export2_core::contact_sheet_bytes(
+        &[
+            export2_core::CombineInput {
+                name: "a.png",
+                bytes: &png,
+            },
+            export2_core::CombineInput {
+                name: "b.svg",
+                bytes: &make_test_svg(),
+            },
+        ],
+        Format::Pdf,
+        2,
+        128,
+        8,
+        Rgba::rgb(245, 244, 240),
+    )
+    .expect("contact sheet bytes pdf");
+    assert!(sw > 256 && sh > 128 && sheet_pdf.starts_with(b"%PDF-1.4"));
+}
+
+#[test]
+fn target_size_lut_smart_crop_and_wasm_check_bytes() {
+    let png = process_bytes(&make_test_svg(), None, &[], Some(Format::Png), None)
+        .expect("svg->png")
+        .bytes;
+
+    // 1. Custom 2x2x2 .cube 3D LUT + Saliency SmartCrop + TargetSize budget
+    let identity_warm_cube = "\
+TITLE \"Warm Test\"\n\
+LUT_3D_SIZE 2\n\
+0.05 0.02 0.00\n\
+1.00 0.05 0.00\n\
+0.05 0.95 0.00\n\
+1.00 0.98 0.05\n\
+0.05 0.05 0.90\n\
+1.00 0.08 0.90\n\
+0.08 0.95 0.92\n\
+1.00 0.98 0.96\n";
+
+    let graded = process_bytes(
+        &png,
+        None,
+        &[
+            Operation::Lut3d {
+                preset: "custom".to_owned(),
+                cube_data: Some(identity_warm_cube.to_owned()),
+                intensity: 0.9,
+            },
+            Operation::AspectFrame {
+                ratio_w: 16,
+                ratio_h: 9,
+                width: 160,
+                mode: export2_core::AspectFrameMode::SmartCrop,
+                background: None,
+            },
+            Operation::TargetSize {
+                max_kb: 4,
+                min_quality: 35,
+            },
+        ],
+        Some(Format::Jpeg),
+        Some(95),
+    )
+    .expect("lut + smart-crop + target-size");
+    assert_eq!(graded.output_format, Format::Jpeg);
+    assert!(graded.bytes.len() <= 4 * 1024);
+
+    // 2. WASM-safe check_bytes detects hidden layers and auto-fixes cleanly
+    let policy = export2_core::AssetPolicy {
+        forbid_hidden_layers: true,
+        ..Default::default()
+    };
+    let audited = export2_core::check_bytes("brand.svg", &make_test_svg(), &policy, false)
+        .expect("audit");
+    assert_eq!(audited.violations.len(), 1);
+    let fixed = export2_core::check_bytes("brand.svg", &make_test_svg(), &policy, true)
+        .expect("autofix");
+    assert!(fixed.fixed && fixed.violations.is_empty() && fixed.fixed_bytes.is_some());
+}
+
+#[test]
+fn zip_bundle_sha256_receipt_and_natural_language_compiler() {
+    // 1. Pure-Rust ZIP bundle + FIPS 180-4 SHA-256 verification
+    assert_eq!(
+        export2_core::sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let (zip, receipt) = export2_core::create_zip_bundle(&[
+        export2_core::BundleEntry {
+            path: "icons/logo.svg".to_owned(),
+            bytes: make_test_svg(),
+            input_bytes: 900,
+            format: "svg".to_owned(),
+        },
+        export2_core::BundleEntry {
+            path: "hello.txt".to_owned(),
+            bytes: b"export2".to_vec(),
+            input_bytes: 7,
+            format: "txt".to_owned(),
+        },
+    ]);
+    assert!(zip.starts_with(b"PK\x03\x04"));
+    assert_eq!(receipt.file_count, 2);
+    assert_eq!(receipt.files[0].sha256.len(), 64);
+
+    // 2. Plain-English recipe compiler
+    let compiled = export2_core::compile_natural_language_recipe(
+        "make all PNGs 1:1 smart-crop transparent WebP under 150KB with Kodak 2383 and @2x favicon",
+    );
+    assert!(compiled.recipe.validate().is_ok());
+    let rule = &compiled.recipe.rules[0];
+    assert!(rule.when.formats.contains(&Format::Png));
+    assert!(rule.ops.iter().any(|o| matches!(o, Operation::RemoveBg { .. })));
+    assert!(rule.ops.iter().any(|o| matches!(o, Operation::Lut3d { .. })));
+    assert!(rule.ops.iter().any(|o| matches!(o, Operation::AspectFrame { .. })));
+    assert!(rule.ops.iter().any(|o| matches!(o, Operation::TargetSize { max_kb: 150, .. })));
+    assert!(rule.exports.len() >= 3);
+}
+
+
+#[test]
+fn pro_formats_45_codecs_shader_ops_fonts_and_explode() {
+    use std::path::Path;
+    use export2_core::{
+        Anchor, ChannelPackMode, CombineInput, DitherMode, TonemapMode, assemble_apng_bytes,
+        explode_bytes,
+    };
+
+    // 1. Raster -> BMP, QOI, PPM, HDR (Radiance RGBE), DDS, KTX2, EPS, APNG + round-trip decode!
+    let mut img = RgbaImage::new(24, 24);
+    for y in 0..24 {
+        for x in 0..24 {
+            img.put_pixel(x, y, image::Rgba([220, (x * 10) as u8, (y * 10) as u8, 255]));
+        }
+    }
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+        .unwrap();
+
+    for target in [
+        Format::Bmp,
+        Format::Qoi,
+        Format::Ppm,
+        Format::Hdr,
+        Format::Dds,
+        Format::Ktx2,
+        Format::Apng,
+    ] {
+        let converted = process_bytes(&png_bytes, Some(Path::new("tex.png")), &[], Some(target), None)
+            .expect("convert raster to extended format");
+        assert_eq!(converted.output_format, target);
+        // Round-trip back to PNG verifying magic-byte detection and decode!
+        let back = process_bytes(&converted.bytes, None, &[], Some(Format::Png), None)
+            .expect("round-trip decode extended format");
+        assert_eq!(back.source_format, target);
+        assert_eq!(back.after.width, Some(24));
+    }
+
+    // EPS print export
+    let eps = process_bytes(&png_bytes, Some(Path::new("tex.png")), &[], Some(Format::Eps), None)
+        .expect("EPS export");
+    assert!(eps.bytes.starts_with(b"%!PS-Adobe-3.0 EPSF-3.0"));
+
+    // 2. Creative & PBR shader ops (Tonemap, NormalMap, ChannelPack, TileSeamless, Dither, Pixelate, Halftone, QrStamp)
+    let shader_ops = vec![
+        Operation::Tonemap { mode: TonemapMode::Aces, exposure: 0.4 },
+        Operation::TileSeamless { blend_pct: 0.2 },
+        Operation::NormalMap { strength: 2.5, invert_y: false },
+        Operation::ChannelPack { mode: ChannelPackMode::Orm },
+        Operation::Pixelate { block_size: 4 },
+        Operation::Dither { mode: DitherMode::Gameboy, colors: 4 },
+        Operation::Halftone { cell_size: 6 },
+        Operation::QrStamp { data: "export2".to_owned(), anchor: Anchor::BottomRight, scale: 0.25 },
+    ];
+    let shaded = process_bytes(&png_bytes, Some(Path::new("tex.png")), &shader_ops, Some(Format::Png), None)
+        .expect("shader ops chain");
+    assert_eq!(shaded.applied_ops.len(), 8);
+
+    // 3. Spatial 3D: PLY -> OFF -> USDZ (64-byte aligned!) -> FBX -> MJCF -> SCAD -> GLB
+    let ply_ascii = b"ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nelement face 2\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n3 0 1 2\n3 0 2 3\n";
+    let usdz = process_bytes(ply_ascii, Some(Path::new("scan.ply")), &[], Some(Format::Usdz), None)
+        .expect("PLY -> USDZ");
+    assert!(usdz.bytes.starts_with(b"PK\x03\x04"));
+    assert_eq!(usdz.output_format, Format::Usdz);
+    for t3d in [Format::Off, Format::Fbx, Format::Mjcf, Format::Scad, Format::Glb] {
+        let res = process_bytes(ply_ascii, Some(Path::new("scan.ply")), &[], Some(t3d), None)
+            .expect("PLY -> 3D format");
+        assert_eq!(res.output_format, t3d);
+        assert_ne!(res.bytes.len(), 0);
+    }
+
+    // 4. Vector-to-Code + W3C Design Tokens + CSS + dotLottie
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><g id="badge"><rect x="4" y="4" width="56" height="56" fill="#ff0000"/></g><g id="dot"><circle cx="32" cy="32" r="12" fill="#1d4ed8"/></g></svg>"##;
+    let tsx = process_bytes(svg, Some(Path::new("icon.svg")), &[], Some(Format::Tsx), None).unwrap();
+    assert!(String::from_utf8_lossy(&tsx.bytes).contains("SVGProps<SVGSVGElement>"));
+    let vd = process_bytes(svg, Some(Path::new("icon.svg")), &[], Some(Format::VectorDrawable), None).unwrap();
+    assert!(String::from_utf8_lossy(&vd.bytes).contains("xmlns:android"));
+    let swift = process_bytes(svg, Some(Path::new("icon.svg")), &[], Some(Format::SwiftUi), None).unwrap();
+    assert!(String::from_utf8_lossy(&swift.bytes).contains("struct Export2Shape: Shape"));
+    let tokens = process_bytes(svg, Some(Path::new("icon.svg")), &[], Some(Format::Tokens), None).unwrap();
+    assert!(String::from_utf8_lossy(&tokens.bytes).contains("design-tokens.github.io"));
+    let css = process_bytes(svg, Some(Path::new("icon.svg")), &[], Some(Format::Css), None).unwrap();
+    assert!(String::from_utf8_lossy(&css.bytes).contains("--e2-color-1"));
+
+    // 5. Explode SVG groups into ZIP + SHA-256 receipt, and assemble APNG
+    let exploded = explode_bytes(svg, Some(Path::new("icon.svg"))).expect("explode svg groups");
+    assert_eq!(exploded.receipt.file_count, 2);
+    assert!(exploded.zip_bytes.starts_with(b"PK\x03\x04"));
+
+    let (apng, frame_cnt) = assemble_apng_bytes(
+        &[
+            CombineInput { name: "f1.png", bytes: &png_bytes },
+            CombineInput { name: "f2.png", bytes: &png_bytes },
+        ],
+        8,
+    )
+    .expect("assemble apng");
+    assert_eq!(frame_cnt, 2);
+    assert_eq!(Format::sniff_bytes(&apng), Some(Format::Apng));
+}
+
+
+#[test]
+fn wave3_66_formats_audio_palettes_vfx_pointclouds_gcode_and_vars() {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    // 1. Audio DSP (WAV -> AIFF -> AU -> SVG Waveform -> TSX multi-hop -> PNG Spectrogram -> Lottie EQ)
+    let sr = 8_000u32;
+    let frames = 1_600usize;
+    let data_bytes = (frames * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&sr.to_le_bytes());
+    wav.extend_from_slice(&(sr * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..frames {
+        let s = ((i as f32 * 440.0 * std::f32::consts::TAU / sr as f32).sin() * 0.4 * 32_767.0) as i16;
+        wav.extend_from_slice(&s.to_le_bytes());
+    }
+
+    let audio_ops = vec![
+        Operation::AudioNormalize { target_db: -1.0 },
+        Operation::AudioFade { fade_in_secs: 0.02, fade_out_secs: 0.02 },
+        Operation::AudioReverse,
+    ];
+    let aiff = process_bytes(&wav, Some(Path::new("tone.wav")), &audio_ops, Some(Format::Aiff), None)
+        .expect("WAV -> AIFF");
+    assert_eq!(aiff.output_format, Format::Aiff);
+    let au = process_bytes(&aiff.bytes, None, &[], Some(Format::Au), None).expect("AIFF -> AU");
+    assert_eq!(au.output_format, Format::Au);
+    let wave_tsx = process_bytes(&wav, Some(Path::new("tone.wav")), &[], Some(Format::Tsx), None)
+        .expect("WAV -> SVG -> TSX multi-hop");
+    assert!(String::from_utf8_lossy(&wave_tsx.bytes).contains("SVGProps<SVGSVGElement>"));
+    let spec_png = process_bytes(&wav, Some(Path::new("tone.wav")), &[], Some(Format::Png), None)
+        .expect("WAV -> Spectrogram PNG");
+    assert_eq!(spec_png.output_format, Format::Png);
+    let eq_lottie = process_bytes(&wav, Some(Path::new("tone.wav")), &[], Some(Format::Lottie), None)
+        .expect("WAV -> Lottie EQ");
+    assert_eq!(eq_lottie.output_format, Format::Lottie);
+
+    // 2. VFX & Scientific Rasters (EXR, PCX, FITS) + Terminal Art (ASCII, ANSI, HTML, SMIL) + .cube LUT Bake
+    let mut img = RgbaImage::new(16, 16);
+    for y in 0..16 {
+        for x in 0..16 {
+            img.put_pixel(x, y, image::Rgba([240, (x * 15) as u8, (y * 15) as u8, 255]));
+        }
+    }
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+
+    for fmt in [Format::Exr, Format::Pcx, Format::Fits] {
+        let enc = process_bytes(&png, Some(Path::new("a.png")), &[], Some(fmt), None).expect("encode vfx");
+        assert_eq!(enc.output_format, fmt);
+        let back = process_bytes(&enc.bytes, None, &[], Some(Format::Png), None).expect("decode vfx");
+        assert_eq!(back.source_format, fmt);
+    }
+    let cube = process_bytes(&png, Some(Path::new("a.png")), &[Operation::Grayscale], Some(Format::Cube), None)
+        .expect("bake .cube LUT");
+    assert!(String::from_utf8_lossy(&cube.bytes).contains("LUT_3D_SIZE 17"));
+    let ase = process_bytes(&png, Some(Path::new("a.png")), &[], Some(Format::Ase), None)
+        .expect("extract .ase palette");
+    assert_eq!(ase.output_format, Format::Ase);
+    let gpl = process_bytes(&ase.bytes, None, &[], Some(Format::Gpl), None).expect("ASE -> GPL");
+    assert!(String::from_utf8_lossy(&gpl.bytes).contains("GIMP Palette"));
+    let ansi = process_bytes(&png, Some(Path::new("a.png")), &[], Some(Format::Ansi), None).expect("ANSI art");
+    assert!(String::from_utf8_lossy(&ansi.bytes).contains("\x1b[38;2;"));
+    let html = process_bytes(&png, Some(Path::new("a.png")), &[], Some(Format::Html), None).expect("HTML card");
+    assert!(String::from_utf8_lossy(&html.bytes).contains("data:image/png;base64,"));
+
+    // 3. Point Cloud PCD -> COLLADA DAE, X3D, VRML WRL, G-Code
+    let pcd = b"# .PCD v0.7\nVERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 3\nHEIGHT 1\nPOINTS 3\nDATA ascii\n0.0 0.0 0.0\n1.0 0.0 0.0\n0.0 1.0 0.5\n";
+    for t in [Format::Dae, Format::X3d, Format::Wrl, Format::Gcode, Format::Xyz] {
+        let out = process_bytes(pcd, Some(Path::new("scan.pcd")), &[], Some(t), None).expect("PCD convert");
+        assert_eq!(out.output_format, t);
+        assert_ne!(out.bytes.len(), 0);
+    }
+
+    // 4. Parameterized Recipe Variables (`vars:`)
+    let yaml = "name: Themed\nvars:\n  brand: \"#1d4ed8\"\n  outfmt: webp\nrules:\n  - name: Brand\n    when:\n      formats: [png]\n    ops:\n      - op: recolor\n        from: \"#ff0000\"\n        to: \"{{brand}}\"\n    export:\n      format: {{outfmt}}\n";
+    let mut overrides = BTreeMap::new();
+    overrides.insert("brand".to_owned(), "#16a34a".to_owned());
+    let recipe = Recipe::from_yaml_with_vars(yaml, &overrides).expect("parse parameterized recipe");
+    assert_eq!(recipe.rules[0].export.format, Some(Format::Webp));
+}
+
+#[test]
+fn wave4_90_formats_and_macos_automation() {
+    use std::path::Path;
+
+    // 1. Extended Pure-Rust Rasters (Farbfeld, PGM, PBM, XBM, XPM, SGI, RAS, CUR, HEIC, JP2, PS)
+    let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([225, 29, 72, 255]));
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+
+    for fmt in [
+        Format::Ff,
+        Format::Pgm,
+        Format::Pbm,
+        Format::Xbm,
+        Format::Xpm,
+        Format::Sgi,
+        Format::Ras,
+        Format::Cur,
+        Format::Heic,
+        Format::Jp2,
+    ] {
+        let encoded = process_bytes(&png, Some(Path::new("a.png")), &[], Some(fmt), None)
+            .expect("encode extended raster");
+        assert_eq!(encoded.output_format, fmt);
+        assert_ne!(encoded.bytes.len(), 0);
+        let back = process_bytes(&encoded.bytes, None, &[], Some(Format::Png), None)
+            .expect("roundtrip extended raster -> png");
+        assert_eq!(back.output_format, Format::Png);
+    }
+
+    // 2. PostScript, Apple Plist, Xcode Asset Catalog, GLSL Shader, Data URI
+    for fmt in [Format::Ps, Format::Plist, Format::Xcassets, Format::Glsl, Format::DataUri] {
+        let out = process_bytes(&png, Some(Path::new("a.png")), &[], Some(fmt), None)
+            .expect("encode dev/apple format");
+        assert_eq!(out.output_format, fmt);
+        assert_ne!(out.bytes.len(), 0);
+    }
+
+    // 3. Apple CAF, FLAC, M4A & Standard MIDI Synth -> WAV / SVG / Vue / Svelte
+    let midi: Vec<u8> = vec![
+        b'M', b'T', b'h', b'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0,
+        b'M', b'T', b'r', b'k', 0, 0, 0, 16,
+        0x00, 0x90, 60, 100, 0x60, 0x80, 60, 64,
+        0x00, 0x90, 64, 100, 0x60, 0x80, 64, 64,
+    ];
+    let caf = process_bytes(&midi, Some(Path::new("melody.mid")), &[], Some(Format::Caf), None)
+        .expect("MIDI -> Apple CAF");
+    assert!(caf.bytes.starts_with(b"caff"));
+    let flac = process_bytes(&caf.bytes, None, &[], Some(Format::Flac), None)
+        .expect("CAF -> FLAC");
+    assert!(flac.bytes.starts_with(b"fLaC"));
+    let back_mid = process_bytes(&flac.bytes, None, &[], Some(Format::Midi), None)
+        .expect("FLAC -> MIDI");
+    assert!(back_mid.bytes.starts_with(b"MThd"));
+    let vue_wave = process_bytes(&midi, Some(Path::new("m.mid")), &[], Some(Format::Vue), None)
+        .expect("MIDI -> Vue waveform");
+    assert!(String::from_utf8_lossy(&vue_wave.bytes).contains("<script setup lang=\"ts\">"));
+
+    // 4. SVG -> Vue, Svelte, HP-GL/2 Plotter, GeoJSON
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect x="4" y="4" width="40" height="40" fill="#2563eb"/></svg>"##;
+    let svelte = process_bytes(svg, Some(Path::new("i.svg")), &[], Some(Format::Svelte), None).unwrap();
+    assert!(String::from_utf8_lossy(&svelte.bytes).contains("$props()"));
+    let hpgl = process_bytes(svg, Some(Path::new("i.svg")), &[], Some(Format::Hpgl), None).unwrap();
+    assert!(String::from_utf8_lossy(&hpgl.bytes).starts_with("IN;"));
+    let geo = process_bytes(svg, Some(Path::new("i.svg")), &[], Some(Format::Geojson), None).unwrap();
+    assert!(String::from_utf8_lossy(&geo.bytes).contains("FeatureCollection"));
+
+    // 5. macOS Automation Generators (LaunchAgent, Quick Action, Raycast, Folder Action, Shortcuts)
+    let plist = export2_core::generate_launch_agent_plist("Studio Watch", "/tmp/r.yaml", "/tmp/in", "/tmp/out");
+    assert!(plist.contains("WatchPaths"));
+    let (info, wflow) = export2_core::generate_quick_action_files("Studio Export", "/tmp/r.yaml");
+    assert!(info.contains("NSServices"));
+    assert!(wflow.contains("Run Shell Script"));
+    let raycast = export2_core::generate_raycast_script("Studio Export", "/tmp/r.yaml", "/tmp/out");
+    assert!(raycast.contains("@raycast.schemaVersion 1"));
+    let fa = export2_core::generate_folder_action_applescript("Studio", "/tmp/r.yaml", "/tmp/out");
+    assert!(fa.contains("adding folder items to"));
+}
+
+#[test]
+fn tear_bug_hunt_regressions() {
+    use std::path::Path;
+    // 1. Short 1-frame WAV -> MIDI must never slice-panic when mono.len() < 16
+    let mut wav = Vec::with_capacity(46);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&38u32.to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&8000u32.to_le_bytes());
+    wav.extend_from_slice(&16000u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&2u32.to_le_bytes());
+    wav.extend_from_slice(&12_000i16.to_le_bytes());
+    let mid = process_bytes(&wav, Some(Path::new("tiny.wav")), &[], Some(Format::Midi), None)
+        .expect("1-frame WAV -> MIDI");
+    assert_eq!(mid.output_format, Format::Midi);
+    assert!(mid.bytes.starts_with(b"MThd"));
+
+    // 2. SVG with XML prologue -> SMIL keeps <animate> inside <svg> and sniffs as Format::Smil, then roundtrips back to static SVG
+    let svg = br##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#e11d48"/></svg>"##;
+    let smil = process_bytes(svg, Some(Path::new("mark.svg")), &[], Some(Format::Smil), None)
+        .expect("SVG -> SMIL");
+    assert_eq!(smil.output_format, Format::Smil);
+    let smil_text = String::from_utf8(smil.bytes.clone()).unwrap();
+    let svg_pos = smil_text.find("<svg").unwrap();
+    let anim_pos = smil_text.find("<animate").unwrap();
+    assert!(anim_pos > svg_pos, "SMIL <animate> must be inside <svg>");
+    assert_eq!(inspect_bytes(&smil.bytes, None).unwrap().format, Format::Smil);
+    let back_svg = process_bytes(&smil.bytes, None, &[], Some(Format::Svg), None)
+        .expect("SMIL -> SVG");
+    assert_eq!(back_svg.output_format, Format::Svg);
+
+    // 3. GLB -> HPGL & GeoJSON (advertised in MODEL3D_EXPORT_TARGETS)
+    let ply = b"ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n";
+    let glb = process_bytes(ply, Some(Path::new("tri.ply")), &[], Some(Format::Glb), None)
+        .expect("PLY -> GLB");
+    let hpgl = process_bytes(&glb.bytes, None, &[], Some(Format::Hpgl), None)
+        .expect("GLB -> HPGL");
+    assert_eq!(hpgl.output_format, Format::Hpgl);
+    assert!(String::from_utf8_lossy(&hpgl.bytes).starts_with("IN;"));
+    let geo = process_bytes(&glb.bytes, None, &[], Some(Format::Geojson), None)
+        .expect("GLB -> GeoJSON");
+    assert_eq!(geo.output_format, Format::Geojson);
+    assert!(String::from_utf8_lossy(&geo.bytes).contains("FeatureCollection"));
+
+    // 4. W3C Design Tokens -> CSS & GPL preserves real extracted colors
+    let tokens = br##"{"$schema":"https://tr.designtokens.org/format/","color":{"brand":{"$type":"color","$value":"#e11d48"}}}"##;
+    let tok_info = inspect_bytes(tokens, Some(Path::new("brand.tokens.json"))).unwrap();
+    assert_eq!(tok_info.colors, vec!["#e11d48".to_owned()]);
+    let css = process_bytes(tokens, Some(Path::new("brand.tokens.json")), &[], Some(Format::Css), None)
+        .expect("Tokens -> CSS");
+    assert_eq!(css.output_format, Format::Css);
+    let css_text = String::from_utf8(css.bytes).unwrap();
+    assert!(css_text.contains(":root"));
+    assert!(css_text.contains("#e11d48"));
+
+    // 5. Crafted overflow RAS, OOM PCX, and NaN-sample-rate CAF headers never panic
+    let mut evil_ras = vec![0u8; 64];
+    evil_ras[0..4].copy_from_slice(&0x59A6_6A95u32.to_be_bytes());
+    evil_ras[4..8].copy_from_slice(&0x5555_5556u32.to_be_bytes());
+    evil_ras[8..12].copy_from_slice(&4u32.to_be_bytes());
+    evil_ras[12..16].copy_from_slice(&24u32.to_be_bytes());
+    assert!(inspect_bytes(&evil_ras, Some(Path::new("evil.ras"))).is_err());
+
+    let mut evil_pcx = vec![0u8; 140];
+    evil_pcx[0] = 0x0A;
+    evil_pcx[1] = 5;
+    evil_pcx[2] = 1;
+    evil_pcx[3] = 8;
+    evil_pcx[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
+    evil_pcx[10..12].copy_from_slice(&u16::MAX.to_le_bytes());
+    evil_pcx[65] = 3;
+    evil_pcx[66..68].copy_from_slice(&u16::MAX.to_le_bytes());
+    assert!(inspect_bytes(&evil_pcx, Some(Path::new("evil.pcx"))).is_err());
+
+    let mut nan_caf = vec![0u8; 80];
+    nan_caf[0..4].copy_from_slice(b"caff");
+    nan_caf[4..6].copy_from_slice(&1u16.to_be_bytes());
+    nan_caf[8..12].copy_from_slice(b"desc");
+    nan_caf[16..20].copy_from_slice(&32u32.to_be_bytes());
+    nan_caf[20..28].copy_from_slice(&f64::NAN.to_be_bytes());
+    nan_caf[28..32].copy_from_slice(b"lpcm");
+    nan_caf[44..48].copy_from_slice(&1u32.to_be_bytes());
+    nan_caf[48..52].copy_from_slice(&16u32.to_be_bytes());
+    nan_caf[52..56].copy_from_slice(b"data");
+    nan_caf[60..64].copy_from_slice(&12u32.to_be_bytes());
+    let wav_out = process_bytes(&nan_caf, Some(Path::new("nan.caf")), &[], Some(Format::Wav), None)
+        .expect("NaN CAF falls back cleanly to 44100 Hz");
+    let sr = u32::from_le_bytes([wav_out.bytes[24], wav_out.bytes[25], wav_out.bytes[26], wav_out.bytes[27]]);
+    assert_eq!(sr, 44_100);
+}
+
+#[test]
+fn tear_round4_parser_regressions() {
+    use std::path::Path;
+    // Round-4 regressions: OOM PPM, OOM BMP, wrapped ICNS chunk length, wrapped MIDI chunk length, and NaN OBJ
+    assert!(inspect_bytes(b"P6\n65536 65536\n255\nABC", Some(Path::new("oom.ppm"))).is_err());
+    let mut oom_bmp = vec![0u8; 64];
+    oom_bmp[0..2].copy_from_slice(b"BM");
+    oom_bmp[2..6].copy_from_slice(&64u32.to_le_bytes());
+    oom_bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+    oom_bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+    oom_bmp[18..22].copy_from_slice(&0x1F00_0010i32.to_le_bytes());
+    oom_bmp[22..26].copy_from_slice(&16i32.to_le_bytes());
+    oom_bmp[28..30].copy_from_slice(&32u16.to_le_bytes());
+    assert!(inspect_bytes(&oom_bmp, Some(Path::new("oom.bmp"))).is_err());
+    let mut wrap_icns = vec![0u8; 32];
+    wrap_icns[0..4].copy_from_slice(b"icns");
+    wrap_icns[4..8].copy_from_slice(&32u32.to_be_bytes());
+    wrap_icns[8..12].copy_from_slice(b"ic07");
+    wrap_icns[12..16].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(inspect_bytes(&wrap_icns, Some(Path::new("wrap.icns"))).is_err());
+
+    let mut wrap_mid = vec![0u8; 40];
+    wrap_mid[0..4].copy_from_slice(b"MThd");
+    wrap_mid[4..8].copy_from_slice(&6u32.to_be_bytes());
+    wrap_mid[10..12].copy_from_slice(&1u16.to_be_bytes());
+    wrap_mid[12..14].copy_from_slice(&480u16.to_be_bytes());
+    wrap_mid[14..18].copy_from_slice(b"MTrk");
+    wrap_mid[18..22].copy_from_slice(&u32::MAX.to_be_bytes());
+    let _ = process_bytes(&wrap_mid, Some(Path::new("wrap.mid")), &[], Some(Format::Wav), None);
+
+    let nan_obj = b"v NaN Inf -Inf\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 2 3\n";
+    let gltf_out = process_bytes(nan_obj, Some(Path::new("nan.obj")), &[], Some(Format::Gltf), None)
+        .expect("OBJ with skipped NaN vertex still converts cleanly");
+    let gltf_str = String::from_utf8_lossy(&gltf_out.bytes);
+    assert!(!gltf_str.contains("NaN") && !gltf_str.contains("null"));
+
+    // Round-5 regressions: OOM PSD explode & extreme atlas/contact-sheet OOM params never panic
+    let mut oom_psd = vec![0u8; 64];
+    oom_psd[0..4].copy_from_slice(b"8BPS");
+    oom_psd[4..6].copy_from_slice(&1u16.to_be_bytes());
+    oom_psd[12..14].copy_from_slice(&4u16.to_be_bytes());
+    oom_psd[14..18].copy_from_slice(&30_000u32.to_be_bytes());
+    oom_psd[18..22].copy_from_slice(&30_000u32.to_be_bytes());
+    oom_psd[22..24].copy_from_slice(&8u16.to_be_bytes());
+    oom_psd[24..26].copy_from_slice(&3u16.to_be_bytes());
+    assert!(export2_core::explode_bytes(&oom_psd, Some(Path::new("oom.psd"))).is_err());
+
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#e11d48"/></svg>"##;
+    let png = process_bytes(svg, Some(Path::new("a.svg")), &[], Some(Format::Png), None)
+        .unwrap()
+        .bytes;
+    let item = export2_core::CombineInput { name: "a.png", bytes: &png };
+    let atlas = export2_core::pack_atlas_bytes(std::slice::from_ref(&item), Format::Png, 100_000, 100_000)
+        .expect("atlas clamps extreme padding cleanly");
+    assert!(atlas.1.width <= 16_384 && atlas.1.height <= 16_384);
+    let sheet = export2_core::contact_sheet_bytes(&[item], Format::Png, 100_000, 100_000, 100_000, Rgba::rgb(255, 255, 255))
+        .expect("contact sheet clamps extreme cell/gap cleanly");
+    assert!(sheet.1 <= 16_384 && sheet.2 <= 16_384);
+}
+
+#[test]
+fn tear_round6_security_regressions() {
+    use std::path::Path;
+
+    // 1. Out-of-bounds 3D face indices never panic in HPGL or GeoJSON export
+    let oob_obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 999 1 2\nf 1 2 3\n";
+    let hpgl = process_bytes(oob_obj, Some(Path::new("oob.obj")), &[], Some(Format::Hpgl), None)
+        .expect("OOB OBJ -> HPGL");
+    assert!(String::from_utf8_lossy(&hpgl.bytes).starts_with("IN;"));
+    let geo = process_bytes(oob_obj, Some(Path::new("oob.obj")), &[], Some(Format::Geojson), None)
+        .expect("OOB OBJ -> GeoJSON");
+    assert!(String::from_utf8_lossy(&geo.bytes).contains("FeatureCollection"));
+
+    // 2. OutputSpec::resolve_output_path blocks `..` and absolute path traversal
+    let spec = export2_core::OutputSpec {
+        format: Some(Format::Png),
+        filename: Some("../../etc/passwd".to_owned()),
+        subdir: Some("/abs/../../escape".to_owned()),
+        quality: None,
+    };
+    let root = Path::new("/tmp/export2-safe-root");
+    let resolved = spec.resolve_output_path(Path::new("logo.svg"), root, Format::Png);
+    assert!(resolved.starts_with(root), "resolved path escaped root: {resolved:?}");
+    assert!(!resolved.components().any(|c| matches!(c, std::path::Component::ParentDir)));
+
+    // 3. macOS automation generators safely quote shell & AppleScript metacharacters and strip newlines
+    let evil_name = "Test\n$(whoami) \"x\"";
+    let evil_path = "/tmp/a'b \"$(id)\" `uname`.yaml";
+    let plist = export2_core::generate_launch_agent_plist("!!!", evil_path, "/tmp/in", "/tmp/out");
+    assert!(plist.contains("<string>dev.export2.watch.default</string>"));
+    assert!(plist.contains("&#x27;") || plist.contains("'\\''"));
+    let ray = export2_core::generate_raycast_script(evil_name, evil_path, "/tmp/out");
+    assert!(!ray.contains("\n$(whoami)"));
+    assert!(ray.contains("'\\''"));
+    let fa = export2_core::generate_folder_action_applescript(evil_name, evil_path, "/tmp/out");
+    assert!(!fa.contains("\n$(whoami)"));
+    assert!(fa.contains("\\\""));
+
+    // 4. Rule::matches_inspection `has_animations` matches SMIL and rejects static WAV audio
+    let rule = export2_core::Recipe::from_yaml_str(
+        "name: Anim\nrules:\n  - name: OnlyAnim\n    when:\n      has_animations: true\n    export:\n      format: png\n",
+    )
+    .unwrap();
+    let smil_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><animate attributeName="opacity" values="0;1" dur="1s"/></svg>"#;
+    let smil_info = inspect_bytes(smil_svg, None).unwrap();
+    assert_eq!(smil_info.format, Format::Smil);
+    assert!(rule.matching_rule_for_inspection(Path::new("a.smil.svg"), &smil_info).is_some());
+
+    // 5. 20000x20000 SVG Pixmap decompression bomb clamps safely to <= 16 MP
+    let bomb_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="20000"><rect width="10" height="10" fill="#e11d48"/></svg>"##;
+    let qoi = process_bytes(bomb_svg, Some(Path::new("bomb.svg")), &[], Some(Format::Qoi), None)
+        .expect("20k SVG clamps safely");
+    assert!(qoi.after.width.unwrap() * qoi.after.height.unwrap() <= 16_777_216);
+}

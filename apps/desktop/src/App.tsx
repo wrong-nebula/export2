@@ -1,0 +1,5318 @@
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Badge,
+  Button,
+  ColorPicker,
+  FolderPicker,
+  IconVariantProvider,
+  Input,
+  MorphButton,
+  Pill,
+  Popover,
+  SegmentedControl,
+  Select,
+  Slider,
+  ToastViewport,
+  Tooltip,
+  TooltipGroup,
+  useToastQueue,
+  type StudioIconVariant,
+} from "@export2/ui";
+import {
+  buildCliCommand,
+  buildMultiRuleYaml,
+  buildYamlRecipe,
+  bundleOutputsZip,
+  decodeRecipeShareHash,
+  diffAssets,
+  encodeRecipeShareHash,
+  explodeAssetToZip,
+  exportBatchFiles,
+  exportSingleFile,
+  inspectAsset,
+  isTauriRuntime,
+  matchRuleForAsset,
+  pickFiles,
+  pickFolder,
+  pickFolderDetailed,
+  previewPipeline,
+  startWatchFolder,
+  stopWatchFolder,
+  subscribeWatchEvents,
+  triggerBrowserDownload,
+} from "./api";
+import type { PaletteAction } from "./components/CommandPalette";
+import type { FormatMatrixEntry } from "./components/FormatMatrixModal";
+
+const AuditView = lazy(() =>
+  import("./components/AuditView").then((m) => ({ default: m.AuditView })),
+);
+const BatchMatrixModal = lazy(() =>
+  import("./components/BatchMatrixModal").then((m) => ({ default: m.BatchMatrixModal })),
+);
+const CombineView = lazy(() =>
+  import("./components/CombineView").then((m) => ({ default: m.CombineView })),
+);
+const CommandPalette = lazy(() =>
+  import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+const DesignSystemView = lazy(() =>
+  import("./components/DesignSystemView").then((m) => ({ default: m.DesignSystemView })),
+);
+const FormatMatrixModal = lazy(() =>
+  import("./components/FormatMatrixModal").then((m) => ({ default: m.FormatMatrixModal })),
+);
+const MacOsStudioCard = lazy(() =>
+  import("./components/MacOsStudioCard").then((m) => ({ default: m.MacOsStudioCard })),
+);
+const PipelineGraph = lazy(() =>
+  import("./components/PipelineGraph").then((m) => ({ default: m.PipelineGraph })),
+);
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CloseIcon,
+  CodeIcon,
+  ColorWheelsIcon,
+  CompareSliderIcon,
+  CopyIcon,
+  CubeIcon,
+  ExportIcon,
+  EyedropperIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FilmIcon,
+  FlattenIcon,
+  FolderWatchIcon,
+  ImageIcon,
+  LayersIcon,
+  PlusIcon,
+  ResizeIcon,
+  SparklesIcon,
+  SplitIcon,
+  SunMoonIcon,
+  SwapIcon,
+  SwatchIcon,
+  TrashIcon,
+  TrimIcon,
+  UiKitIcon,
+  UploadIcon,
+  WorkbenchIcon,
+} from "./components/Icons";
+import {
+  ComparisonSlider,
+  LottieVisualStage,
+  Model3dVisualStage,
+  type CanvasBackdrop,
+} from "./components/Previews";
+import { getSampleAssets, type SampleAsset } from "./samples";
+import type {
+  Anchor,
+  AspectFrameMode,
+  ChannelPackMode,
+  CompiledIntent,
+  DiffResponse,
+  DitherMode,
+  ExportHistoryEntry,
+  FanoutBranch,
+  Format,
+  MediaKind,
+  Operation,
+  PipelineStep,
+  PreviewResponse,
+  QueuedAsset,
+  Recipe,
+  SavedRecipePreset,
+  TonemapMode,
+  WatchLogEntry,
+  WatchRuleBinding,
+  WatchStatus,
+  WhenTriggers,
+  WorkbenchRule,
+} from "./types";
+
+type ActiveView = "workbench" | "combine" | "audit" | "watch" | "recipe" | "design-system";
+type PreviewLayout = "split" | "compare" | "diff";
+
+interface OpCatalogItem {
+  key: Operation["op"];
+  label: string;
+  desc: string;
+  group: "Structure" | "Color" | "Geometry" | "Audio" | "Apple ML" | "Output";
+  create: () => Operation;
+}
+
+const OP_CATALOG: OpCatalogItem[] = [
+  {
+    key: "strip-layers",
+    label: "Strip Layers / Nodes",
+    desc: "Remove hidden, all, or glob-matched layers",
+    group: "Structure",
+    create: () => ({ op: "strip-layers", target: { mode: "hidden" } }),
+  },
+  {
+    key: "flatten",
+    label: "Flatten Hierarchy",
+    desc: "Merge PSD layers or unwrap SVG <g> groups",
+    group: "Structure",
+    create: () => ({ op: "flatten" }),
+  },
+  {
+    key: "strip-animations",
+    label: "Strip Animations",
+    desc: "Remove GLB clips or freeze Lottie to frame 0",
+    group: "Structure",
+    create: () => ({ op: "strip-animations" }),
+  },
+  {
+    key: "recolor",
+    label: "Recolor",
+    desc: "Swap colors across pixels, SVG, Lottie & PBR",
+    group: "Color",
+    create: () => ({ op: "recolor", from: "#ff0000", to: "#1d4ed8", tolerance: 0.28 }),
+  },
+  {
+    key: "recolor-map",
+    label: "Palette Map",
+    desc: "Atomic multi-color theme swap (Light ↔ Dark)",
+    group: "Color",
+    create: () => ({
+      op: "recolor-map",
+      pairs: [
+        { from: "#ff0000", to: "#1d4ed8" },
+        { from: "#111827", to: "#0d9488" },
+      ],
+      tolerance: 0.28,
+    }),
+  },
+  {
+    key: "remove-bg",
+    label: "Remove Background",
+    desc: "Edge-seeded flood-fill background cutout with feathering",
+    group: "Color",
+    create: () => ({ op: "remove-bg", tolerance: 0.16, feather: 0.06, background: null }),
+  },
+  {
+    key: "grayscale",
+    label: "Grayscale",
+    desc: "Convert color channels to luminance",
+    group: "Color",
+    create: () => ({ op: "grayscale" }),
+  },
+  {
+    key: "invert",
+    label: "Invert Colors",
+    desc: "Invert RGB values across the asset",
+    group: "Color",
+    create: () => ({ op: "invert" }),
+  },
+  {
+    key: "adjust-color",
+    label: "Color Grade",
+    desc: "Tune brightness, contrast, saturation, hue, and blur",
+    group: "Color",
+    create: () => ({
+      op: "adjust-color",
+      brightness: 0.06,
+      contrast: 0.14,
+      saturation: 0.18,
+      hue_rotate: 0,
+      blur: 0,
+    }),
+  },
+  {
+    key: "duotone",
+    label: "Duotone",
+    desc: "Map luminance smoothly between shadow and highlight colors",
+    group: "Color",
+    create: () => ({ op: "duotone", shadow: "#1e1b4b", highlight: "#38bdf8" }),
+  },
+  {
+    key: "lut-3d",
+    label: "3D LUT (.cube)",
+    desc: "Filmic studio color grade or load any Adobe .cube LUT",
+    group: "Color",
+    create: () => ({ op: "lut-3d", preset: "kodak-2383", cube_data: null, intensity: 0.85 }),
+  },
+  {
+    key: "resize",
+    label: "Resize",
+    desc: "Scale canvas, raster dimensions, or 3D textures",
+    group: "Geometry",
+    create: () => ({ op: "resize", width: 1024, height: null, mode: "fit" }),
+  },
+  {
+    key: "aspect-frame",
+    label: "Aspect Frame",
+    desc: "Social & storefront ratios (1:1, 16:9, 9:16, OG) with blur fill",
+    group: "Geometry",
+    create: () => ({
+      op: "aspect-frame",
+      ratio_w: 16,
+      ratio_h: 9,
+      width: 640,
+      mode: "blur-fill",
+      background: "#f5f4f0",
+    }),
+  },
+  {
+    key: "pad",
+    label: "Pad / Frame",
+    desc: "Center on fixed W×H canvas with margin & fill",
+    group: "Geometry",
+    create: () => ({ op: "pad", width: 512, height: 512, background: "#ffffff", margin: 36 }),
+  },
+  {
+    key: "trim",
+    label: "Trim Borders",
+    desc: "Crop transparent or uniform outer padding",
+    group: "Geometry",
+    create: () => ({ op: "trim", tolerance: 0 }),
+  },
+  {
+    key: "stamp",
+    label: "Text Stamp",
+    desc: "Overlay crisp watermark or dimension badge ({width}x{height})",
+    group: "Output",
+    create: () => ({
+      op: "stamp",
+      text: "PROOF {width}x{height}",
+      anchor: "bottom-right",
+      color: "#ffffff",
+      opacity: 0.9,
+      scale: 2,
+    }),
+  },
+  {
+    key: "scale-3d",
+    label: "Scale 3D",
+    desc: "Uniformly multiply root 3D node scale",
+    group: "Geometry",
+    create: () => ({ op: "scale-3d", factor: 0.5 }),
+  },
+  {
+    key: "center-3d",
+    label: "Center & Ground 3D",
+    desc: "Center mesh at origin, ground Y=0, normalize 1m",
+    group: "Geometry",
+    create: () => ({ op: "center-3d", ground_y: true, normalize_unit: true }),
+  },
+  {
+    key: "decimate-3d",
+    label: "3D Optimize (Hullyeah)",
+    desc: "QEM mesh decimation, weld repair, UV pack & convex hulls",
+    group: "Geometry",
+    create: () => ({
+      op: "decimate-3d",
+      ratio: 0.5,
+      max_texture_size: 1024,
+      repair: true,
+      uv_pack: true,
+      convex_hulls: false,
+    }),
+  },
+  {
+    key: "strip-metadata",
+    label: "Strip Metadata",
+    desc: "Remove editor comments, EXIF, and glTF extras",
+    group: "Output",
+    create: () => ({ op: "strip-metadata" }),
+  },
+  {
+    key: "optimize",
+    label: "Optimize",
+    desc: "Compact SVG/Lottie and strip unused overhead",
+    group: "Output",
+    create: () => ({ op: "optimize" }),
+  },
+  {
+    key: "target-size",
+    label: "Target Size (Max KB)",
+    desc: "Auto-optimize quality/scale to stay strictly under a KB budget",
+    group: "Output",
+    create: () => ({ op: "target-size", max_kb: 150, min_quality: 40 }),
+  },
+  {
+    key: "tonemap",
+    label: "HDR Tonemap",
+    desc: "ACES Filmic, AgX, or Reinhard exposure curve for HDRIs & rasters",
+    group: "Color",
+    create: () => ({ op: "tonemap", mode: "aces", exposure: 0.4 }),
+  },
+  {
+    key: "normal-map",
+    label: "Normal Map (Sobel)",
+    desc: "Convert height/albedo into tangent-space PBR normal map",
+    group: "Color",
+    create: () => ({ op: "normal-map", strength: 2.5, invert_y: false }),
+  },
+  {
+    key: "channel-pack",
+    label: "Channel Pack (ORM)",
+    desc: "Pack Occlusion/Roughness/Metallic or Unity HDRP Mask channels",
+    group: "Color",
+    create: () => ({ op: "channel-pack", mode: "orm" }),
+  },
+  {
+    key: "tile-seamless",
+    label: "Tile Seamless",
+    desc: "Half-offset cosine cross-fade for seamless PBR textures",
+    group: "Geometry",
+    create: () => ({ op: "tile-seamless", blend_pct: 0.2 }),
+  },
+  {
+    key: "dither",
+    label: "Dither & Quantize",
+    desc: "Floyd-Steinberg, Bayer 4x4, Gameboy 4-shade, or 1-bit mono",
+    group: "Color",
+    create: () => ({ op: "dither", mode: "floyd-steinberg", colors: 4 }),
+  },
+  {
+    key: "pixelate",
+    label: "Pixelate",
+    desc: "Crisp retro mosaic block pixelation",
+    group: "Geometry",
+    create: () => ({ op: "pixelate", block_size: 8 }),
+  },
+  {
+    key: "halftone",
+    label: "Halftone Screen",
+    desc: "Print-inspired dot screen halftone rendering",
+    group: "Color",
+    create: () => ({ op: "halftone", cell_size: 8 }),
+  },
+  {
+    key: "qr-stamp",
+    label: "QR Stamp",
+    desc: "Embed deterministic high-contrast QR verification badge",
+    group: "Output",
+    create: () => ({ op: "qr-stamp", data: "https://export2.dev", anchor: "bottom-right", scale: 0.2 }),
+  },
+  {
+    key: "audio-normalize",
+    label: "Audio Normalize",
+    desc: "Peak-normalize WAV/AIFF/AU to a target dBFS ceiling",
+    group: "Audio",
+    create: () => ({ op: "audio-normalize", target_db: -1 }),
+  },
+  {
+    key: "audio-fade",
+    label: "Audio Fade In/Out",
+    desc: "Linear fade-in and fade-out ramps in seconds",
+    group: "Audio",
+    create: () => ({ op: "audio-fade", fade_in_secs: 0.08, fade_out_secs: 0.15 }),
+  },
+  {
+    key: "audio-trim",
+    label: "Audio Trim",
+    desc: "Slice audio start time and duration in seconds",
+    group: "Audio",
+    create: () => ({ op: "audio-trim", start_secs: 0, duration_secs: 0.5 }),
+  },
+  {
+    key: "audio-gain",
+    label: "Audio Gain",
+    desc: "Adjust audio loudness by +/- dB",
+    group: "Audio",
+    create: () => ({ op: "audio-gain", gain_db: 3 }),
+  },
+  {
+    key: "audio-speed",
+    label: "Audio Speed",
+    desc: "Resample playback tempo and pitch (0.25x to 4.0x)",
+    group: "Audio",
+    create: () => ({ op: "audio-speed", factor: 1.25 }),
+  },
+  {
+    key: "audio-reverse",
+    label: "Audio Reverse",
+    desc: "Reverse audio frames chronologically",
+    group: "Audio",
+    create: () => ({ op: "audio-reverse" }),
+  },
+  {
+    key: "audio-mono",
+    label: "Audio Mono Mixdown",
+    desc: "Downmix stereo or multichannel PCM to mono",
+    group: "Audio",
+    create: () => ({ op: "audio-mono" }),
+  },
+  {
+    key: "vision-cutout",
+    label: "Vision Subject Cutout",
+    desc: "Apple Vision neural foreground mask (fallback in WASM)",
+    group: "Apple ML",
+    create: () => ({ op: "vision-cutout" }),
+  },
+  {
+    key: "vision-redact",
+    label: "Vision Privacy Redact",
+    desc: "Apple Vision auto-blur for faces and OCR text lines",
+    group: "Apple ML",
+    create: () => ({ op: "vision-redact", faces: true, text: true, blur_radius: 14 }),
+  },
+  {
+    key: "vision-deskew",
+    label: "Vision Document Deskew",
+    desc: "Apple Vision document quadrilateral perspective correction",
+    group: "Apple ML",
+    create: () => ({ op: "vision-deskew" }),
+  },
+  {
+    key: "coreml",
+    label: "Core ML Model (ANE)",
+    desc: "Run any .mlpackage or .mlmodelc on Apple Neural Engine",
+    group: "Apple ML",
+    create: () => ({ op: "coreml", model: "RealESRGAN.mlpackage", compute: "ane" }),
+  },
+];
+
+const RECOLOR_PRESET_TILES: { name: string; to: string }[] = [
+  { name: "Cobalt", to: "#1d4ed8" },
+  { name: "Emerald", to: "#16a34a" },
+  { name: "Amber", to: "#d97706" },
+  { name: "Violet", to: "#7c3aed" },
+  { name: "Teal", to: "#0d9488" },
+  { name: "Noir", to: "#161614" },
+];
+
+const BUILTIN_RECIPES: SavedRecipePreset[] = [
+  {
+    id: "preset-rebrand",
+    name: "Rebrand SVG & Lottie",
+    description: "Strip hidden draft layers, swap signal red to brand cobalt, and compact output.",
+    builtin: true,
+    targetFormat: "svg",
+    quality: 90,
+    ops: [
+      { op: "strip-layers", target: { mode: "hidden" } },
+      { op: "recolor", from: "#ff0000", to: "#1d4ed8", tolerance: 0.28 },
+      { op: "optimize" },
+    ],
+  },
+  {
+    id: "preset-psd-webp",
+    name: "Clean PSD → WebP",
+    description: "Flatten hidden layers, trim borders, resize to 1200px wide, and export WebP.",
+    builtin: true,
+    targetFormat: "webp",
+    quality: 86,
+    ops: [
+      { op: "strip-layers", target: { mode: "hidden" } },
+      { op: "trim", tolerance: 0 },
+      { op: "resize", width: 1200, height: null, mode: "fit" },
+    ],
+  },
+  {
+    id: "preset-favicon",
+    name: "App Icon (ICO / ICNS)",
+    description: "Remove background, trim padding, fit to 256×256, and package icon container.",
+    builtin: true,
+    targetFormat: "icns",
+    quality: 95,
+    ops: [
+      { op: "remove-bg", tolerance: 0.16, feather: 0.06, background: null },
+      { op: "trim", tolerance: 0 },
+      { op: "resize", width: 256, height: 256, mode: "fit" },
+    ],
+  },
+  {
+    id: "preset-glb-obj",
+    name: "Optimize 3D GLB → OBJ",
+    description: "Detach helper rigs, strip idle clips, scale 0.5×, and export Wavefront OBJ.",
+    builtin: true,
+    targetFormat: "obj",
+    quality: 85,
+    ops: [
+      { op: "strip-layers", target: { mode: "matching", pattern: "*Helper*" } },
+      { op: "strip-animations" },
+      { op: "scale-3d", factor: 0.5 },
+      { op: "strip-metadata" },
+    ],
+  },
+  {
+    id: "pack-app-icons",
+    name: "App Store & macOS Icon Kit",
+    description: "Cut out background, trim & square-pad to 1024px, then fan out .icns + .ico + @2x PNG.",
+    builtin: true,
+    targetFormat: "icns",
+    quality: 95,
+    ops: [
+      { op: "remove-bg", tolerance: 0.16, feather: 0.06, background: null },
+      { op: "trim", tolerance: 0 },
+      { op: "pad", width: 1024, height: 1024, background: null, margin: 48 },
+    ],
+    fanout: [
+      { id: "pack-ico", label: "Favicon ICO", format: "ico", suffix: "-favicon", width: 256, quality: 95 },
+      { id: "pack-png2x", label: "App Icon PNG", format: "png", suffix: "@2x", width: 1024, quality: 95 },
+    ],
+  },
+  {
+    id: "pack-design-dark",
+    name: "Design System Dark Mode Pack",
+    description: "Strip hidden draft layers, atomically swap Light -> Dark tokens, and export SVG + @2x PNG.",
+    builtin: true,
+    targetFormat: "svg",
+    quality: 92,
+    ops: [
+      { op: "strip-layers", target: { mode: "hidden" } },
+      {
+        op: "recolor-map",
+        pairs: [
+          { from: "#ff0000", to: "#38bdf8" },
+          { from: "#111827", to: "#f8fafc" },
+        ],
+        tolerance: 0.3,
+      },
+      { op: "optimize" },
+    ],
+    fanout: [
+      { id: "pack-dark-png", label: "Retina PNG", format: "png", suffix: "-dark@2x", width: 1024, quality: 95 },
+    ],
+  },
+  {
+    id: "pack-3d-game-ucx",
+    name: "3D Game PBR + UCX Pack",
+    description: "Clean helper rigs, ground Y=0, Hullyeah 50% QEM + UV + UCX hulls -> GLB + USDA + Clay PNG.",
+    builtin: true,
+    targetFormat: "glb",
+    quality: 90,
+    ops: [
+      { op: "strip-layers", target: { mode: "matching", pattern: "*Helper*" } },
+      { op: "strip-animations" },
+      { op: "center-3d", ground_y: true, normalize_unit: true },
+      { op: "decimate-3d", ratio: 0.5, max_texture_size: 1024, repair: true, uv_pack: true, convex_hulls: true },
+    ],
+    fanout: [
+      { id: "pack-usda", label: "OpenUSD Scene", format: "usda", suffix: "-game", quality: 90 },
+      { id: "pack-clay", label: "4-View Clay", format: "png", suffix: "-turntable", width: 1024, quality: 92 },
+    ],
+  },
+  {
+    id: "pack-social-launch",
+    name: "Social & OG Launch Kit",
+    description: "Kodak 2383 film LUT, 1:1 saliency smart-crop under 150 KB WebP + 1200px OG JPEG.",
+    builtin: true,
+    targetFormat: "webp",
+    quality: 88,
+    ops: [
+      { op: "lut-3d", preset: "kodak-2383", cube_data: null, intensity: 0.85 },
+      { op: "aspect-frame", ratio_w: 1, ratio_h: 1, width: 1024, mode: "smart-crop", background: null },
+      { op: "target-size", max_kb: 150, min_quality: 35 },
+    ],
+    fanout: [
+      { id: "pack-og-jpg", label: "OG Card JPEG", format: "jpeg", suffix: "-og", width: 1200, quality: 86 },
+    ],
+  },
+];
+
+const SAVED_RECIPES_KEY = "export2.savedRecipes";
+
+function loadSavedRecipes(): SavedRecipePreset[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_RECIPES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedRecipePreset[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+const MCP_CONFIG_SNIPPET = JSON.stringify(
+  {
+    mcpServers: {
+      export2: {
+        command: "export2",
+        args: ["mcp"],
+      },
+    },
+  },
+  null,
+  2,
+);
+
+const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
+  vector: ["strip-layers", "recolor", "duotone", "optimize"],
+  design: ["strip-layers", "remove-bg", "adjust-color", "aspect-frame"],
+  raster: ["tonemap", "normal-map", "dither", "halftone"],
+  animation: ["strip-layers", "recolor", "duotone", "optimize"],
+  model3d: ["decimate-3d", "recolor", "center-3d", "scale-3d"],
+  font: ["recolor", "invert", "grayscale", "scale-3d"],
+  audio: ["audio-normalize", "audio-fade", "audio-speed", "audio-reverse"],
+  palette: ["recolor", "invert", "grayscale", "optimize"],
+};
+
+const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
+  { label: "@2x WebP", format: "webp", suffix: "@2x", width: 1024, quality: 86 },
+  { label: "512px Thumb", format: "png", suffix: "-thumb", width: 512 },
+  { label: "Favicon ICO", format: "ico", suffix: "-favicon", width: 256 },
+  { label: "macOS ICNS", format: "icns", suffix: "-app", width: 512 },
+  { label: "Traced SVG", format: "svg", suffix: "-vector" },
+];
+
+const DEFAULT_WHEN_TRIGGERS: WhenTriggers = {
+  hasHiddenLayers: false,
+  minWidth: null,
+  hasAnimations: false,
+  containsColor: null,
+};
+
+function opLabel(kind: Operation["op"]): string {
+  return OP_CATALOG.find((c) => c.key === kind)?.label ?? kind;
+}
+
+function OpIcon({ kind }: { kind: Operation["op"] }) {
+  switch (kind) {
+    case "strip-layers":
+      return <LayersIcon size={14} />;
+    case "flatten":
+      return <FlattenIcon size={14} />;
+    case "recolor":
+    case "recolor-map":
+      return <ColorWheelsIcon size={14} />;
+    case "grayscale":
+    case "invert":
+    case "adjust-color":
+    case "duotone":
+    case "lut-3d":
+    case "tonemap":
+    case "normal-map":
+    case "channel-pack":
+    case "dither":
+    case "halftone":
+      return <SwatchIcon size={14} />;
+    case "resize":
+    case "pad":
+    case "aspect-frame":
+      return <ResizeIcon size={14} />;
+    case "trim":
+      return <TrimIcon size={14} />;
+    case "scale-3d":
+    case "center-3d":
+    case "decimate-3d":
+      return <CubeIcon size={14} />;
+    case "strip-animations":
+      return <FilmIcon size={14} />;
+    default:
+      return <SparklesIcon size={14} />;
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const idx = result.indexOf(",");
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function makeStep(op: Operation): PipelineStep {
+  return {
+    id: `${op.op}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    enabled: true,
+    op,
+  };
+}
+
+export function App() {
+  const sampleAssets = useMemo(() => getSampleAssets(), []);
+  const toast = useToastQueue();
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [iconVariant, setIconVariant] = useState<StudioIconVariant>("rounded");
+  const [view, setView] = useState<ActiveView>("workbench");
+  const [instantTab, setInstantTab] = useState(false);
+  const [previewLayout, setPreviewLayout] = useState<PreviewLayout>("split");
+  const [backdrop, setBackdrop] = useState<CanvasBackdrop>("checker");
+  const [assets, setAssets] = useState<QueuedAsset[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [rules, setRules] = useState<WorkbenchRule[]>([
+    {
+      id: "rule-1",
+      name: "Rule 1",
+      formats: [],
+      when: DEFAULT_WHEN_TRIGGERS,
+      steps: [
+        { id: "init-1", enabled: true, op: { op: "strip-layers", target: { mode: "hidden" } } },
+        { id: "init-2", enabled: true, op: { op: "recolor", from: "#ff0000", to: "#1d4ed8", tolerance: 0.28 } },
+      ],
+      targetFormat: null,
+      quality: 88,
+      fanout: [],
+    },
+  ]);
+  const [activeRuleId, setActiveRuleId] = useState<string>("rule-1");
+
+  const activeRule = useMemo(
+    () => rules.find((r) => r.id === activeRuleId) ?? rules[0],
+    [rules, activeRuleId],
+  );
+
+  const patchActiveRule = useCallback(
+    (updater: (rule: WorkbenchRule) => WorkbenchRule) => {
+      setRules((prev) =>
+        prev.map((r) => (r.id === activeRule.id ? updater(r) : r)),
+      );
+    },
+    [activeRule.id],
+  );
+
+  const steps = activeRule.steps;
+  const targetFormat = activeRule.targetFormat;
+  const quality = activeRule.quality;
+  const whenTriggers = activeRule.when;
+  const fanoutBranches = activeRule.fanout;
+
+  const setSteps = useCallback(
+    (next: PipelineStep[] | ((prev: PipelineStep[]) => PipelineStep[])) => {
+      patchActiveRule((r) => ({
+        ...r,
+        steps: typeof next === "function" ? next(r.steps) : next,
+      }));
+    },
+    [patchActiveRule],
+  );
+  const setTargetFormat = useCallback(
+    (fmt: Format | null) => patchActiveRule((r) => ({ ...r, targetFormat: fmt })),
+    [patchActiveRule],
+  );
+  const setQuality = useCallback(
+    (q: number) => patchActiveRule((r) => ({ ...r, quality: q })),
+    [patchActiveRule],
+  );
+  const setWhenTriggers = useCallback(
+    (next: WhenTriggers | ((prev: WhenTriggers) => WhenTriggers)) => {
+      patchActiveRule((r) => ({
+        ...r,
+        when: typeof next === "function" ? next(r.when) : next,
+      }));
+    },
+    [patchActiveRule],
+  );
+  const setFanoutBranches = useCallback(
+    (next: FanoutBranch[] | ((prev: FanoutBranch[]) => FanoutBranch[])) => {
+      patchActiveRule((r) => ({
+        ...r,
+        fanout: typeof next === "function" ? next(r.fanout) : next,
+      }));
+    },
+    [patchActiveRule],
+  );
+
+  const addNewRule = () => {
+    const idx = rules.length + 1;
+    const id = `rule-${Date.now()}`;
+    const created: WorkbenchRule = {
+      id,
+      name: `Rule ${idx}`,
+      formats: selected ? [selected.inspection.format] : [],
+      when: DEFAULT_WHEN_TRIGGERS,
+      steps: [],
+      targetFormat: null,
+      quality: 88,
+      fanout: [],
+    };
+    setRules((prev) => [...prev, created]);
+    setActiveRuleId(id);
+    toast.push(`Added ${created.name} to IFTTT Recipe`, { tone: "ok" });
+  };
+
+  const deleteActiveRule = () => {
+    if (rules.length <= 1) return;
+    const remaining = rules.filter((r) => r.id !== activeRule.id);
+    setRules(remaining);
+    setActiveRuleId(remaining[0].id);
+    toast.push(`Removed ${activeRule.name}`);
+  };
+
+  const [undoStack, setUndoStack] = useState<PipelineStep[][]>([]);
+  const [pickingColor, setPickingColor] = useState<{
+    stepId: string;
+    field: "from" | "to";
+  } | null>(null);
+  const [preview, setPreview] = useState<PreviewResponse | null>(null);
+  const [diffMode, setDiffMode] = useState<"pipeline" | "two-files">("pipeline");
+  const [diffFileAId, setDiffFileAId] = useState<string>("");
+  const [diffFileBId, setDiffFileBId] = useState<string>("");
+  const [diffResult, setDiffResult] = useState<DiffResponse | null>(null);
+  const [diffBusy, setDiffBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [savedRecipes, setSavedRecipes] = useState<SavedRecipePreset[]>(() => loadSavedRecipes());
+  const [newRecipeName, setNewRecipeName] = useState("");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [matrixOpen, setMatrixOpen] = useState(false);
+  const [batchMatrixOpen, setBatchMatrixOpen] = useState(false);
+  const [recipeVars, setRecipeVars] = useState<{ key: string; value: string }[]>([
+    { key: "brand", value: "#2563eb" },
+    { key: "width", value: "1024" },
+  ]);
+  const [automationOpen, setAutomationOpen] = useState(false);
+  const [formatQuery, setFormatQuery] = useState("");
+  const [pipelineView, setPipelineView] = useState<"list" | "graph">("list");
+  const [soloStepIndex, setSoloStepIndex] = useState<number | null>(null);
+  const [exportHistory, setExportHistory] = useState<ExportHistoryEntry[]>([]);
+
+  const [watchDir, setWatchDir] = useState<string>("");
+  const [outputDir, setOutputDir] = useState<string>("");
+  const [watchMeta, setWatchMeta] = useState<{
+    source: "manual" | "tauri" | "fs-access" | "webkitdirectory";
+    fileCount?: number;
+    handle?: FileSystemDirectoryHandle;
+  }>({ source: "manual" });
+  const [outputMeta, setOutputMeta] = useState<{
+    source: "manual" | "tauri" | "fs-access" | "webkitdirectory";
+    handle?: FileSystemDirectoryHandle;
+  }>({ source: "manual" });
+  const [watchStatus, setWatchStatus] = useState<WatchStatus>({
+    running: false,
+    watchDir: null,
+    outputDir: null,
+  });
+  const [watchLog, setWatchLog] = useState<WatchLogEntry[]>([]);
+  const [watchBindings, setWatchBindings] = useState<WatchRuleBinding[]>([]);
+  const seenBrowserFilesRef = useRef<Map<string, number>>(new Map());
+  const hydratedHashRef = useRef(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const activeOps = useMemo(
+    () => steps.filter((s) => s.enabled).map((s) => s.op),
+    [steps],
+  );
+
+  // Reset solo step inspection whenever rule switches or step list shrinks past solo index
+  useEffect(() => {
+    setSoloStepIndex((cur) => (cur !== null && cur >= steps.length ? null : cur));
+  }, [steps.length, activeRuleId]);
+
+  const previewOps = useMemo(() => {
+    const slice = soloStepIndex !== null ? steps.slice(0, soloStepIndex + 1) : steps;
+    return slice.filter((s) => s.enabled).map((s) => s.op);
+  }, [steps, soloStepIndex]);
+
+  const scale3dFactor = useMemo(() => {
+    let f = 1;
+    for (const op of activeOps) {
+      if (op.op === "scale-3d") f *= op.factor;
+    }
+    return f;
+  }, [activeOps]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  // Hydrate shared recipe from URL hash (#recipe=<base64url>) on mount
+  useEffect(() => {
+    if (hydratedHashRef.current) return;
+    const decoded = decodeRecipeShareHash(window.location.hash);
+    if (!decoded) return;
+    hydratedHashRef.current = true;
+    setSteps(decoded.ops.map((op) => makeStep(op)));
+    if (decoded.targetFormat) setTargetFormat(decoded.targetFormat);
+    if (typeof decoded.quality === "number") setQuality(decoded.quality);
+    if (decoded.when) setWhenTriggers({ ...DEFAULT_WHEN_TRIGGERS, ...decoded.when });
+    if (Array.isArray(decoded.fanout)) setFanoutBranches(decoded.fanout);
+    toast.push(`Loaded shared recipe (${decoded.ops.length} ops) from URL`, { tone: "ok" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!pickingColor) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPickingColor(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pickingColor]);
+
+  // Keyboard shortcuts: Cmd/Ctrl+K (command palette), Cmd/Ctrl+1..6 (instant switch) & Cmd/Ctrl+Z (undo)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      if (e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+        return;
+      }
+      const map: Record<string, ActiveView> = {
+        "1": "workbench",
+        "2": "combine",
+        "3": "audit",
+        "4": "watch",
+        "5": "recipe",
+        "6": "design-system",
+      };
+      if (map[e.key]) {
+        e.preventDefault();
+        setInstantTab(true);
+        setView(map[e.key]);
+      } else if (e.key.toLowerCase() === "z" && !e.shiftKey) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          const prev = undoStack[undoStack.length - 1];
+          setUndoStack((s) => s.slice(0, -1));
+          setSteps(prev);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undoStack]);
+
+  useEffect(() => {
+    let cleanup = () => {};
+    void subscribeWatchEvents((entry) => {
+      setWatchLog((prev) => [entry, ...prev].slice(0, 100));
+    }).then((unlisten) => {
+      cleanup = unlisten;
+    });
+    return () => cleanup();
+  }, []);
+
+  const selected = useMemo(
+    () => assets.find((a) => a.id === selectedId) ?? null,
+    [assets, selectedId],
+  );
+
+  const effectiveTarget: Format = useMemo(() => {
+    if (!selected) return "png";
+    const valid = selected.inspection.export_targets;
+    if (targetFormat && valid.includes(targetFormat)) return targetFormat;
+    return valid[0] ?? selected.inspection.format;
+  }, [selected, targetFormat]);
+
+  // Live browser directory polling when watching via File System Access API
+  useEffect(() => {
+    if (isTauriRuntime() || !watchStatus.running || !watchMeta.handle) return;
+    let cancelled = false;
+    const inputHandle = watchMeta.handle;
+    const outHandle = outputMeta.handle;
+    const supportedRx = /\.(png|jpe?g|webp|gif|psd|svg|json|glb|gltf)$/i;
+
+    const scanOnce = async () => {
+      try {
+        const iter = (
+          inputHandle as unknown as {
+            values: () => AsyncIterable<FileSystemHandle>;
+          }
+        ).values();
+        for await (const entry of iter) {
+          if (cancelled) return;
+          if (entry.kind !== "file" || !supportedRx.test(entry.name)) continue;
+          const file = await (entry as FileSystemFileHandle).getFile();
+          const prevMtime = seenBrowserFilesRef.current.get(file.name);
+          if (prevMtime === file.lastModified) continue;
+          seenBrowserFilesRef.current.set(file.name, file.lastModified);
+
+          try {
+            const b64 = await readFileAsBase64(file);
+            const res = await previewPipeline({
+              bytesBase64: b64,
+              fileName: file.name,
+              ops: activeOps,
+              targetFormat: effectiveTarget,
+              quality,
+            });
+            let writtenName: string | null = null;
+            if (outHandle && (res.afterDataUrl || res.afterTextSnippet)) {
+              const stem = file.name.replace(/\.[^.]+$/, "");
+              const ext =
+                res.outputFormat === "jpeg"
+                  ? "jpg"
+                  : res.outputFormat === "lottie"
+                    ? "json"
+                    : res.outputFormat;
+              writtenName = `${stem}.${ext}`;
+              const outFile = await outHandle.getFileHandle(writtenName, {
+                create: true,
+              });
+              const writable = await outFile.createWritable();
+              if (res.afterDataUrl) {
+                const blob = await (await fetch(res.afterDataUrl)).blob();
+                await writable.write(blob);
+              } else if (res.afterTextSnippet) {
+                await writable.write(res.afterTextSnippet);
+              }
+              await writable.close();
+            }
+            if (!cancelled) {
+              setWatchLog((prev) =>
+                [
+                  {
+                    id: `${file.name}-${Date.now()}`,
+                    timestamp: new Date().toLocaleTimeString(),
+                    status: "ok" as const,
+                    input: file.name,
+                    output: writtenName,
+                    detail: writtenName
+                      ? `Exported ${res.outputFormat.toUpperCase()} (${formatBytes(res.after.byte_size)}) to ${outputDir}`
+                      : `Processed ${res.outputFormat.toUpperCase()} (${formatBytes(res.after.byte_size)})`,
+                    elapsedMs: res.elapsedMs,
+                  },
+                  ...prev,
+                ].slice(0, 100),
+              );
+            }
+          } catch (err) {
+            if (!cancelled) {
+              setWatchLog((prev) =>
+                [
+                  {
+                    id: `${file.name}-${Date.now()}`,
+                    timestamp: new Date().toLocaleTimeString(),
+                    status: "error" as const,
+                    input: file.name,
+                    output: null,
+                    detail: err instanceof Error ? err.message : String(err),
+                    elapsedMs: null,
+                  },
+                  ...prev,
+                ].slice(0, 100),
+              );
+            }
+          }
+        }
+      } catch {
+        // Ignore transient directory read errors
+      }
+    };
+
+    void scanOnce();
+    const timer = window.setInterval(() => void scanOnce(), 1800);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [watchStatus.running, watchMeta.handle, outputMeta.handle, outputDir, activeOps, effectiveTarget, quality]);
+
+  useEffect(() => {
+    if (!selected) {
+      setPreview(null);
+      return;
+    }
+    let cancelled = false;
+    setBusy(true);
+    setError(null);
+
+    void previewPipeline({
+      bytesBase64: selected.bytesBase64,
+      filePath: selected.filePath,
+      fileName: selected.name,
+      ops: previewOps,
+      targetFormat: effectiveTarget,
+      quality,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setPreview(res);
+          setBusy(false);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : String(err));
+          setBusy(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, previewOps, effectiveTarget, quality]);
+
+  useEffect(() => {
+    if (previewLayout !== "diff") return;
+    let beforeB64: string | undefined;
+    let afterB64: string | undefined;
+    let beforeName: string | undefined;
+    let afterName: string | undefined;
+
+    if (diffMode === "two-files") {
+      const fileA = assets.find((a) => a.id === diffFileAId) ?? selected ?? assets[0];
+      const fileB =
+        assets.find((a) => a.id === diffFileBId) ??
+        assets.find((a) => a.id !== fileA?.id) ??
+        fileA;
+      beforeB64 = fileA?.bytesBase64;
+      afterB64 = fileB?.bytesBase64;
+      beforeName = fileA?.name;
+      afterName = fileB?.name;
+    } else {
+      beforeB64 = selected?.bytesBase64;
+      afterB64 = preview?.outputBase64 ?? undefined;
+      beforeName = selected?.name;
+      afterName = preview
+        ? `${(selected?.name ?? "out").replace(/\.[^.]+$/, "")}.${preview.outputFormat}`
+        : undefined;
+    }
+
+    if (!beforeB64 || !afterB64) return;
+    let cancelled = false;
+    setDiffBusy(true);
+    void diffAssets({
+      beforeBase64: beforeB64,
+      afterBase64: afterB64,
+      beforeName,
+      afterName,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setDiffResult(res);
+          setDiffBusy(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDiffResult(null);
+          setDiffBusy(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewLayout, diffMode, diffFileAId, diffFileBId, assets, selected, preview]);
+
+  const handleApplyFixedAssets = useCallback(
+    async (updates: { name: string; fixedBase64: string }[]) => {
+      const updatedMap = new Map<string, { bytesBase64: string; inspection: QueuedAsset["inspection"]; previewDataUrl: string | null }>();
+      for (const u of updates) {
+        try {
+          const inspected = await inspectAsset({ bytesBase64: u.fixedBase64, fileName: u.name });
+          updatedMap.set(u.name, {
+            bytesBase64: u.fixedBase64,
+            inspection: inspected.inspection,
+            previewDataUrl: inspected.previewDataUrl,
+          });
+        } catch {
+          // keep original if re-inspect fails
+        }
+      }
+      if (updatedMap.size > 0) {
+        setAssets((prev) =>
+          prev.map((a) => {
+            const hit = updatedMap.get(a.name);
+            return hit ? { ...a, ...hit, lastExportSummary: "Auto-fixed" } : a;
+          }),
+        );
+      }
+    },
+    [],
+  );
+
+  const loadAllSamples = useCallback(async () => {
+    setError(null);
+    const loaded: QueuedAsset[] = [];
+    for (const sample of sampleAssets) {
+      if (assets.some((a) => a.name === sample.name)) continue;
+      try {
+        const inspected = await inspectAsset({
+          bytesBase64: sample.bytesBase64,
+          fileName: sample.name,
+        });
+        loaded.push({
+          id: `${sample.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          name: sample.name,
+          bytesBase64: sample.bytesBase64,
+          inspection: inspected.inspection,
+          previewDataUrl: inspected.previewDataUrl,
+        });
+      } catch {
+        // skip individual fixture error
+      }
+    }
+    if (loaded.length > 0) {
+      setAssets((prev) => [...loaded, ...prev]);
+      if (!selectedId) setSelectedId(loaded[0].id);
+      toast.push(`Loaded ${loaded.length} built-in fixtures`, { tone: "ok" });
+    }
+  }, [sampleAssets, assets, selectedId, toast]);
+
+  const commitSteps = (updater: (prev: PipelineStep[]) => PipelineStep[]) => {
+    setSteps((prev) => {
+      setUndoStack((u) => [...u.slice(-19), prev]);
+      return updater(prev);
+    });
+  };
+
+  const addOp = (op: Operation) => {
+    commitSteps((prev) => [...prev, makeStep(op)]);
+  };
+
+  const removeStep = (id: string) => {
+    const snapshot = steps;
+    const target = steps.find((s) => s.id === id);
+    commitSteps((prev) => prev.filter((s) => s.id !== id));
+    if (target) {
+      toast.push(`Removed ${opLabel(target.op.op)}`, {
+        actionLabel: "Undo",
+        onAction: () => setSteps(snapshot),
+      });
+    }
+  };
+
+  const toggleStep = (id: string) => {
+    commitSteps((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)),
+    );
+  };
+
+  const moveStep = (index: number, delta: -1 | 1) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= steps.length) return;
+    commitSteps((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(targetIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const updateStepOp = (id: string, next: Operation) => {
+    setSteps((prev) => prev.map((s) => (s.id === id ? { ...s, op: next } : s)));
+  };
+
+  const clearSteps = () => {
+    if (steps.length === 0) return;
+    const snapshot = steps;
+    commitSteps(() => []);
+    toast.push(`Cleared ${snapshot.length} operations`, {
+      actionLabel: "Undo",
+      onAction: () => setSteps(snapshot),
+    });
+  };
+
+  const sampleColorFromBeforeImage = (e: React.MouseEvent<HTMLImageElement>) => {
+    if (!pickingColor) return;
+    const img = e.currentTarget;
+    const rect = img.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || img.naturalWidth === 0) return;
+
+    const scale = Math.min(rect.width / img.naturalWidth, rect.height / img.naturalHeight);
+    const drawW = img.naturalWidth * scale;
+    const drawH = img.naturalHeight * scale;
+    const offX = (rect.width - drawW) / 2;
+    const offY = (rect.height - drawH) / 2;
+    const pxX = Math.floor(((e.clientX - rect.left - offX) / drawW) * img.naturalWidth);
+    const pxY = Math.floor(((e.clientY - rect.top - offY) / drawH) * img.naturalHeight);
+    if (pxX < 0 || pxY < 0 || pxX >= img.naturalWidth || pxY >= img.naturalHeight) return;
+
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(pxX, pxY, 1, 1).data;
+      if (data[3] < 10) {
+        toast.push("Transparent pixel: click a colored region");
+        return;
+      }
+      const hex = `#${[data[0], data[1], data[2]]
+        .map((v) => v.toString(16).padStart(2, "0"))
+        .join("")}`;
+      const target = steps.find((s) => s.id === pickingColor.stepId);
+      if (target && target.op.op === "recolor") {
+        updateStepOp(target.id, {
+          ...target.op,
+          [pickingColor.field]: hex,
+        });
+      }
+      setPickingColor(null);
+      toast.push(`Picked ${hex} from canvas`, { tone: "ok" });
+    } catch {
+      setPickingColor(null);
+    }
+  };
+
+  const loadSample = useCallback(async (sample: SampleAsset) => {
+    setError(null);
+    try {
+      const inspected = await inspectAsset({
+        bytesBase64: sample.bytesBase64,
+        fileName: sample.name,
+      });
+      const item: QueuedAsset = {
+        id: `${sample.id}-${Date.now()}`,
+        name: sample.name,
+        bytesBase64: sample.bytesBase64,
+        inspection: inspected.inspection,
+        previewDataUrl: inspected.previewDataUrl,
+      };
+      setAssets((prev) => [item, ...prev]);
+      setSelectedId(item.id);
+      const validTargets = inspected.inspection.export_targets;
+      patchActiveRule((r) => ({
+        ...r,
+        targetFormat:
+          r.targetFormat && validTargets.includes(r.targetFormat)
+            ? r.targetFormat
+            : (validTargets[0] ?? null),
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const ingestBrowserFiles = useCallback(async (files: FileList | File[]) => {
+    setError(null);
+    const added: QueuedAsset[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const b64 = await readFileAsBase64(file);
+        const inspected = await inspectAsset({ bytesBase64: b64, fileName: file.name });
+        added.push({
+          id: `${file.name}-${Date.now()}-${Math.random()}`,
+          name: file.name,
+          bytesBase64: b64,
+          inspection: inspected.inspection,
+          previewDataUrl: inspected.previewDataUrl,
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (added.length > 0) {
+      setAssets((prev) => [...added, ...prev]);
+      setSelectedId(added[0].id);
+      const validTargets = added[0].inspection.export_targets;
+      patchActiveRule((r) => ({
+        ...r,
+        targetFormat:
+          r.targetFormat && validTargets.includes(r.targetFormat)
+            ? r.targetFormat
+            : (validTargets[0] ?? null),
+      }));
+    }
+  }, []);
+
+  const removeAsset = (id: string) => {
+    setAssets((prev) => {
+      const next = prev.filter((a) => a.id !== id);
+      if (selectedId === id) setSelectedId(next[0]?.id ?? null);
+      return next;
+    });
+  };
+
+  const handleAddFilesClick = async () => {
+    if (isTauriRuntime()) {
+      const paths = await pickFiles();
+      if (paths.length === 0) return;
+      const added: QueuedAsset[] = [];
+      for (const filePath of paths) {
+        try {
+          const name = filePath.split(/[\\/]/).pop() ?? filePath;
+          const inspected = await inspectAsset({ filePath, fileName: name });
+          added.push({
+            id: `${filePath}-${Date.now()}`,
+            name,
+            filePath,
+            inspection: inspected.inspection,
+            previewDataUrl: inspected.previewDataUrl,
+          });
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }
+      if (added.length > 0) {
+        setAssets((prev) => [...added, ...prev]);
+        setSelectedId(added[0].id);
+        setTargetFormat(added[0].inspection.export_targets[0] ?? null);
+      }
+    } else {
+      fileInputRef.current?.click();
+    }
+  };
+
+  const extractOutputBase64 = (res: PreviewResponse): string | null => {
+    if (res.outputBase64) return res.outputBase64;
+    if (res.afterDataUrl && res.afterDataUrl.includes(";base64,")) {
+      return res.afterDataUrl.split(";base64,")[1] ?? null;
+    }
+    if (res.afterTextSnippet != null) {
+      const bytes = new TextEncoder().encode(res.afterTextSnippet);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+    return null;
+  };
+
+  const recordHistory = (entry: Omit<ExportHistoryEntry, "id" | "timestamp">) => {
+    setExportHistory((prev) =>
+      [
+        {
+          ...entry,
+          id: `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: new Date().toLocaleTimeString(),
+        },
+        ...prev,
+      ].slice(0, 20),
+    );
+  };
+
+  const handleExportSelected = async () => {
+    if (!selected) return;
+    if (isTauriRuntime() && selected.filePath) {
+      const dest = await pickFolder("Select export destination folder");
+      if (!dest) return;
+      try {
+        const res = await exportSingleFile({
+          filePath: selected.filePath,
+          outputDir: dest,
+          ops: activeOps,
+          spec: { format: effectiveTarget, quality },
+        });
+        setAssets((prev) =>
+          prev.map((a) =>
+            a.id === selected.id
+              ? { ...a, lastExportSummary: `${effectiveTarget.toUpperCase()} · ${formatBytes(res.output_bytes)}` }
+              : a,
+          ),
+        );
+        toast.push(`Exported ${formatBytes(res.output_bytes)} in ${res.elapsed_ms} ms`, {
+          tone: "ok",
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(msg);
+        toast.push(msg, { tone: "error" });
+      }
+      return;
+    }
+
+    // Browser mode: single download or structured .zip bundle (with SHA-256 receipt) when fan-out is configured
+    const res =
+      soloStepIndex === null && preview
+        ? preview
+        : await previewPipeline({
+            bytesBase64: selected.bytesBase64,
+            fileName: selected.name,
+            ops: activeOps,
+            targetFormat: effectiveTarget,
+            quality,
+          });
+    const stem = selected.name.replace(/\.[^.]+$/, "");
+    const primaryExt = effectiveTarget === "jpeg" ? "jpg" : effectiveTarget === "lottie" ? "json" : effectiveTarget;
+
+    if (fanoutBranches.length > 0) {
+      const bundleItems: { path: string; bytesBase64: string; inputBytes: number; format: string }[] = [];
+      const primaryB64 = extractOutputBase64(res);
+      if (primaryB64) {
+        bundleItems.push({
+          path: `${stem}.${primaryExt}`,
+          bytesBase64: primaryB64,
+          inputBytes: selected.inspection.byte_size,
+          format: effectiveTarget,
+        });
+      }
+      for (const branch of fanoutBranches) {
+        const branchOps: Operation[] = branch.width
+          ? [...activeOps, { op: "resize", width: branch.width, height: null, mode: "fit" }]
+          : activeOps;
+        const bRes = await previewPipeline({
+          bytesBase64: selected.bytesBase64,
+          fileName: selected.name,
+          ops: branchOps,
+          targetFormat: branch.format,
+          quality: branch.quality ?? quality,
+        });
+        const b64 = extractOutputBase64(bRes);
+        if (b64) {
+          const bExt = branch.format === "jpeg" ? "jpg" : branch.format === "lottie" ? "json" : branch.format;
+          bundleItems.push({
+            path: `${stem}${branch.suffix}.${bExt}`,
+            bytesBase64: b64,
+            inputBytes: selected.inspection.byte_size,
+            format: branch.format,
+          });
+        }
+      }
+
+      const zipped = await bundleOutputsZip(bundleItems);
+      const zipName = `${stem}-bundle`;
+      triggerBrowserDownload(zipName, "zip", null, null, zipped.zipBase64);
+      recordHistory({
+        label: `${selected.name} (${bundleItems.length} outputs + receipt)`,
+        kind: "zip",
+        fileName: `${zipName}.zip`,
+        format: "zip",
+        inputBytes: zipped.receipt.total_input_bytes,
+        outputBytes: zipped.zipBytes,
+        zipBase64: zipped.zipBase64,
+        receipt: zipped.receipt,
+      });
+      setAssets((prev) =>
+        prev.map((a) =>
+          a.id === selected.id
+            ? {
+                ...a,
+                lastExportSummary: `ZIP (${bundleItems.length} files) · ${formatBytes(zipped.zipBytes)}`,
+              }
+            : a,
+        ),
+      );
+      toast.push(
+        `Packed ${bundleItems.length} fan-out files + SHA-256 receipt into ${zipName}.zip (${formatBytes(zipped.zipBytes)})`,
+        { tone: "ok" },
+      );
+      return;
+    }
+
+    triggerBrowserDownload(
+      selected.name,
+      effectiveTarget,
+      res.afterDataUrl,
+      res.afterTextSnippet,
+      res.outputBase64,
+    );
+    recordHistory({
+      label: `${selected.name} -> ${effectiveTarget.toUpperCase()}`,
+      kind: "single",
+      fileName: `${stem}.${primaryExt}`,
+      format: effectiveTarget,
+      inputBytes: res.before.byte_size,
+      outputBytes: res.after.byte_size,
+      dataUrl: res.afterDataUrl,
+      rawBase64: res.outputBase64,
+      textSnippet: res.afterTextSnippet,
+    });
+    setAssets((prev) =>
+      prev.map((a) =>
+        a.id === selected.id
+          ? {
+              ...a,
+              lastExportSummary: `${effectiveTarget.toUpperCase()} · ${formatBytes(res.after.byte_size)}`,
+            }
+          : a,
+      ),
+    );
+    toast.push(
+      `Downloaded ${stem}.${primaryExt} (${formatBytes(res.after.byte_size)})`,
+      { tone: "ok" },
+    );
+  };
+
+  const handleExportAll = async () => {
+    if (assets.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    setError(null);
+    try {
+      if (isTauriRuntime()) {
+        const dest = await pickFolder("Select batch export destination folder");
+        if (!dest) {
+          setBatchBusy(false);
+          return;
+        }
+        const outcomes = await exportBatchFiles({
+          items: assets.map((a) => ({
+            id: a.id,
+            fileName: a.name,
+            filePath: a.filePath,
+            bytesBase64: a.bytesBase64,
+            targetFormat:
+              targetFormat && a.inspection.export_targets.includes(targetFormat)
+                ? targetFormat
+                : a.inspection.export_targets[0] ?? a.inspection.format,
+          })),
+          outputDir: dest,
+          ops: activeOps,
+          quality,
+        });
+        const okCount = outcomes.filter((o) => !o.error).length;
+        setAssets((prev) =>
+          prev.map((a) => {
+            const hit = outcomes.find((o) => o.id === a.id);
+            if (!hit) return a;
+            return {
+              ...a,
+              lastExportSummary: hit.error
+                ? "Error"
+                : `✓ ${formatBytes(hit.outputBytes)}`,
+            };
+          }),
+        );
+        toast.push(`Batch exported ${okCount}/${outcomes.length} assets in parallel`, {
+          tone: okCount === outcomes.length ? "ok" : "error",
+        });
+      } else {
+        const bundleItems: { path: string; bytesBase64: string; inputBytes: number; format: string }[] = [];
+        const results = await Promise.all(
+          assets.map(async (asset) => {
+            const matched = rules.length > 1 ? matchRuleForAsset(asset, rules) ?? activeRule : activeRule;
+            const ruleOps = matched.steps.filter((s) => s.enabled).map((s) => s.op);
+            const fmt =
+              matched.targetFormat && asset.inspection.export_targets.includes(matched.targetFormat)
+                ? matched.targetFormat
+                : asset.inspection.export_targets[0] ?? asset.inspection.format;
+            const res = await previewPipeline({
+              bytesBase64: asset.bytesBase64,
+              fileName: asset.name,
+              ops: ruleOps,
+              targetFormat: fmt,
+              quality: matched.quality,
+            });
+            const stem = asset.name.replace(/\.[^.]+$/, "");
+            const ext = fmt === "jpeg" ? "jpg" : fmt === "lottie" ? "json" : fmt;
+            const primaryB64 = extractOutputBase64(res);
+            if (primaryB64) {
+              bundleItems.push({
+                path: `${stem}.${ext}`,
+                bytesBase64: primaryB64,
+                inputBytes: asset.inspection.byte_size,
+                format: fmt,
+              });
+            }
+            for (const branch of matched.fanout) {
+              const branchOps: Operation[] = branch.width
+                ? [...ruleOps, { op: "resize", width: branch.width, height: null, mode: "fit" }]
+                : ruleOps;
+              const bRes = await previewPipeline({
+                bytesBase64: asset.bytesBase64,
+                fileName: asset.name,
+                ops: branchOps,
+                targetFormat: branch.format,
+                quality: branch.quality ?? matched.quality,
+              });
+              const bB64 = extractOutputBase64(bRes);
+              if (bB64) {
+                const bExt = branch.format === "jpeg" ? "jpg" : branch.format === "lottie" ? "json" : branch.format;
+                bundleItems.push({
+                  path: `${stem}${branch.suffix}.${bExt}`,
+                  bytesBase64: bB64,
+                  inputBytes: asset.inspection.byte_size,
+                  format: branch.format,
+                });
+              }
+            }
+            return { id: asset.id, fmt, bytes: res.after.byte_size, ruleName: matched.name };
+          }),
+        );
+
+        const zipped = await bundleOutputsZip(bundleItems);
+        triggerBrowserDownload("export2-bundle", "zip", null, null, zipped.zipBase64);
+        recordHistory({
+          label: `Batch ZIP (${zipped.receipt.file_count} files + receipt)`,
+          kind: "zip",
+          fileName: "export2-bundle.zip",
+          format: "zip",
+          inputBytes: zipped.receipt.total_input_bytes,
+          outputBytes: zipped.zipBytes,
+          zipBase64: zipped.zipBase64,
+          receipt: zipped.receipt,
+        });
+        setAssets((prev) =>
+          prev.map((a) => {
+            const hit = results.find((r) => r.id === a.id);
+            return hit
+              ? { ...a, lastExportSummary: `✓ ${hit.fmt.toUpperCase()} · ${formatBytes(hit.bytes)}` }
+              : a;
+          }),
+        );
+        toast.push(
+          `Bundled ${zipped.receipt.file_count} files + SHA-256 receipt into export2-bundle.zip (${formatBytes(zipped.zipBytes)})`,
+          { tone: "ok" },
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      toast.push(msg, { tone: "error" });
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const applyRecipePreset = (preset: SavedRecipePreset) => {
+    const prevSnapshot = steps;
+    commitSteps(() => preset.ops.map((op) => makeStep(op)));
+    if (preset.targetFormat) setTargetFormat(preset.targetFormat);
+    setQuality(preset.quality);
+    setFanoutBranches(preset.fanout ? preset.fanout.map((b) => ({ ...b })) : []);
+    setSoloStepIndex(null);
+    setView("workbench");
+    toast.push(
+      preset.fanout && preset.fanout.length > 0
+        ? `Loaded "${preset.name}" (+${preset.fanout.length} fan-out branches)`
+        : `Loaded recipe "${preset.name}"`,
+      {
+        tone: "ok",
+        actionLabel: "Undo",
+        onAction: () => setSteps(prevSnapshot),
+      },
+    );
+  };
+
+  const applyCompiledIntent = (compiled: CompiledIntent) => {
+    const rule = compiled.recipe.rules[0];
+    if (!rule) return;
+    const prevSnapshot = steps;
+    commitSteps(() => rule.ops.map((op) => makeStep(op)));
+    if (rule.export.format) setTargetFormat(rule.export.format);
+    if (typeof rule.export.quality === "number") setQuality(rule.export.quality);
+    setWhenTriggers({
+      hasHiddenLayers: Boolean(rule.when.has_hidden_layers),
+      minWidth: rule.when.min_width ?? null,
+      hasAnimations: Boolean(rule.when.has_animations),
+      containsColor: null,
+    });
+    if (rule.when.formats && rule.when.formats.length > 0) {
+      patchActiveRule((r) => ({ ...r, formats: rule.when.formats ?? [] }));
+    }
+    const mappedFanout: FanoutBranch[] = (rule.exports ?? []).map((target, idx) => {
+      const resizeOp = target.ops.find((o) => o.op === "resize");
+      const width = resizeOp && resizeOp.op === "resize" ? resizeOp.width ?? null : null;
+      const fmt = target.export.format ?? rule.export.format ?? "png";
+      return {
+        id: `nl-fan-${Date.now()}-${idx}`,
+        label: `${fmt.toUpperCase()} branch ${idx + 1}`,
+        format: fmt,
+        suffix: width ? `-${width}w` : `-v${idx + 1}`,
+        width,
+        quality: target.export.quality ?? null,
+      };
+    });
+    setFanoutBranches(mappedFanout);
+    setSoloStepIndex(null);
+    setView("workbench");
+    toast.push(`Compiled: ${compiled.summary}`, {
+      tone: "ok",
+      actionLabel: "Undo",
+      onAction: () => setSteps(prevSnapshot),
+    });
+  };
+
+  const handleSaveCurrentRecipe = () => {
+    const trimmed = newRecipeName.trim();
+    if (!trimmed) return;
+    const created: SavedRecipePreset = {
+      id: `user-${Date.now()}`,
+      name: trimmed,
+      description: `${activeOps.length} ops → ${effectiveTarget.toUpperCase()}`,
+      targetFormat: effectiveTarget,
+      quality,
+      ops: activeOps,
+    };
+    const next = [created, ...savedRecipes].slice(0, 24);
+    setSavedRecipes(next);
+    setNewRecipeName("");
+    try {
+      window.localStorage.setItem(SAVED_RECIPES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota
+    }
+    toast.push(`Saved recipe "${trimmed}"`, { tone: "ok" });
+  };
+
+  const handleDeleteSavedRecipe = (id: string) => {
+    const next = savedRecipes.filter((r) => r.id !== id);
+    setSavedRecipes(next);
+    try {
+      window.localStorage.setItem(SAVED_RECIPES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    toast.push("Deleted saved recipe");
+  };
+
+  const currentRecipe: Recipe = useMemo(() => {
+    const src = selected?.inspection.format ?? "svg";
+    return {
+      name: "Export² Active Pipeline",
+      rules: [
+        {
+          name: `Transform ${src.toUpperCase()} -> ${effectiveTarget.toUpperCase()}`,
+          when: { formats: [src] },
+          ops: activeOps,
+          export: { format: effectiveTarget, quality },
+        },
+      ],
+    };
+  }, [selected, effectiveTarget, activeOps, quality]);
+
+  const cliCommand = useMemo(
+    () => buildCliCommand(selected?.name ?? "input.svg", activeOps, effectiveTarget, quality),
+    [selected, activeOps, effectiveTarget, quality],
+  );
+
+  const yamlText = useMemo(() => {
+    const base =
+      rules.length > 1
+        ? buildMultiRuleYaml("Export² Multi-Rule Recipe", rules)
+        : buildYamlRecipe(
+            "Export² Active Pipeline",
+            selected?.inspection.format ?? "svg",
+            activeOps,
+            effectiveTarget,
+            quality,
+            whenTriggers,
+            fanoutBranches,
+          );
+    const activeVars = recipeVars.filter((v) => v.key.trim().length > 0);
+    if (activeVars.length === 0) return base;
+    const varLines = [
+      "vars:",
+      ...activeVars.map((v) => `  ${v.key.trim()}: "${v.value}"`),
+    ].join("\n");
+    return base.replace(/^rules:/m, `${varLines}\nrules:`);
+  }, [rules, selected, activeOps, effectiveTarget, quality, whenTriggers, fanoutBranches, recipeVars]);
+
+  const shareRecipeUrl = useMemo(() => {
+    const hash = encodeRecipeShareHash({
+      v: 1,
+      ops: activeOps,
+      targetFormat: effectiveTarget,
+      quality,
+      when: whenTriggers,
+      fanout: fanoutBranches,
+    });
+    if (typeof window === "undefined") return hash;
+    return `${window.location.origin}${window.location.pathname}${hash}`;
+  }, [activeOps, effectiveTarget, quality, whenTriggers, fanoutBranches]);
+
+  const activeWhenCount =
+    (whenTriggers.hasHiddenLayers ? 1 : 0) +
+    (whenTriggers.minWidth ? 1 : 0) +
+    (whenTriggers.hasAnimations ? 1 : 0) +
+    (whenTriggers.containsColor ? 1 : 0);
+
+  const copyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((cur) => (cur === key ? null : cur));
+      }, 1500);
+    } catch {
+      toast.push("Clipboard permission unavailable", { tone: "error" });
+    }
+  };
+
+  const handlePickWatchFolder = async () => {
+    const picked = await pickFolderDetailed("Select folder to watch", "input");
+    if (!picked) return;
+    setWatchDir(picked.path);
+    setWatchMeta({
+      source: picked.source,
+      fileCount: picked.fileCount,
+      handle: picked.handle,
+    });
+    seenBrowserFilesRef.current.clear();
+    if (!outputDir.trim() && picked.source === "tauri") {
+      setOutputDir(`${picked.path.replace(/\/+$/, "")}/exported`);
+    }
+    toast.push(
+      picked.fileCount != null
+        ? `Selected "${picked.path}" (${picked.fileCount} matching assets)`
+        : `Selected "${picked.path}"`,
+      { tone: "ok" },
+    );
+  };
+
+  const handlePickOutputFolder = async () => {
+    const picked = await pickFolderDetailed("Select output folder", "output");
+    if (!picked) return;
+    setOutputDir(picked.path);
+    setOutputMeta({
+      source: picked.source,
+      handle: picked.handle,
+    });
+    toast.push(`Output folder set to "${picked.path}"`, { tone: "ok" });
+  };
+
+  const toggleWatch = async () => {
+    setError(null);
+    if (watchStatus.running) {
+      const next = await stopWatchFolder();
+      setWatchStatus(next);
+      toast.push("Stopped folder watcher");
+      return;
+    }
+    if (!watchDir.trim() || !outputDir.trim()) {
+      setError("Choose both an input folder and an output folder to start.");
+      return;
+    }
+    try {
+      seenBrowserFilesRef.current.clear();
+      const next = await startWatchFolder({
+        recipe: currentRecipe,
+        watchDir: watchDir.trim(),
+        outputDir: outputDir.trim(),
+      });
+      setWatchStatus(next);
+      toast.push("Watching folder for incoming files", { tone: "ok" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const activeAutomationCount =
+    (rules.length > 1 ? rules.length : 0) + activeWhenCount + fanoutBranches.length;
+
+  const targetFormatPicker = useMemo(() => {
+    const allTargets: Format[] = selected?.inspection.export_targets ?? [
+      "png",
+      "webp",
+      "jpeg",
+      "svg",
+      "lottie",
+      "glb",
+    ];
+    const popularByKind: Record<MediaKind, Format[]> = {
+      raster: ["webp", "png", "exr", "qoi", "ktx2"],
+      design: ["png", "webp", "svg", "pdf", "tokens"],
+      vector: ["svg", "smil", "tsx", "gcode", "png"],
+      animation: ["lottie", "dotlottie", "png", "apng", "webp"],
+      model3d: ["glb", "usdz", "dae", "gcode", "obj"],
+      font: ["svg", "png", "tsx", "gcode", "usdz"],
+      audio: ["svg", "png", "lottie", "wav", "aiff"],
+      palette: ["tokens", "css", "gpl", "svg", "png"],
+    };
+    const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
+    const primary: Format[] = [];
+    for (const f of preferred) {
+      if (allTargets.includes(f) && primary.length < 4) primary.push(f);
+    }
+    for (const f of allTargets) {
+      if (!primary.includes(f) && primary.length < 4) primary.push(f);
+    }
+    if (effectiveTarget && !primary.includes(effectiveTarget) && allTargets.includes(effectiveTarget)) {
+      primary[primary.length - 1] = effectiveTarget;
+    }
+    const overflow = allTargets.filter((f) => !primary.includes(f));
+    return { allTargets, primary, overflow };
+  }, [selected, effectiveTarget]);
+
+  const byteDeltaPct = useMemo(() => {
+    if (!preview || preview.before.byte_size === 0) return null;
+    return Math.round(
+      ((preview.after.byte_size - preview.before.byte_size) / preview.before.byte_size) * 100,
+    );
+  }, [preview]);
+
+  const hasVisualCompare = Boolean(
+    (preview?.beforeDataUrl || selected?.previewDataUrl) && preview?.afterDataUrl,
+  );
+
+  const quickOps = useMemo(() => {
+    const kind = selected?.inspection.kind ?? "vector";
+    const keys = QUICK_OPS_BY_KIND[kind] ?? QUICK_OPS_BY_KIND.vector;
+    return keys
+      .map((k) => OP_CATALOG.find((item) => item.key === k))
+      .filter((item): item is OpCatalogItem => Boolean(item));
+  }, [selected]);
+
+  const handleExplodeSelected = async () => {
+    if (!selected?.bytesBase64) return;
+    try {
+      const exploded = await explodeAssetToZip(selected.bytesBase64, selected.name);
+      const stem = selected.name.replace(/\.[^.]+$/, "");
+      triggerBrowserDownload(`${stem}-exploded`, "zip", null, null, exploded.zipBase64);
+      recordHistory({
+        label: `Explode ${selected.name} (${exploded.receipt.file_count} items + receipt)`,
+        kind: "zip",
+        fileName: `${stem}-exploded.zip`,
+        format: "zip",
+        inputBytes: exploded.receipt.total_input_bytes,
+        outputBytes: exploded.zipBytes,
+        zipBase64: exploded.zipBase64,
+        receipt: exploded.receipt,
+      });
+      toast.push(
+        `Exploded ${selected.name} into ${exploded.receipt.file_count} files + SHA-256 receipt (${formatBytes(exploded.zipBytes)})`,
+        { tone: "ok" },
+      );
+    } catch (err) {
+      toast.push(err instanceof Error ? err.message : String(err), { tone: "error" });
+    }
+  };
+
+  const handleTryMatrixFormat = async (entry: FormatMatrixEntry) => {
+    setView("workbench");
+    const sample = sampleAssets.find((s) => s.id === entry.sampleId) ?? sampleAssets[0];
+    if (sample) {
+      await loadSample(sample);
+    }
+    if (entry.io !== "Read Only") {
+      setTargetFormat(entry.format);
+    }
+    toast.push(`Loaded ${entry.format.toUpperCase()} (${entry.engine}) in Workbench`, { tone: "ok" });
+  };
+
+  const paletteActions: PaletteAction[] = useMemo(() => {
+    const viewActions: PaletteAction[] = [
+      {
+        id: "act-matrix",
+        group: "Action",
+        label: "Open 45-Format Compatibility Matrix",
+        desc: "Browse all Raster, HDR, GPU, Vector, Code, Motion, 3D & Font formats",
+        badge: "45",
+        onRun: () => setMatrixOpen(true),
+      },
+      {
+        id: "act-workbench",
+        group: "Action",
+        label: "Go to Workbench",
+        desc: "Live preview, visual pipeline & 23-format export",
+        badge: "⌘1",
+        onRun: () => setView("workbench"),
+      },
+      {
+        id: "act-combine",
+        group: "Action",
+        label: "Go to Combine & Video Clip Studio",
+        desc: "Sprite Atlas, Captioned Contact Sheet, GIF & Video Clip",
+        badge: "⌘2",
+        onRun: () => setView("combine"),
+      },
+      {
+        id: "act-audit",
+        group: "Action",
+        label: "Go to Audit & Auto-Fix",
+        desc: "Check assets against budgets and auto-repair in WASM",
+        badge: "⌘3",
+        onRun: () => setView("audit"),
+      },
+      {
+        id: "act-graph",
+        group: "Action",
+        label: pipelineView === "graph" ? "Switch Pipeline to List View" : "Switch Pipeline to Visual Graph DAG",
+        desc: "Toggle interactive node graph and intermediate step solo inspection",
+        badge: "DAG",
+        onRun: () => {
+          setView("workbench");
+          setPipelineView((v) => (v === "list" ? "graph" : "list"));
+        },
+      },
+      {
+        id: "act-batch-matrix",
+        group: "Action",
+        label: "Open Live Batch Matrix Dry-Run",
+        desc: "Preview every queued asset x branch size, delta, and engine before zipping",
+        badge: "MATRIX",
+        onRun: () => setBatchMatrixOpen(true),
+      },
+      {
+        id: "act-export-zip",
+        group: "Action",
+        label: "Export All as ZIP Bundle + SHA-256 Receipt",
+        desc: "Pack queued assets & export2-receipt.json into one archive",
+        badge: "ZIP",
+        onRun: () => void handleExportAll(),
+      },
+      {
+        id: "act-theme",
+        group: "Action",
+        label: `Switch to ${theme === "light" ? "Dark" : "Light"} Theme`,
+        desc: "Toggle Export² studio color mode",
+        onRun: () => setTheme((t) => (t === "light" ? "dark" : "light")),
+      },
+    ];
+
+    const opActions: PaletteAction[] = OP_CATALOG.map((item) => ({
+      id: `op-${item.key}`,
+      group: "Operation",
+      label: `Add ${item.label}`,
+      desc: item.desc,
+      badge: item.group,
+      onRun: () => {
+        setView("workbench");
+        addOp(item.create());
+      },
+    }));
+
+    const fixtureActions: PaletteAction[] = sampleAssets.map((s) => ({
+      id: `fix-${s.id}`,
+      group: "Fixture",
+      label: `Load fixture: ${s.name}`,
+      desc: `Inspect and queue built-in ${s.label} sample`,
+      badge: s.label,
+      onRun: () => {
+        setView("workbench");
+        void loadSample(s);
+      },
+    }));
+
+    const presetActions: PaletteAction[] = [...savedRecipes, ...BUILTIN_RECIPES].map((p) => ({
+      id: `preset-${p.id}`,
+      group: "Preset",
+      label: p.name,
+      desc: p.description,
+      badge: p.targetFormat?.toUpperCase() ?? "AUTO",
+      onRun: () => applyRecipePreset(p),
+    }));
+
+    return [...viewActions, ...presetActions, ...opActions, ...fixtureActions];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pipelineView, theme, sampleAssets, savedRecipes, assets.length]);
+
+  return (
+    <IconVariantProvider variant={iconVariant}>
+      <TooltipGroup>
+        <div className="shell">
+          <header className="topbar">
+            <SegmentedControl<ActiveView>
+              ariaLabel="Workspace views"
+              value={view === "design-system" ? "workbench" : view}
+              instant={instantTab}
+              onChange={(next, viaKeyboard) => {
+                setInstantTab(viaKeyboard);
+                setView(next);
+              }}
+              options={[
+                { value: "workbench", label: "Workbench", shortcut: "⌘1", icon: <WorkbenchIcon size={14} animate="hover" /> },
+                { value: "combine", label: "Combine", shortcut: "⌘2", icon: <LayersIcon size={14} animate="hover" /> },
+                { value: "audit", label: "Audit", shortcut: "⌘3", icon: <SparklesIcon size={14} animate="hover" /> },
+                { value: "watch", label: "Watch", shortcut: "⌘4", icon: <FolderWatchIcon size={14} animate="hover" /> },
+                { value: "recipe", label: "Recipes", shortcut: "⌘5", icon: <CodeIcon size={14} animate="hover" /> },
+              ]}
+            />
+
+            <div className="topbar-actions">
+              <Button
+                size="sm"
+                className="cmdk-trigger-btn"
+                title="Command Palette & Plain-English Recipe Compiler (⌘K)"
+                onClick={() => setPaletteOpen(true)}
+                aria-label="Open Command Palette"
+              >
+                <SparklesIcon size={13} />
+                <span>Command</span>
+                <kbd className="topbar-kbd">⌘K</kbd>
+              </Button>
+
+              <Button
+                size="sm"
+                variant="ghost"
+                title="Browse all 90 supported formats and engines"
+                onClick={() => setMatrixOpen(true)}
+              >
+                <LayersIcon size={13} />
+                <span>Formats</span>
+                <Badge tone="accent">90</Badge>
+              </Button>
+
+              <Popover
+                align="end"
+                role="dialog"
+                ariaLabel="Export history and SHA-256 receipts"
+                estimatedWidth={340}
+                estimatedHeight={320}
+                className="history-popover"
+                trigger={({ ref, open, toggle }) => (
+                  <Button
+                    ref={ref}
+                    variant="ghost"
+                    size="sm"
+                    aria-expanded={open}
+                    aria-haspopup="dialog"
+                    onClick={toggle}
+                  >
+                    <span>History</span>
+                    {exportHistory.length > 0 && (
+                      <Badge tone="accent">{exportHistory.length}</Badge>
+                    )}
+                  </Button>
+                )}
+              >
+                {({ close }) => (
+                  <div className="history-popover-inner">
+                    <div className="history-popover-head">
+                      <span>Export History &amp; Receipts</span>
+                      {exportHistory.length > 0 && (
+                        <button
+                          type="button"
+                          className="watch-suggest-link"
+                          onClick={() => setExportHistory([])}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    {exportHistory.length === 0 ? (
+                      <div className="history-empty">
+                        No exports yet. Click <strong>Export</strong> or{" "}
+                        <strong>ZIP All</strong> in the pipeline footer to create files or a SHA-256 `.zip` bundle.
+                      </div>
+                    ) : (
+                      <div className="history-list">
+                        {exportHistory.map((item) => (
+                          <div key={item.id} className="history-row">
+                            <div className="history-row-top">
+                              <span className="history-row-title">{item.label}</span>
+                              <span className="mono num" style={{ fontSize: 10.5, color: "var(--e2-ink-muted)" }}>
+                                {item.timestamp}
+                              </span>
+                            </div>
+                            <div className="history-row-meta mono num">
+                              <span>
+                                {formatBytes(item.inputBytes)} -&gt; {formatBytes(item.outputBytes)}
+                              </span>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  triggerBrowserDownload(
+                                    item.fileName.replace(/\.[^.]+$/, ""),
+                                    item.format,
+                                    item.dataUrl ?? null,
+                                    item.textSnippet ?? null,
+                                    item.zipBase64 ?? item.rawBase64 ?? null,
+                                  );
+                                  toast.push(`Re-downloaded ${item.fileName}`, { tone: "ok" });
+                                  close();
+                                }}
+                              >
+                                <ExportIcon size={11} /> Download
+                              </Button>
+                            </div>
+                            {item.receipt && (
+                              <div className="history-receipt-list">
+                                {item.receipt.files.slice(0, 4).map((rf) => (
+                                  <div key={rf.path} className="history-receipt-item mono">
+                                    <span>{rf.path}</span>
+                                    <span title={rf.sha256}>sha256:{rf.sha256.slice(0, 10)}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </Popover>
+
+              <Tooltip label="UI Kit & Tokens (⌘6)">
+                <Button
+                  variant={view === "design-system" ? "default" : "ghost"}
+                  className="e2-btn--icon-md"
+                  onClick={() => setView((v) => (v === "design-system" ? "workbench" : "design-system"))}
+                  aria-label="Toggle UI Kit"
+                >
+                  <UiKitIcon size={15} animate="hover" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip label={theme === "light" ? "Dark theme" : "Light theme"}>
+                <Button
+                  variant="ghost"
+                  className="e2-btn--icon-md"
+                  onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+                  aria-label="Toggle theme"
+                >
+                  <SunMoonIcon size={15} animate="hover" />
+                </Button>
+              </Tooltip>
+            </div>
+          </header>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".png,.jpg,.jpeg,.webp,.gif,.apng,.bmp,.qoi,.ppm,.pam,.hdr,.exr,.pcx,.fits,.fit,.fts,.ff,.pgm,.pbm,.xbm,.xpm,.sgi,.ras,.cur,.heic,.heif,.jp2,.dds,.ktx2,.tif,.tiff,.tga,.ico,.icns,.psd,.svg,.ai,.json,.lottie,.wav,.aiff,.aif,.au,.snd,.caf,.flac,.mid,.midi,.m4a,.ase,.gpl,.aco,.cube,.glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pcd,.ttf,.otf,.woff"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            if (e.target.files) {
+              void ingestBrowserFiles(e.target.files);
+              e.target.value = "";
+            }
+          }}
+        />
+
+        {view === "workbench" && (
+          <main className="workbench">
+            {/* Left rail */}
+            <aside
+              className={`rail-left ${dragging ? "is-drag-target" : ""}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                if (e.dataTransfer.files.length > 0) {
+                  void ingestBrowserFiles(e.dataTransfer.files);
+                }
+              }}
+            >
+              <div className="panel-header">
+                <span>
+                  Assets{" "}
+                  <span className="num" style={{ color: "var(--e2-ink-muted)", fontWeight: 500 }}>
+                    ({assets.length})
+                  </span>
+                </span>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <Popover
+                    align="start"
+                    role="menu"
+                    ariaLabel="Load built-in sample asset"
+                    estimatedWidth={230}
+                    estimatedHeight={280}
+                    className="add-step-menu"
+                    trigger={({ ref, open, toggle }) => (
+                      <Button
+                        ref={ref}
+                        size="sm"
+                        variant="ghost"
+                        aria-expanded={open}
+                        aria-haspopup="menu"
+                        onClick={toggle}
+                      >
+                        Samples
+                      </Button>
+                    )}
+                  >
+                    {({ close }) => (
+                      <div>
+                        <div className="popover-group-title">Built-in Studio Fixtures</div>
+                        {sampleAssets.map((sample) => (
+                          <button
+                            key={sample.id}
+                            type="button"
+                            role="menuitem"
+                            className="popover-item"
+                            onClick={() => {
+                              void loadSample(sample);
+                              close();
+                            }}
+                          >
+                            <LayersIcon size={13} />
+                            <div>
+                              <div style={{ fontWeight: 550, fontSize: 12 }}>{sample.label}</div>
+                              <div className="popover-item-desc mono">{sample.kindLabel}</div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </Popover>
+                  <Button size="sm" onClick={handleAddFilesClick}>
+                    <PlusIcon size={12} /> Add
+                  </Button>
+                </div>
+              </div>
+
+              <div
+                className={`dropzone ${assets.length > 0 ? "is-compact" : ""} ${dragging ? "dragging" : ""}`}
+                onClick={handleAddFilesClick}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") void handleAddFilesClick();
+                }}
+              >
+                <UploadIcon size={assets.length > 0 ? 14 : 17} style={{ color: "var(--e2-ink-secondary)" }} />
+                {assets.length > 0 ? (
+                  <span className="dropzone-compact-text">Drop files anywhere or click to add</span>
+                ) : (
+                  <>
+                    <div className="dropzone-title">Drop any creative file</div>
+                    <div className="dropzone-hint">90 formats · macOS, Audio, MIDI, VFX, SVG, 3D, Fonts</div>
+                  </>
+                )}
+              </div>
+
+              {assets.length === 0 && (
+                <div className="sample-strip">
+                  <span className="sample-label">Try a fixture</span>
+                  <div className="sample-buttons">
+                    {sampleAssets.map((sample) => (
+                      <Button key={sample.id} size="sm" onClick={() => void loadSample(sample)}>
+                        {sample.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="asset-list">
+                {assets.length === 0 ? (
+                  <div style={{ padding: "16px 10px", fontSize: "12px", color: "var(--ink-muted)" }}>
+                    Queue is empty. Drop an asset or load a fixture above.
+                  </div>
+                ) : (
+                  assets.map((item) => (
+                    <div key={item.id} className="asset-row-wrap">
+                      <button
+                        type="button"
+                        className={`asset-row ${item.id === selectedId ? "selected" : ""}`}
+                        onClick={() => {
+                          setSelectedId(item.id);
+                          const valid = item.inspection.export_targets;
+                          patchActiveRule((r) => ({
+                            ...r,
+                            targetFormat:
+                              r.targetFormat && valid.includes(r.targetFormat)
+                                ? r.targetFormat
+                                : (valid[0] ?? null),
+                          }));
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                          <span className="asset-thumb">
+                            {item.previewDataUrl ? (
+                              <img src={item.previewDataUrl} alt="" />
+                            ) : item.inspection.kind === "model3d" ? (
+                              <CubeIcon size={14} />
+                            ) : item.inspection.kind === "animation" ? (
+                              <FilmIcon size={14} />
+                            ) : (
+                              <ImageIcon size={14} />
+                            )}
+                          </span>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="asset-name">{item.name}</div>
+                            <div className="asset-meta num">
+                              {formatBytes(item.inspection.byte_size)}
+                              {item.inspection.width && item.inspection.height
+                                ? ` · ${item.inspection.width}×${item.inspection.height}`
+                                : item.inspection.scene3d
+                                  ? ` · ${item.inspection.scene3d.triangle_count} tris`
+                                  : ""}
+                              {rules.length > 1 && (() => {
+                                const m = matchRuleForAsset(item, rules);
+                                return (
+                                  <span className="asset-rule-tag">
+                                    {" "}· {m ? m.name : "No rule"}
+                                  </span>
+                                );
+                              })()}
+                              {item.lastExportSummary && (
+                                <span className="asset-exported-tag"> · {item.lastExportSummary}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <Badge className="asset-format-badge">{item.inspection.format}</Badge>
+                      </button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="asset-remove"
+                        aria-label={`Remove ${item.name}`}
+                        onClick={() => removeAsset(item.id)}
+                      >
+                        <CloseIcon size={12} />
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </aside>
+
+            {/* Center stage */}
+            <section className="stage">
+              {!selected ? (
+                <div className="empty-stage">
+                  <CubeIcon size={26} style={{ color: "var(--ink-muted)" }} />
+                  <h2>Drop files to begin</h2>
+                  <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                    <Button variant="primary" onClick={handleAddFilesClick}>
+                      <UploadIcon size={13} /> Add Files
+                    </Button>
+                    <Button onClick={() => void loadAllSamples()}>
+                      <SparklesIcon size={13} /> Load Starter Pack
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="stage-bar">
+                    <div className="stage-stats num">
+                      <span className="stage-filename" title={selected.name}>
+                        {selected.name}
+                      </span>
+                      {selected.inspection.format !== effectiveTarget && (
+                        <>
+                          <span className="stage-sep">·</span>
+                          <span>
+                            {selected.inspection.format.toUpperCase()} →{" "}
+                            {effectiveTarget.toUpperCase()}
+                          </span>
+                        </>
+                      )}
+                      {preview && (
+                        <>
+                          {byteDeltaPct !== null && (
+                            <>
+                              <span className="stage-sep">·</span>
+                              <span className={byteDeltaPct <= 0 ? "delta-good" : ""}>
+                                {byteDeltaPct > 0 ? `+${byteDeltaPct}%` : `${byteDeltaPct}%`}
+                              </span>
+                            </>
+                          )}
+                          <span className="stage-sep">·</span>
+                          <span>{preview.elapsedMs} ms</span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="stage-tools">
+                      <div className="mini-toggle" role="group" aria-label="Canvas backdrop">
+                        {(["checker", "light", "dark"] as CanvasBackdrop[]).map((bg) => (
+                          <Tooltip key={bg} label={`${bg[0].toUpperCase()}${bg.slice(1)} canvas`}>
+                            <button
+                              type="button"
+                              className={backdrop === bg ? "active" : ""}
+                              aria-label={`${bg} backdrop`}
+                              onClick={() => setBackdrop(bg)}
+                            >
+                              <span className={`backdrop-dot ${bg}`} />
+                            </button>
+                          </Tooltip>
+                        ))}
+                      </div>
+
+                      <div className="mini-toggle" role="group" aria-label="Preview layout">
+                        <Tooltip label="Side-by-side preview">
+                          <button
+                            type="button"
+                            className={previewLayout === "split" ? "active" : ""}
+                            onClick={() => setPreviewLayout("split")}
+                          >
+                            <SplitIcon size={13} />
+                            Split
+                          </button>
+                        </Tooltip>
+                        {hasVisualCompare && (
+                          <Tooltip label="Comparison slider (double-click to reset)">
+                            <button
+                              type="button"
+                              className={previewLayout === "compare" ? "active" : ""}
+                              onClick={() => setPreviewLayout("compare")}
+                            >
+                              <CompareSliderIcon size={13} />
+                              Slider
+                            </button>
+                          </Tooltip>
+                        )}
+                        <Tooltip label="Perceptual pixel diff & structural delta heatmap">
+                          <button
+                            type="button"
+                            className={previewLayout === "diff" ? "active" : ""}
+                            onClick={() => setPreviewLayout("diff")}
+                          >
+                            <SparklesIcon size={13} />
+                            Diff
+                          </button>
+                        </Tooltip>
+                      </div>
+
+                      {selected &&
+                        ["psd", "svg", "gif", "lottie", "dotlottie"].includes(
+                          selected.inspection.format,
+                        ) && (
+                          <Tooltip label="Explode layers, groups, or animation frames into individual files (.zip + SHA-256)">
+                            <Button size="sm" onClick={() => void handleExplodeSelected()}>
+                              <LayersIcon size={12} /> Explode ZIP
+                            </Button>
+                          </Tooltip>
+                        )}
+
+                      <MorphButton
+                        size="sm"
+                        active={copiedKey === "cli"}
+                        idleContent={
+                          <>
+                            <CopyIcon size={12} /> CLI
+                          </>
+                        }
+                        activeContent={
+                          <>
+                            <CheckIcon size={12} /> Copied
+                          </>
+                        }
+                        onClick={() => void copyText("cli", cliCommand)}
+                      />
+                    </div>
+                  </div>
+
+                  {soloStepIndex !== null && (
+                    <div className="solo-preview-banner">
+                      <span>
+                        <SparklesIcon size={12} /> Solo preview: inspecting pipeline output right
+                        after <strong>Step {soloStepIndex + 1}</strong> ({steps[soloStepIndex]?.op.op})
+                      </span>
+                      <Button size="sm" variant="ghost" onClick={() => setSoloStepIndex(null)}>
+                        Show full pipeline
+                      </Button>
+                    </div>
+                  )}
+
+                  {error && (
+                    <div style={{ padding: "8px 16px 0" }}>
+                      <div className="error-banner">{error}</div>
+                    </div>
+                  )}
+
+                  {previewLayout === "diff" ? (
+                    <div className="diff-stage-wrap">
+                      <div className="diff-metrics-ribbon num">
+                        <div className="mini-toggle" role="group" aria-label="Diff source mode">
+                          <button
+                            type="button"
+                            className={diffMode === "pipeline" ? "active" : ""}
+                            onClick={() => setDiffMode("pipeline")}
+                          >
+                            Pipeline
+                          </button>
+                          <button
+                            type="button"
+                            className={diffMode === "two-files" ? "active" : ""}
+                            onClick={() => setDiffMode("two-files")}
+                          >
+                            2 Files
+                          </button>
+                        </div>
+                        {diffMode === "two-files" && assets.length >= 1 && (
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                            <Select<string>
+                              ariaLabel="Compare file A"
+                              value={diffFileAId || selected?.id || assets[0].id}
+                              options={assets.map((a) => ({ value: a.id, label: a.name }))}
+                              onChange={setDiffFileAId}
+                            />
+                            <span style={{ color: "var(--e2-ink-muted)", fontSize: 11 }}>vs</span>
+                            <Select<string>
+                              ariaLabel="Compare file B"
+                              value={
+                                diffFileBId ||
+                                assets.find((a) => a.id !== (diffFileAId || selected?.id))?.id ||
+                                assets[0].id
+                              }
+                              options={assets.map((a) => ({ value: a.id, label: a.name }))}
+                              onChange={setDiffFileBId}
+                            />
+                          </div>
+                        )}
+                        <div className="diff-metric-pill">
+                          <span className="diff-metric-label">Pixels Changed</span>
+                          <strong>
+                            {diffBusy
+                              ? "…"
+                              : diffResult
+                                ? `${diffResult.diff.changed_pixel_pct.toFixed(2)}%`
+                                : "0.00%"}
+                          </strong>
+                        </div>
+                        <div className="diff-metric-pill">
+                          <span className="diff-metric-label">RMSE</span>
+                          <strong>
+                            {diffResult ? diffResult.diff.rmse.toFixed(2) : "-"}
+                          </strong>
+                        </div>
+                        <div className="diff-metric-pill">
+                          <span className="diff-metric-label">Max Channel Δ</span>
+                          <strong>
+                            {diffResult ? diffResult.diff.max_channel_delta : "-"}
+                          </strong>
+                        </div>
+                        {diffResult && diffResult.diff.removed_layers.length > 0 && (
+                          <Badge tone="danger">
+                            -{diffResult.diff.removed_layers.length} layers (
+                            {diffResult.diff.removed_layers.join(", ")})
+                          </Badge>
+                        )}
+                        {diffResult && diffResult.diff.added_colors.length > 0 && (
+                          <Badge tone="ok">
+                            +{diffResult.diff.added_colors.length} colors
+                          </Badge>
+                        )}
+                        {diffMode === "pipeline" && preview?.engineUsed && (
+                          <Badge tone="accent">{preview.engineUsed}</Badge>
+                        )}
+                      </div>
+                      <div className="preview-split" style={{ flex: 1, minHeight: 0 }}>
+                        <div className="preview-pane">
+                          <div className="preview-pane-head">
+                            <span>
+                              {diffMode === "two-files"
+                                ? `File B: ${(assets.find((a) => a.id === diffFileBId) ?? assets.find((a) => a.id !== (diffFileAId || selected?.id)) ?? selected)?.name ?? "-"}`
+                                : `After (${activeOps.length} ops)`}
+                            </span>
+                            <span className="num">
+                              {diffMode === "two-files"
+                                ? formatBytes(diffResult?.diff.after_bytes ?? 0)
+                                : preview
+                                  ? `${preview.outputFormat.toUpperCase()} · ${formatBytes(preview.after.byte_size)}`
+                                  : "-"}
+                            </span>
+                          </div>
+                          <div className={`checker-stage backdrop-${backdrop}`}>
+                            {(() => {
+                              const imgSrc =
+                                diffMode === "two-files"
+                                  ? (assets.find((a) => a.id === diffFileBId) ??
+                                      assets.find((a) => a.id !== (diffFileAId || selected?.id)) ??
+                                      selected)?.previewDataUrl
+                                  : preview?.afterDataUrl;
+                              return imgSrc ? (
+                                <img src={imgSrc} alt="Comparison target" />
+                              ) : (
+                                <span style={{ color: "var(--e2-ink-muted)", fontSize: 12 }}>
+                                  Structural diff only for this format pair
+                                </span>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                        <div className="preview-pane">
+                          <div className="preview-pane-head">
+                            <span>Perceptual Diff Heatmap</span>
+                            <Badge tone="danger">Red = Changed</Badge>
+                          </div>
+                          <div className={`checker-stage backdrop-${backdrop}`}>
+                            {diffBusy ? (
+                              <span style={{ color: "var(--e2-ink-muted)", fontSize: 12 }}>
+                                Computing pixel diff via export2-wasm…
+                              </span>
+                            ) : diffResult?.heatmapDataUrl ? (
+                              <img src={diffResult.heatmapDataUrl} alt="Visual diff heatmap" />
+                            ) : (
+                              <span style={{ color: "var(--e2-ink-muted)", fontSize: 12 }}>
+                                No raster diff heatmap for this format pair
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : hasVisualCompare && previewLayout === "compare" ? (
+                    <ComparisonSlider
+                      beforeSrc={preview?.beforeDataUrl ?? selected.previewDataUrl ?? ""}
+                      afterSrc={preview?.afterDataUrl ?? ""}
+                      beforeLabel={`Before · ${formatBytes(selected.inspection.byte_size)}`}
+                      afterLabel={`After (${activeOps.length} ops) · ${formatBytes(preview?.after.byte_size ?? 0)}`}
+                      alt={selected.name}
+                      backdrop={backdrop}
+                    />
+                  ) : (
+                    <div className="preview-split">
+                      <div className="preview-pane">
+                        <div className="preview-pane-head">
+                          <span>Before</span>
+                          <span className="num">
+                            {selected.inspection.format.toUpperCase()} ·{" "}
+                            {formatBytes(selected.inspection.byte_size)}
+                          </span>
+                        </div>
+                        {preview?.beforeDataUrl || selected.previewDataUrl ? (
+                          <div
+                            className={`checker-stage backdrop-${backdrop} ${pickingColor ? "picking-color" : ""}`}
+                          >
+                            <img
+                              src={preview?.beforeDataUrl ?? selected.previewDataUrl ?? ""}
+                              alt={`Original ${selected.name}`}
+                              onClick={sampleColorFromBeforeImage}
+                            />
+                            {pickingColor && (
+                              <div className="picking-banner">
+                                <EyedropperIcon size={13} />
+                                Click image to pick {pickingColor.field} color · Esc to cancel
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <StructuredAssetView
+                            inspection={selected.inspection}
+                            bytesBase64={selected.bytesBase64}
+                            backdrop={backdrop}
+                          />
+                        )}
+                      </div>
+
+                      <div className="preview-pane">
+                        <div className="preview-pane-head">
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                            {activeOps.length > 0 && <span className="pane-live-dot" aria-hidden="true" />}
+                            After ({activeOps.length} active)
+                            {preview?.engineUsed && <Badge tone="accent">{preview.engineUsed}</Badge>}
+                          </span>
+                          <span className="num">
+                            {preview
+                              ? `${preview.outputFormat.toUpperCase()} · ${formatBytes(preview.after.byte_size)}`
+                              : "-"}
+                          </span>
+                        </div>
+                        {preview?.afterDataUrl ? (
+                          <div className={`checker-stage backdrop-${backdrop}`}>
+                            <img
+                              className={busy ? "updating" : ""}
+                              src={preview.afterDataUrl}
+                              alt={`Processed ${selected.name}`}
+                            />
+                          </div>
+                        ) : preview ? (
+                          <StructuredAssetView
+                            inspection={preview.after}
+                            bytesBase64={selected.bytesBase64}
+                            snippet={preview.afterTextSnippet}
+                            scaleFactor={scale3dFactor}
+                            backdrop={backdrop}
+                          />
+                        ) : (
+                          <div className="empty-stage">Processing…</div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Clickable Structure Inspector Dock */}
+                  <div className="inspector-dock">
+                    {selected.inspection.layers.length > 0 && (
+                      <div className="dock-row">
+                        <span className="dock-label">Layers</span>
+                        <div className="dock-row-main">
+                          <div className="pill-list">
+                            {selected.inspection.layers.map((layer, idx) => (
+                              <Pill
+                                key={`${layer.name}-${idx}`}
+                                muted={!layer.visible}
+                                title="Click to add a Strip Layers step for this layer"
+                                onClick={() =>
+                                  addOp({
+                                    op: "strip-layers",
+                                    target: { mode: "matching", pattern: layer.name },
+                                  })
+                                }
+                              >
+                                <LayersIcon size={12} />
+                                {layer.name}
+                              </Pill>
+                            ))}
+                          </div>
+                          <span className="dock-hint">Click pill to add step</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.inspection.scene3d && (
+                      <div className="dock-row">
+                        <span className="dock-label">3D Nodes</span>
+                        <div className="pill-list">
+                          {selected.inspection.scene3d.nodes.map((node) => (
+                            <Pill
+                              key={node}
+                              title="Click to strip this 3D node"
+                              onClick={() =>
+                                addOp({
+                                  op: "strip-layers",
+                                  target: { mode: "matching", pattern: node },
+                                })
+                              }
+                            >
+                              <CubeIcon size={12} />
+                              {node}
+                            </Pill>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.inspection.scene3d &&
+                      selected.inspection.scene3d.materials.length > 0 && (
+                        <div className="dock-row">
+                          <span className="dock-label">Materials</span>
+                          <div className="pill-list">
+                            {selected.inspection.scene3d.materials.map((mat) => (
+                              <Pill
+                                key={mat.index}
+                                swatch={mat.base_color}
+                                title="Click to recolor this 3D material"
+                                onClick={() =>
+                                  addOp({
+                                    op: "recolor",
+                                    from: mat.base_color,
+                                    to: "#1d4ed8",
+                                    tolerance: 0.25,
+                                    target_name: mat.name,
+                                  })
+                                }
+                              >
+                                {mat.name} ({mat.base_color})
+                              </Pill>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                    {selected.inspection.colors.length > 0 && (
+                      <div className="dock-row">
+                        <span className="dock-label">Colors</span>
+                        <div className="pill-list">
+                          {selected.inspection.colors.map((hex) => (
+                            <Pill
+                              key={hex}
+                              mono
+                              swatch={hex}
+                              title={`Click to recolor ${hex} -> #1d4ed8`}
+                              onClick={() =>
+                                addOp({
+                                  op: "recolor",
+                                  from: hex,
+                                  to: "#1d4ed8",
+                                  tolerance: 0.25,
+                                })
+                              }
+                            >
+                              {hex}
+                            </Pill>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+
+            {/* Right rail: Pipeline */}
+            <aside className="rail-right">
+              <div className="panel-header">
+                <span>
+                  Pipeline{" "}
+                  <span className="num" style={{ color: "var(--ink-muted)", fontWeight: 500 }}>
+                    ({activeOps.length})
+                  </span>
+                </span>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <div className="mini-toggle" role="group" aria-label="Pipeline display mode">
+                    <button
+                      type="button"
+                      className={pipelineView === "list" ? "active" : ""}
+                      onClick={() => setPipelineView("list")}
+                    >
+                      List
+                    </button>
+                    <button
+                      type="button"
+                      className={pipelineView === "graph" ? "active" : ""}
+                      onClick={() => setPipelineView("graph")}
+                    >
+                      Graph
+                    </button>
+                  </div>
+                  {steps.length > 0 && (
+                    <Button variant="ghost" size="sm" onClick={clearSteps}>
+                      Clear
+                    </Button>
+                  )}
+                  <Popover
+                    align="end"
+                    role="menu"
+                    ariaLabel="Add pipeline step"
+                    estimatedWidth={256}
+                    estimatedHeight={360}
+                    className="add-step-menu"
+                    trigger={({ ref, open, toggle }) => (
+                      <Button ref={ref} size="sm" aria-expanded={open} aria-haspopup="menu" onClick={toggle}>
+                        <PlusIcon size={12} />
+                        Step
+                      </Button>
+                    )}
+                  >
+                    {({ close }) => (
+                      <div>
+                        {(["Structure", "Color", "Geometry", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                          <div key={group}>
+                            <div className="popover-group-title">{group}</div>
+                            {OP_CATALOG.filter((item) => item.group === group).map((item) => (
+                              <button
+                                key={item.key}
+                                type="button"
+                                role="menuitem"
+                                className="popover-item"
+                                onClick={() => {
+                                  addOp(item.create());
+                                  close();
+                                }}
+                              >
+                                <OpIcon kind={item.key} />
+                                <div>
+                                  <div style={{ fontWeight: 550, fontSize: 12 }}>{item.label}</div>
+                                  <div className="popover-item-desc">{item.desc}</div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </Popover>
+                </div>
+              </div>
+
+              {/* Multi-Rule IFTTT Router Strip (shown automatically once 2+ rules exist) */}
+              {rules.length > 1 && (
+                <div className="rule-router-bar">
+                  <div className="rule-tab-list" role="tablist" aria-label="Recipe rules">
+                    {rules.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={r.id === activeRule.id}
+                        className={`rule-tab-chip ${r.id === activeRule.id ? "active" : ""}`}
+                        onClick={() => setActiveRuleId(r.id)}
+                      >
+                        <span>{r.name}</span>
+                        {r.formats.length > 0 && (
+                          <span className="mono" style={{ opacity: 0.72, fontSize: 9.5 }}>
+                            {r.formats.map((f) => f.toUpperCase()).join("/")}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="rule-tab-add"
+                      title="Add conditional IFTTT rule"
+                      onClick={addNewRule}
+                    >
+                      + Rule
+                    </button>
+                  </div>
+                  <div className="rule-fmt-strip">
+                    <span style={{ fontSize: 10.5, color: "var(--e2-ink-muted)" }}>Match:</span>
+                    {(["png", "svg", "glb", "lottie"] as Format[]).map((fmt) => {
+                      const on = activeRule.formats.includes(fmt);
+                      return (
+                        <button
+                          key={fmt}
+                          type="button"
+                          className={`when-chip ${on ? "active" : ""}`}
+                          style={{ padding: "1px 6px", fontSize: 10 }}
+                          onClick={() =>
+                            patchActiveRule((r) => ({
+                              ...r,
+                              formats: on
+                                ? r.formats.filter((x) => x !== fmt)
+                                : [...r.formats, fmt],
+                            }))
+                          }
+                        >
+                          {fmt.toUpperCase()}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      className="watch-suggest-link"
+                      style={{ marginLeft: "auto", fontSize: 10.5 }}
+                      onClick={deleteActiveRule}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="pipeline-body">
+                {pipelineView === "graph" ? (
+                  <Suspense fallback={<div className="pipeline-empty">Loading pipeline graph...</div>}>
+                    <PipelineGraph
+                      selected={selected}
+                      ruleName={activeRule.name}
+                      ruleFormats={activeRule.formats}
+                      whenTriggers={whenTriggers}
+                      steps={steps}
+                      soloStepIndex={soloStepIndex}
+                      onSelectSoloStep={setSoloStepIndex}
+                      onToggleStep={toggleStep}
+                      targetFormat={effectiveTarget}
+                      fanoutBranches={fanoutBranches}
+                      preview={preview}
+                    />
+                  </Suspense>
+                ) : (
+                  <div className="pipeline-stack">
+                    {steps.length === 0 ? (
+                      <div className="pipeline-empty">
+                        Convert directly, or add an operation below / press <kbd className="topbar-kbd">⌘K</kbd>.
+                      </div>
+                    ) : (
+                      steps.map((step, index) => (
+                        <OperationEditor
+                          key={step.id}
+                          step={step}
+                          index={index}
+                          total={steps.length}
+                          assetColors={selected?.inspection.colors ?? []}
+                          canPickCanvas={Boolean(preview?.beforeDataUrl || selected?.previewDataUrl)}
+                          onRequestCanvasPick={(field) => {
+                            setPreviewLayout("split");
+                            setPickingColor({ stepId: step.id, field });
+                          }}
+                          onChange={(next) => updateStepOp(step.id, next)}
+                          onToggle={() => toggleStep(step.id)}
+                          onMove={(delta) => moveStep(index, delta)}
+                          onRemove={() => removeStep(step.id)}
+                        />
+                      ))
+                    )}
+                  </div>
+                )}
+
+                <div className="quick-add-section">
+                  <span className="quick-add-label">
+                    Quick add for {selected ? selected.inspection.format.toUpperCase() : "assets"}
+                  </span>
+                  <div className="add-op-grid">
+                    {quickOps.map((item) => (
+                      <Button key={item.key} size="sm" onClick={() => addOp(item.create())}>
+                        <OpIcon kind={item.key} />
+                        {item.label
+                          .replace(" / Nodes", "")
+                          .replace(" (Hullyeah)", "")
+                          .replace(" (Sobel)", "")
+                          .replace(" & Quantize", "")
+                          .replace(" Screen", "")}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Progressive Disclosure: Automation (IFTTT rules, when triggers, fan-out) */}
+                <div className="automation-disclosure">
+                  <button
+                    type="button"
+                    className="automation-disclosure-trigger"
+                    aria-expanded={automationOpen}
+                    onClick={() => setAutomationOpen((open) => !open)}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <span>Automation (IFTTT)</span>
+                      {activeAutomationCount > 0 && (
+                        <Badge tone="accent">{activeAutomationCount} active</Badge>
+                      )}
+                    </span>
+                    {automationOpen ? <ChevronUpIcon size={13} /> : <ChevronDownIcon size={13} />}
+                  </button>
+
+                  {automationOpen && (
+                    <div className="automation-disclosure-body">
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <span className="quick-add-label">When trigger</span>
+                        <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                          {activeWhenCount > 0 && (
+                            <button
+                              type="button"
+                              className="watch-suggest-link"
+                              onClick={() => setWhenTriggers(DEFAULT_WHEN_TRIGGERS)}
+                            >
+                              Reset
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="watch-suggest-link"
+                            onClick={addNewRule}
+                          >
+                            + Add Rule
+                          </button>
+                        </div>
+                      </div>
+                      <div className="when-chip-grid" role="group" aria-label="Metadata trigger conditions">
+                        <button
+                          type="button"
+                          className={`when-chip ${whenTriggers.hasHiddenLayers ? "active" : ""}`}
+                          onClick={() =>
+                            setWhenTriggers((w) => ({ ...w, hasHiddenLayers: !w.hasHiddenLayers }))
+                          }
+                        >
+                          Hidden layers
+                        </button>
+                        <button
+                          type="button"
+                          className={`when-chip ${whenTriggers.minWidth ? "active" : ""}`}
+                          onClick={() =>
+                            setWhenTriggers((w) => ({ ...w, minWidth: w.minWidth ? null : 1024 }))
+                          }
+                        >
+                          Width ≥ 1024px
+                        </button>
+                        <button
+                          type="button"
+                          className={`when-chip ${whenTriggers.hasAnimations ? "active" : ""}`}
+                          onClick={() =>
+                            setWhenTriggers((w) => ({ ...w, hasAnimations: !w.hasAnimations }))
+                          }
+                        >
+                          Animated
+                        </button>
+                        <button
+                          type="button"
+                          className={`when-chip ${whenTriggers.containsColor ? "active" : ""}`}
+                          onClick={() =>
+                            setWhenTriggers((w) => ({
+                              ...w,
+                              containsColor: w.containsColor
+                                ? null
+                                : (selected?.inspection.colors[0] ?? "#ff0000"),
+                            }))
+                          }
+                        >
+                          {whenTriggers.containsColor && (
+                            <span
+                              className="e2-swatch-dot"
+                              style={{ background: whenTriggers.containsColor }}
+                            />
+                          )}
+                          {whenTriggers.containsColor ? `Has ${whenTriggers.containsColor}` : "Has color"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="export-footer">
+                <div>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      marginBottom: 6,
+                    }}
+                  >
+                    <span className="field-label">Export format</span>
+                    <Popover
+                      align="end"
+                      role="menu"
+                      ariaLabel="Add fan-out output"
+                      estimatedWidth={210}
+                      estimatedHeight={220}
+                      className="add-step-menu"
+                      trigger={({ ref, open, toggle }) => (
+                        <button
+                          ref={ref}
+                          type="button"
+                          className="watch-suggest-link"
+                          aria-expanded={open}
+                          aria-haspopup="menu"
+                          onClick={toggle}
+                        >
+                          {fanoutBranches.length > 0
+                            ? `Fan-out (${1 + fanoutBranches.length})`
+                            : "+ Fan-out"}
+                        </button>
+                      )}
+                    >
+                      {({ close }) => (
+                        <div>
+                          <div className="popover-group-title">Add multi-output branch</div>
+                          {FANOUT_PRESETS.map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              role="menuitem"
+                              className="popover-item"
+                              onClick={() => {
+                                setFanoutBranches((prev) => [
+                                  ...prev,
+                                  { ...preset, id: `fo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}` },
+                                ]);
+                                close();
+                              }}
+                            >
+                              <ExportIcon size={13} />
+                              <div>
+                                <div style={{ fontWeight: 550, fontSize: 12 }}>{preset.label}</div>
+                                <div className="popover-item-desc mono">
+                                  {"{stem}"}
+                                  {preset.suffix}.{preset.format}
+                                  {preset.width ? ` · ${preset.width}px` : ""}
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </Popover>
+                  </div>
+
+                  {/* Smart 4-pill Format Picker + Searchable Overflow Popover */}
+                  <div className="smart-format-bar">
+                    {targetFormatPicker.primary.map((fmt) => (
+                      <button
+                        key={fmt}
+                        type="button"
+                        className={`smart-fmt-pill ${effectiveTarget === fmt ? "active" : ""}`}
+                        onClick={() => setTargetFormat(fmt)}
+                      >
+                        {fmt.toUpperCase()}
+                      </button>
+                    ))}
+                    {targetFormatPicker.overflow.length > 0 && (
+                      <Popover
+                        align="end"
+                        role="dialog"
+                        ariaLabel="All compatible target formats"
+                        estimatedWidth={268}
+                        estimatedHeight={290}
+                        className="format-overflow-popover"
+                        trigger={({ ref, open, toggle }) => (
+                          <button
+                            ref={ref}
+                            type="button"
+                            className="smart-fmt-more"
+                            aria-expanded={open}
+                            aria-haspopup="dialog"
+                            onClick={() => {
+                              setFormatQuery("");
+                              toggle();
+                            }}
+                          >
+                            +{targetFormatPicker.overflow.length} ▾
+                          </button>
+                        )}
+                      >
+                        {({ close }) => {
+                          const q = formatQuery.trim().toLowerCase();
+                          const list = targetFormatPicker.allTargets.filter(
+                            (f) => !q || f.toLowerCase().includes(q),
+                          );
+                          return (
+                            <div className="format-overflow-inner">
+                              <Input
+                                value={formatQuery}
+                                placeholder="Search target format (e.g. ktx2, usdz, tsx)…"
+                                style={{ height: 26, fontSize: 11.5 }}
+                                onChange={(e) => setFormatQuery(e.target.value)}
+                              />
+                              <div className="format-overflow-grid">
+                                {list.map((fmt) => (
+                                  <button
+                                    key={fmt}
+                                    type="button"
+                                    className={`smart-fmt-pill ${effectiveTarget === fmt ? "active" : ""}`}
+                                    onClick={() => {
+                                      setTargetFormat(fmt);
+                                      close();
+                                    }}
+                                  >
+                                    {fmt.toUpperCase()}
+                                  </button>
+                                ))}
+                              </div>
+                              <button
+                                type="button"
+                                className="watch-suggest-link"
+                                style={{ alignSelf: "flex-start", fontSize: 11 }}
+                                onClick={() => {
+                                  close();
+                                  setMatrixOpen(true);
+                                }}
+                              >
+                                Browse all 90 formats →
+                              </button>
+                            </div>
+                          );
+                        }}
+                      </Popover>
+                    )}
+                  </div>
+                  {fanoutBranches.length > 0 && (
+                    <div className="fanout-chip-list">
+                      {fanoutBranches.map((branch) => (
+                        <span key={branch.id} className="fanout-chip mono">
+                          +{branch.format.toUpperCase()}
+                          {branch.width ? ` ${branch.width}px` : ""}
+                          <button
+                            type="button"
+                            aria-label={`Remove ${branch.label}`}
+                            onClick={() =>
+                              setFanoutBranches((prev) => prev.filter((b) => b.id !== branch.id))
+                            }
+                          >
+                            <CloseIcon size={10} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {(effectiveTarget === "jpeg" || effectiveTarget === "webp") && (
+                  <div className="field-group">
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
+                      <span className="field-label">Quality</span>
+                      <span className="num">{quality}</span>
+                    </div>
+                    <Slider
+                      ariaLabel="Export quality"
+                      min={10}
+                      max={100}
+                      step={1}
+                      defaultValue={88}
+                      value={quality}
+                      onChange={setQuality}
+                    />
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: 6 }}>
+                  <Button
+                    variant="primary"
+                    style={{ flex: 1, justifyContent: "center" }}
+                    disabled={!selected}
+                    onClick={() => void handleExportSelected()}
+                  >
+                    <ExportIcon size={13} />
+                    {fanoutBranches.length > 0
+                      ? `Export ZIP (${1 + fanoutBranches.length})`
+                      : `Export as ${effectiveTarget.toUpperCase()}`}
+                  </Button>
+                  {assets.length > 0 && (
+                    <Button
+                      onClick={() => setBatchMatrixOpen(true)}
+                      title="Preview live batch output matrix (before/after bytes & engines)"
+                    >
+                      Matrix
+                    </Button>
+                  )}
+                  {assets.length > 1 && (
+                    <Button
+                      disabled={batchBusy}
+                      onClick={() => void handleExportAll()}
+                      title="Export all queued assets as a single ZIP bundle with SHA-256 receipt"
+                    >
+                      {batchBusy ? "Zipping…" : `ZIP All (${assets.length})`}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </aside>
+          </main>
+        )}
+
+        {view === "combine" && (
+          <Suspense fallback={<main className="single-page"><p className="muted">Loading Combine studio...</p></main>}>
+            <CombineView
+              assets={assets}
+              onLoadAllSamples={loadAllSamples}
+              onNotify={(text, tone) => toast.push(text, { tone })}
+            />
+          </Suspense>
+        )}
+
+        {view === "audit" && (
+          <Suspense fallback={<main className="single-page"><p className="muted">Loading Audit view...</p></main>}>
+            <AuditView
+              assets={assets}
+              onLoadAllSamples={loadAllSamples}
+              onApplyFixedAssets={handleApplyFixedAssets}
+              onNotify={(text, tone) => toast.push(text, { tone })}
+            />
+          </Suspense>
+        )}
+
+        {view === "watch" && (
+          <main className="single-page">
+            <div className="ds-hero">
+              <h1 className="page-title">Watch Folder</h1>
+            </div>
+
+            {error && <div className="error-banner">{error}</div>}
+
+            <div className="watch-flow">
+              <FolderPicker
+                id="watch-in"
+                label="Input folder to watch"
+                role="input"
+                value={watchDir}
+                placeholder="/path/to/incoming-assets"
+                disabled={watchStatus.running}
+                badge={
+                  watchDir
+                    ? watchMeta.fileCount != null
+                      ? `${watchMeta.fileCount} assets`
+                      : "Ready"
+                    : "Not set"
+                }
+                badgeTone={watchDir ? "ok" : "neutral"}
+                hint={
+                  <span>
+                    {watchMeta.source === "fs-access"
+                      ? "Connected via Finder · live polling ready"
+                      : watchMeta.source === "tauri"
+                        ? "Native OS filesystem watch"
+                        : "Choose a folder via Finder, drop files, or paste a path"}
+                  </span>
+                }
+                onChange={(val) => {
+                  setWatchDir(val);
+                  setWatchMeta({ source: "manual" });
+                }}
+                onClear={() => {
+                  setWatchDir("");
+                  setWatchMeta({ source: "manual" });
+                }}
+                onPick={handlePickWatchFolder}
+                onDropFolder={(files) => {
+                  const first = files[0] as File & { webkitRelativePath?: string };
+                  const rel = first?.webkitRelativePath ?? "";
+                  const folderName = rel.includes("/") ? rel.split("/")[0] : first?.name ?? "dropped-folder";
+                  setWatchDir(folderName);
+                  setWatchMeta({ source: "webkitdirectory", fileCount: files.length });
+                  toast.push(`Dropped "${folderName}" (${files.length} items)`, { tone: "ok" });
+                }}
+              />
+
+              <div className="watch-flow-arrow" aria-hidden="true">
+                →
+              </div>
+
+              <FolderPicker
+                id="watch-out"
+                label="Output folder"
+                role="output"
+                value={outputDir}
+                placeholder="/path/to/exported-assets"
+                disabled={watchStatus.running}
+                badge={outputDir ? (outputMeta.source === "fs-access" ? "Writable" : "Ready") : "Not set"}
+                badgeTone={outputDir ? "accent" : "neutral"}
+                hint={
+                  !outputDir && watchDir ? (
+                    <>
+                      <span>Where processed exports will be written</span>
+                      <button
+                        type="button"
+                        className="watch-suggest-link"
+                        onClick={() => {
+                          setOutputDir(`${watchDir.replace(/\/+$/, "")}/exported`);
+                          setOutputMeta({ source: "manual" });
+                        }}
+                      >
+                        Use {watchDir.split(/[\\/]/).pop()}/exported
+                      </button>
+                    </>
+                  ) : (
+                    <span>
+                      {outputMeta.source === "fs-access"
+                        ? "Connected via Finder · direct file write enabled"
+                        : `Exports as ${effectiveTarget.toUpperCase()} (${activeOps.length} active ops)`}
+                    </span>
+                  )
+                }
+                onChange={(val) => {
+                  setOutputDir(val);
+                  setOutputMeta({ source: "manual" });
+                }}
+                onClear={() => {
+                  setOutputDir("");
+                  setOutputMeta({ source: "manual" });
+                }}
+                onPick={handlePickOutputFolder}
+              />
+            </div>
+
+            <div className={`status-banner ${watchStatus.running ? "live" : ""}`}>
+              <div>
+                <div className="status-title-row">
+                  <span
+                    className={`status-dot ${watchStatus.running ? "live" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <strong>{watchStatus.running ? "Watching live" : "Watcher idle"}</strong>
+                </div>
+                <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginTop: 2 }}>
+                  {watchStatus.running
+                    ? `${watchStatus.watchDir} → ${watchStatus.outputDir}`
+                    : `Active rule: ${activeOps.length} operations → ${effectiveTarget.toUpperCase()}`}
+                </div>
+              </div>
+              <div style={{ display: "inline-flex", gap: 6 }}>
+                <Button
+                  disabled={!watchDir.trim() || !outputDir.trim()}
+                  onClick={() => {
+                    const entry: WatchRuleBinding = {
+                      id: `wr-${Date.now()}`,
+                      name: `${watchDir.split(/[\\/]/).pop() || "watch"} → ${effectiveTarget.toUpperCase()}`,
+                      inputDir: watchDir.trim(),
+                      outputDir: outputDir.trim(),
+                      opsCount: activeOps.length,
+                      targetFormat: effectiveTarget,
+                    };
+                    setWatchBindings((prev) => [entry, ...prev].slice(0, 12));
+                    toast.push(`Added "${entry.name}" to Multi-Folder Watch`, { tone: "ok" });
+                  }}
+                >
+                  <PlusIcon size={13} /> Add to Multi-Watch
+                </Button>
+                <Button variant={watchStatus.running ? "default" : "primary"} onClick={() => void toggleWatch()}>
+                  {watchStatus.running ? "Stop Watching" : "Start Watching"}
+                </Button>
+              </div>
+            </div>
+
+            {watchBindings.length > 0 && (
+              <section className="ds-section">
+                <div className="ds-section-head">
+                  <div className="ds-section-title">
+                    <h2>Multi-Folder Watch Rules</h2>
+                    <Badge tone="accent">{watchBindings.length}</Badge>
+                  </div>
+                  <MorphButton
+                    size="sm"
+                    active={copiedKey === "multi-watch"}
+                    idleContent={
+                      <>
+                        <CopyIcon size={12} /> Copy watch-all YAML
+                      </>
+                    }
+                    activeContent={
+                      <>
+                        <CheckIcon size={12} /> Copied
+                      </>
+                    }
+                    onClick={() => {
+                      const yml = [
+                        "watchers:",
+                        ...watchBindings.map(
+                          (b) =>
+                            `  - name: "${b.name}"\n    recipe: "./export2.yaml"\n    input: "${b.inputDir}"\n    output: "${b.outputDir}"`,
+                        ),
+                      ].join("\n");
+                      void copyText("multi-watch", yml);
+                    }}
+                  />
+                </div>
+                <div className="multi-watch-list">
+                  {watchBindings.map((b) => (
+                    <div key={b.id} className="ds-card multi-watch-row">
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{b.name}</div>
+                        <div className="mono" style={{ fontSize: 11, color: "var(--e2-ink-muted)" }}>
+                          {b.inputDir} → {b.outputDir}
+                        </div>
+                      </div>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <Badge>{b.opsCount} ops</Badge>
+                        <Badge tone="ok">{b.targetFormat.toUpperCase()}</Badge>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Remove ${b.name}`}
+                          onClick={() => setWatchBindings((prev) => prev.filter((x) => x.id !== b.id))}
+                        >
+                          <TrashIcon size={12} />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <table className="log-table">
+              <colgroup>
+                <col style={{ width: "100px" }} />
+                <col style={{ width: "96px" }} />
+                <col style={{ width: "22%" }} />
+                <col />
+                <col style={{ width: "92px" }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Status</th>
+                  <th>File</th>
+                  <th>Details</th>
+                  <th>Duration</th>
+                </tr>
+              </thead>
+              <tbody>
+                {watchLog.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="log-table-empty">
+                      No events yet. Start watching and drop files into the input folder.
+                    </td>
+                  </tr>
+                ) : (
+                  watchLog.map((entry) => (
+                    <tr key={entry.id}>
+                      <td className="num">{entry.timestamp}</td>
+                      <td>{entry.status.toUpperCase()}</td>
+                      <td className="mono">{entry.input}</td>
+                      <td>{entry.detail}</td>
+                      <td className="num">
+                        {entry.elapsedMs != null ? `${entry.elapsedMs} ms` : "-"}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </main>
+        )}
+
+        {view === "recipe" && (
+          <main className="single-page">
+            <div className="ds-hero">
+              <h1 className="page-title">Recipes &amp; CLI</h1>
+            </div>
+
+            <Suspense fallback={null}>
+              <MacOsStudioCard
+                yamlText={yamlText}
+                watchDir={watchDir}
+                outputDir={outputDir}
+                onNotify={(text, tone) => toast.push(text, { tone })}
+              />
+            </Suspense>
+
+            {/* Saved Recipes & Built-in Studio Presets */}
+            <section className="ds-section">
+              <div className="ds-section-head">
+                <div className="ds-section-title">
+                  <h2>Saved Recipes &amp; Studio Presets</h2>
+                  <Badge>{BUILTIN_RECIPES.length + savedRecipes.length}</Badge>
+                </div>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <Input
+                    value={newRecipeName}
+                    placeholder="Name current pipeline…"
+                    style={{ width: 200, height: 26, fontSize: 12 }}
+                    onChange={(e) => setNewRecipeName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleSaveCurrentRecipe();
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={!newRecipeName.trim()}
+                    onClick={handleSaveCurrentRecipe}
+                  >
+                    <PlusIcon size={12} /> Save Current
+                  </Button>
+                </div>
+              </div>
+
+              <div className="recipe-preset-grid">
+                {[...savedRecipes, ...BUILTIN_RECIPES].map((preset) => (
+                  <div key={preset.id} className="ds-card recipe-card">
+                    <div className="ds-demo-title">
+                      <span>{preset.name}</span>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <Badge tone={preset.builtin ? "neutral" : "accent"}>
+                          {preset.targetFormat?.toUpperCase() ?? "AUTO"}
+                        </Badge>
+                        {!preset.builtin && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Delete ${preset.name}`}
+                            onClick={() => handleDeleteSavedRecipe(preset.id)}
+                          >
+                            <TrashIcon size={12} />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    <p className="ds-card-desc">{preset.description}</p>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "auto" }}>
+                      <span className="num mono" style={{ fontSize: 11, color: "var(--e2-ink-muted)" }}>
+                        {preset.ops.length} ops
+                        {preset.fanout && preset.fanout.length > 0
+                          ? ` · +${preset.fanout.length} fan-out`
+                          : ""}
+                      </span>
+                      <Button size="sm" onClick={() => applyRecipePreset(preset)}>
+                        Load in Workbench
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <div className="field-group">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  Recipe Template Variables (<code className="e2-inline-code">vars:</code>) <Badge tone="accent">{"{{key}}"}</Badge>
+                </span>
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    setRecipeVars((prev) => [
+                      ...prev,
+                      { key: `var_${prev.length + 1}`, value: "value" },
+                    ])
+                  }
+                >
+                  <PlusIcon size={12} /> Add Variable
+                </Button>
+              </div>
+              <div className="vars-grid">
+                {recipeVars.map((item, idx) => (
+                  <div key={idx} className="vars-row">
+                    <Input
+                      mono
+                      value={item.key}
+                      placeholder="key"
+                      style={{ width: 130, height: 28, fontSize: 12 }}
+                      onChange={(e) =>
+                        setRecipeVars((prev) =>
+                          prev.map((v, i) => (i === idx ? { ...v, key: e.target.value } : v)),
+                        )
+                      }
+                    />
+                    <span className="mono" style={{ fontSize: 11.5, color: "var(--e2-ink-muted)" }}>
+                      =
+                    </span>
+                    <Input
+                      mono
+                      value={item.value}
+                      placeholder="default value"
+                      style={{ flex: 1, height: 28, fontSize: 12 }}
+                      onChange={(e) =>
+                        setRecipeVars((prev) =>
+                          prev.map((v, i) => (i === idx ? { ...v, value: e.target.value } : v)),
+                        )
+                      }
+                    />
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`Remove variable ${item.key}`}
+                      onClick={() => setRecipeVars((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      <CloseIcon size={12} />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              <pre className="code-box mono" style={{ marginTop: 6 }}>
+                {`export2 run export2.yaml ./assets -o ./dist${recipeVars
+                  .filter((v) => v.key.trim())
+                  .map((v) => ` --var ${v.key.trim()}=${v.value}`)
+                  .join("")}`}
+              </pre>
+            </div>
+
+            <div className="field-group">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  One-liner CLI command <Badge>Shell</Badge>
+                </span>
+                <MorphButton
+                  size="sm"
+                  active={copiedKey === "cli-tab"}
+                  idleContent={
+                    <>
+                      <CopyIcon size={12} /> Copy
+                    </>
+                  }
+                  activeContent={
+                    <>
+                      <CheckIcon size={12} /> Copied
+                    </>
+                  }
+                  onClick={() => void copyText("cli-tab", cliCommand)}
+                />
+              </div>
+              <pre className="code-box mono">{cliCommand}</pre>
+            </div>
+
+            <div className="field-group">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  Portable Recipe YAML <Badge>YAML</Badge>
+                </span>
+                <div style={{ display: "inline-flex", gap: 6 }}>
+                  <MorphButton
+                    size="sm"
+                    active={copiedKey === "share-url"}
+                    idleContent={
+                      <>
+                        <SparklesIcon size={12} /> Copy Share Link
+                      </>
+                    }
+                    activeContent={
+                      <>
+                        <CheckIcon size={12} /> Link Copied
+                      </>
+                    }
+                    onClick={() => {
+                      window.history.replaceState(null, "", shareRecipeUrl);
+                      void copyText("share-url", shareRecipeUrl);
+                      toast.push("Copied shareable #recipe= URL", { tone: "ok" });
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      triggerBrowserDownload("export2-recipe.yaml", "yaml", null, yamlText)
+                    }
+                  >
+                    <ExportIcon size={12} /> Download .yaml
+                  </Button>
+                  <MorphButton
+                    size="sm"
+                    active={copiedKey === "yaml-tab"}
+                    idleContent={
+                      <>
+                        <CopyIcon size={12} /> Copy YAML
+                      </>
+                    }
+                    activeContent={
+                      <>
+                        <CheckIcon size={12} /> Copied
+                      </>
+                    }
+                    onClick={() => void copyText("yaml-tab", yamlText)}
+                  />
+                </div>
+              </div>
+              <pre className="code-box mono" style={{ maxHeight: 320 }}>
+                {yamlText}
+              </pre>
+            </div>
+
+            {/* Agent-Native MCP Server Card */}
+            <div className="field-group">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  AI Agent MCP Server <Badge tone="ok">stdio JSON-RPC 2.0</Badge>
+                </span>
+                <MorphButton
+                  size="sm"
+                  active={copiedKey === "mcp-tab"}
+                  idleContent={
+                    <>
+                      <CopyIcon size={12} /> Copy MCP Config
+                    </>
+                  }
+                  activeContent={
+                    <>
+                      <CheckIcon size={12} /> Copied
+                    </>
+                  }
+                  onClick={() => void copyText("mcp-tab", MCP_CONFIG_SNIPPET)}
+                />
+              </div>
+              <div className="pill-list" style={{ marginBottom: 4 }}>
+                {[
+                  "inspect_file",
+                  "convert_file",
+                  "batch_convert",
+                  "run_recipe",
+                  "check_assets",
+                  "diff_assets",
+                  "pack_atlas",
+                  "contact_sheet",
+                  "list_formats",
+                ].map((tool) => (
+                  <Badge key={tool}>{tool}</Badge>
+                ))}
+              </div>
+              <pre className="code-box mono">{MCP_CONFIG_SNIPPET}</pre>
+            </div>
+
+            {/* CI Asset Linter & Stdin/Stdout Pipe */}
+            <div className="field-group">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  CI Asset Check &amp; Stdin/Stdout Pipe <Badge>CI / Pre-Commit</Badge>
+                </span>
+                <MorphButton
+                  size="sm"
+                  active={copiedKey === "check-tab"}
+                  idleContent={
+                    <>
+                      <CopyIcon size={12} /> Copy
+                    </>
+                  }
+                  activeContent={
+                    <>
+                      <CheckIcon size={12} /> Copied
+                    </>
+                  }
+                  onClick={() =>
+                    void copyText(
+                      "check-tab",
+                      `export2 check ./assets --forbid-hidden-layers --max-width 2048 --fix\ncat logo.svg | export2 convert - -o - -f png --recolor "#ff0000:#1d4ed8" > logo.png`,
+                    )
+                  }
+                />
+              </div>
+              <pre className="code-box mono">
+                {`# Lint & auto-fix asset budgets in CI\nexport2 check ./assets --forbid-hidden-layers --max-width 2048 --fix\n\n# Stream stdin -> stdout (zero temp files)\ncat logo.svg | export2 convert - -o - -f png --recolor "#ff0000:#1d4ed8" > logo.png`}
+              </pre>
+            </div>
+
+            {/* N-to-1 Combinators, Visual Diff & Video Bridge */}
+            <div className="field-group">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  Visual Diff, N-to-1 Combinators &amp; Video Bridge <Badge tone="accent">CLI + WASM</Badge>
+                </span>
+                <MorphButton
+                  size="sm"
+                  active={copiedKey === "power-cli"}
+                  idleContent={
+                    <>
+                      <CopyIcon size={12} /> Copy
+                    </>
+                  }
+                  activeContent={
+                    <>
+                      <CheckIcon size={12} /> Copied
+                    </>
+                  }
+                  onClick={() =>
+                    void copyText(
+                      "power-cli",
+                      `export2 diff before.svg after.svg --heatmap diff.png --fail-over 1.0\nexport2 atlas ./icons/*.svg -o sprites.png --manifest sprites.json\nexport2 contact-sheet ./renders/*.glb -o review.png --columns 4\nexport2 gif ./frames/*.png -o preview.gif --fps 12\nexport2 video demo.mov -o demo.gif --fps 15 --width 640`,
+                    )
+                  }
+                />
+              </div>
+              <pre className="code-box mono">
+                {`# Perceptual + structural diff with red heatmap (CI regression gate)\nexport2 diff before.svg after.svg --heatmap diff.png --fail-over 1.0\n\n# N-to-1 combinators: sprite atlas, studio contact sheet, animated GIF\nexport2 atlas ./icons/*.svg -o sprites.png --manifest sprites.json\nexport2 contact-sheet ./renders/*.glb -o review.png --columns 4\nexport2 gif ./frames/*.png -o preview.gif --fps 12\n\n# Auto-detected ffmpeg bridge (MP4/MOV/WebM -> GIF/WebP/MP4/PNG)\nexport2 video demo.mov -o demo.gif --fps 15 --width 640`}
+              </pre>
+            </div>
+            {/* OS, Shell & Team CI Scaffolding */}
+            <div className="field-group">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  Natural-Language Compiler, OS &amp; CI Scaffolding <Badge tone="ok">CLI v0.2</Badge>
+                </span>
+                <MorphButton
+                  size="sm"
+                  active={copiedKey === "os-scaffold-cli"}
+                  idleContent={
+                    <>
+                      <CopyIcon size={12} /> Copy
+                    </>
+                  }
+                  activeContent={
+                    <>
+                      <CheckIcon size={12} /> Copied
+                    </>
+                  }
+                  onClick={() =>
+                    void copyText(
+                      "os-scaffold-cli",
+                      `export2 make "make all PNGs 1:1 smart-crop WebP under 150KB with Kodak 2383" -o social.yaml\nexport2 ci-init --pre-commit\nexport2 completions zsh > ~/.zfunc/_export2\nexport2 quick-action social.yaml --name "Export2 Social Pack" -o ~/Library/Services\nexport2 bundle ./export2-out/* -o release-assets.zip`,
+                    )
+                  }
+                />
+              </div>
+              <pre className="code-box mono">
+                {`# Compile plain English into a deterministic YAML recipe offline\nexport2 make "make all PNGs 1:1 smart-crop WebP under 150KB with Kodak 2383" -o social.yaml\n\n# Scaffold GitHub Actions asset check workflow + Git pre-commit hook\nexport2 ci-init --pre-commit\n\n# Install shell completions (zsh, bash, or fish)\nexport2 completions zsh > ~/.zfunc/_export2\n\n# Generate a macOS Finder Quick Action (.workflow) for right-click automation\nexport2 quick-action social.yaml --name "Export2 Social Pack" -o ~/Library/Services\n\n# Package outputs + SHA-256 export2-receipt.json into a .zip bundle\nexport2 bundle ./export2-out/* -o release-assets.zip`}
+              </pre>
+            </div>
+          </main>
+        )}
+
+        {view === "design-system" && (
+          <Suspense fallback={<main className="single-page"><p className="muted">Loading UI Kit...</p></main>}>
+            <DesignSystemView
+              iconVariant={iconVariant}
+              onChangeIconVariant={setIconVariant}
+              onTriggerToast={(text, tone) => toast.push(text, { tone })}
+            />
+          </Suspense>
+        )}
+
+        {matrixOpen && (
+          <Suspense fallback={null}>
+            <FormatMatrixModal
+              open={matrixOpen}
+              onClose={() => setMatrixOpen(false)}
+              onTryFormat={(entry) => void handleTryMatrixFormat(entry)}
+            />
+          </Suspense>
+        )}
+
+        {batchMatrixOpen && (
+          <Suspense fallback={null}>
+            <BatchMatrixModal
+              open={batchMatrixOpen}
+              onClose={() => setBatchMatrixOpen(false)}
+              assets={assets}
+              ops={activeOps}
+              targetFormat={effectiveTarget}
+              quality={quality}
+              fanoutBranches={fanoutBranches}
+              onDownloadZip={() => void handleExportAll()}
+            />
+          </Suspense>
+        )}
+
+        {paletteOpen && (
+          <Suspense fallback={null}>
+            <CommandPalette
+              open={paletteOpen}
+              onClose={() => setPaletteOpen(false)}
+              actions={paletteActions}
+              onApplyCompiled={applyCompiledIntent}
+              presets={[...savedRecipes, ...BUILTIN_RECIPES]}
+            />
+          </Suspense>
+        )}
+
+        <ToastViewport
+          items={toast.items}
+          onDismiss={toast.dismiss}
+          onPauseChange={toast.setPaused}
+        />
+        </div>
+      </TooltipGroup>
+    </IconVariantProvider>
+  );
+}
+
+function StructuredAssetView({
+  inspection,
+  bytesBase64,
+  snippet,
+  scaleFactor = 1,
+  backdrop,
+}: {
+  inspection: QueuedAsset["inspection"];
+  bytesBase64?: string;
+  snippet?: string | null;
+  scaleFactor?: number;
+  backdrop: CanvasBackdrop;
+}) {
+  return (
+    <div className="structured-view">
+      {inspection.kind === "animation" && (
+        <LottieVisualStage inspection={inspection} backdrop={backdrop} />
+      )}
+      {inspection.kind === "model3d" && (
+        <Model3dVisualStage
+          inspection={inspection}
+          bytesBase64={bytesBase64}
+          scaleFactor={scaleFactor}
+          backdrop={backdrop}
+        />
+      )}
+
+      <div className="kv-grid num">
+        <div className="kv-cell">
+          <div className="kv-label">Format</div>
+          <div className="kv-value">{inspection.format.toUpperCase()}</div>
+        </div>
+        <div className="kv-cell">
+          <div className="kv-label">Size</div>
+          <div className="kv-value">{formatBytes(inspection.byte_size)}</div>
+        </div>
+        {inspection.animation?.fps && (
+          <div className="kv-cell">
+            <div className="kv-label">Framerate</div>
+            <div className="kv-value">
+              {inspection.animation.fps} fps · {inspection.animation.frames ?? 0}f
+            </div>
+          </div>
+        )}
+        {inspection.layers.length > 0 && (
+          <div className="kv-cell">
+            <div className="kv-label">Layers</div>
+            <div className="kv-value">{inspection.layers.length}</div>
+          </div>
+        )}
+        {inspection.scene3d && (
+          <>
+            <div className="kv-cell">
+              <div className="kv-label">Meshes / Triangles</div>
+              <div className="kv-value">
+                {inspection.scene3d.mesh_count} / {inspection.scene3d.triangle_count}
+              </div>
+            </div>
+            <div className="kv-cell">
+              <div className="kv-label">Animations / Textures</div>
+              <div className="kv-value">
+                {inspection.scene3d.animation_count} / {inspection.scene3d.texture_count}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {inspection.scene3d && inspection.scene3d.materials.length > 0 && (
+        <div>
+          <div className="field-label" style={{ marginBottom: 6 }}>
+            PBR Materials
+          </div>
+          <div className="pill-list">
+            {inspection.scene3d.materials.map((m) => (
+              <span key={m.index} className="e2-pill e2-mono" style={{ cursor: "default" }}>
+                <span className="e2-swatch-dot" style={{ background: m.base_color }} />
+                {m.name}: {m.base_color}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {inspection.layers.length > 0 && (
+        <div>
+          <div className="field-label" style={{ marginBottom: 6 }}>
+            Layer Tree
+          </div>
+          <div className="pill-list">
+            {inspection.layers.map((l, idx) => (
+              <span
+                key={`${l.name}-${idx}`}
+                className={`e2-pill ${l.visible ? "" : "is-muted"}`}
+                style={{ cursor: "default" }}
+              >
+                {l.name} ({l.layer_type})
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {snippet && <pre className="code-box mono">{snippet}</pre>}
+    </div>
+  );
+}
+
+function OperationEditor({
+  step,
+  index,
+  total,
+  assetColors,
+  canPickCanvas,
+  onRequestCanvasPick,
+  onChange,
+  onToggle,
+  onMove,
+  onRemove,
+}: {
+  step: PipelineStep;
+  index: number;
+  total: number;
+  assetColors: string[];
+  canPickCanvas: boolean;
+  onRequestCanvasPick: (field: "from" | "to") => void;
+  onChange: (next: Operation) => void;
+  onToggle: () => void;
+  onMove: (delta: -1 | 1) => void;
+  onRemove: () => void;
+}) {
+  const { op } = step;
+  return (
+    <div className={`op-item ${step.enabled ? "" : "bypassed"}`}>
+      <div className="op-item-head">
+        <span className="op-title">
+          <span className="op-step-num num">{index + 1}</span>
+          <OpIcon kind={op.op} />
+          <span>{opLabel(op.op)}</span>
+        </span>
+        <div className="op-actions">
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled={index === 0}
+            onClick={() => onMove(-1)}
+            aria-label="Move step up"
+          >
+            <ChevronUpIcon size={13} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled={index === total - 1}
+            onClick={() => onMove(1)}
+            aria-label="Move step down"
+          >
+            <ChevronDownIcon size={13} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onToggle}
+            aria-label={step.enabled ? "Bypass step" : "Enable step"}
+            title={step.enabled ? "Bypass step" : "Enable step"}
+          >
+            {step.enabled ? <EyeIcon size={13} /> : <EyeOffIcon size={13} />}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onRemove}
+            aria-label={`Remove ${op.op}`}
+          >
+            <TrashIcon size={13} />
+          </Button>
+        </div>
+      </div>
+
+      {op.op === "strip-layers" && (
+        <div className={`op-row ${op.target.mode === "matching" ? "" : "is-single"}`}>
+          <Select<"hidden" | "all" | "matching">
+            ariaLabel="Layer target mode"
+            value={op.target.mode}
+            options={[
+              { value: "hidden", label: "Hidden layers" },
+              { value: "all", label: "All layers / groups" },
+              { value: "matching", label: "Matching glob" },
+            ]}
+            onChange={(mode) => {
+              if (mode === "all") {
+                onChange({ op: "strip-layers", target: { mode: "all" } });
+              } else if (mode === "hidden") {
+                onChange({ op: "strip-layers", target: { mode: "hidden" } });
+              } else {
+                onChange({
+                  op: "strip-layers",
+                  target: { mode: "matching", pattern: "guide*" },
+                });
+              }
+            }}
+          />
+          {op.target.mode === "matching" && (
+            <Input
+              mono
+              value={op.target.pattern}
+              placeholder="guide*"
+              onChange={(e) =>
+                onChange({
+                  op: "strip-layers",
+                  target: { mode: "matching", pattern: e.target.value },
+                })
+              }
+            />
+          )}
+        </div>
+      )}
+
+      {op.op === "recolor" && (
+        <>
+          <div className="recolor-pair-row">
+            <ColorPicker
+              label="Source"
+              value={op.from}
+              assetColors={assetColors}
+              onChange={(hex) => onChange({ ...op, from: hex })}
+              onRequestCanvasPick={canPickCanvas ? () => onRequestCanvasPick("from") : undefined}
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              title="Swap source and target colors"
+              aria-label="Swap source and target colors"
+              onClick={() => onChange({ ...op, from: op.to, to: op.from })}
+            >
+              <SwapIcon size={13} />
+            </Button>
+            <ColorPicker
+              label="Target"
+              value={op.to}
+              assetColors={assetColors}
+              onChange={(hex) => onChange({ ...op, to: hex })}
+              onRequestCanvasPick={canPickCanvas ? () => onRequestCanvasPick("to") : undefined}
+            />
+          </div>
+          <div className="preset-tiles-row" role="group" aria-label="Target color presets">
+            {RECOLOR_PRESET_TILES.map((preset) => (
+              <button
+                key={preset.name}
+                type="button"
+                className={`preset-tile ${op.to.toLowerCase() === preset.to ? "active" : ""}`}
+                onClick={() => onChange({ ...op, to: preset.to })}
+              >
+                <span className="preset-tile-chip" style={{ background: preset.to }} />
+                {preset.name}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+            <span style={{ color: "var(--ink-muted)" }}>Tolerance</span>
+            <Slider
+              ariaLabel="Color tolerance"
+              min={0}
+              max={100}
+              step={5}
+              defaultValue={25}
+              value={Math.round(op.tolerance * 100)}
+              onChange={(pct) => onChange({ ...op, tolerance: pct / 100 })}
+            />
+            <span className="num" style={{ minWidth: 30, textAlign: "right" }}>
+              {Math.round(op.tolerance * 100)}%
+            </span>
+          </div>
+          {op.target_name != null && (
+            <Input
+              mono
+              value={op.target_name}
+              placeholder="Material name glob (optional)"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  target_name: e.target.value || null,
+                })
+              }
+            />
+          )}
+        </>
+      )}
+
+      {op.op === "resize" && (
+        <div className="op-row">
+          <Input
+            type="number"
+            numeric
+            placeholder="Width"
+            value={op.width ?? ""}
+            onChange={(e) =>
+              onChange({
+                ...op,
+                width: e.target.value ? Number(e.target.value) : null,
+              })
+            }
+          />
+          <Input
+            type="number"
+            numeric
+            placeholder="Height"
+            value={op.height ?? ""}
+            onChange={(e) =>
+              onChange({
+                ...op,
+                height: e.target.value ? Number(e.target.value) : null,
+              })
+            }
+          />
+        </div>
+      )}
+
+      {op.op === "recolor-map" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {op.pairs.map((pair, pairIdx) => (
+            <div key={pairIdx} className="recolor-map-row">
+              <ColorPicker
+                label={`From ${pairIdx + 1}`}
+                value={pair.from}
+                assetColors={assetColors}
+                onChange={(hex) => {
+                  const next = op.pairs.map((p, i) => (i === pairIdx ? { ...p, from: hex } : p));
+                  onChange({ ...op, pairs: next });
+                }}
+              />
+              <span style={{ color: "var(--e2-ink-muted)", fontSize: 11 }}>→</span>
+              <ColorPicker
+                label={`To ${pairIdx + 1}`}
+                value={pair.to}
+                assetColors={assetColors}
+                onChange={(hex) => {
+                  const next = op.pairs.map((p, i) => (i === pairIdx ? { ...p, to: hex } : p));
+                  onChange({ ...op, pairs: next });
+                }}
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={op.pairs.length <= 1}
+                aria-label="Remove color pair"
+                onClick={() =>
+                  onChange({
+                    ...op,
+                    pairs: op.pairs.filter((_, i) => i !== pairIdx),
+                  })
+                }
+              >
+                <CloseIcon size={11} />
+              </Button>
+            </div>
+          ))}
+          <Button
+            size="sm"
+            onClick={() =>
+              onChange({
+                ...op,
+                pairs: [...op.pairs, { from: "#16a34a", to: "#7c3aed" }],
+              })
+            }
+          >
+            <PlusIcon size={12} /> Add color pair
+          </Button>
+        </div>
+      )}
+
+      {op.op === "pad" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>W</span>
+              <Input
+                type="number"
+                numeric
+                placeholder="512"
+                value={op.width}
+                onChange={(e) => onChange({ ...op, width: Math.max(1, Number(e.target.value) || 512) })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>H</span>
+              <Input
+                type="number"
+                numeric
+                placeholder="512"
+                value={op.height}
+                onChange={(e) => onChange({ ...op, height: Math.max(1, Number(e.target.value) || 512) })}
+              />
+            </label>
+          </div>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Margin</span>
+              <Input
+                type="number"
+                numeric
+                placeholder="36"
+                value={op.margin}
+                onChange={(e) => onChange({ ...op, margin: Math.max(0, Number(e.target.value) || 0) })}
+              />
+            </label>
+            <ColorPicker
+              label="Pad background"
+              value={op.background ?? "#ffffff"}
+              assetColors={assetColors}
+              onChange={(hex) => onChange({ ...op, background: hex })}
+            />
+          </div>
+        </div>
+      )}
+
+      {op.op === "remove-bg" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+            <span style={{ color: "var(--ink-muted)", minWidth: 56 }}>Tolerance</span>
+            <Slider
+              ariaLabel="Background tolerance"
+              min={2}
+              max={60}
+              step={2}
+              defaultValue={16}
+              value={Math.round(op.tolerance * 100)}
+              onChange={(pct) => onChange({ ...op, tolerance: pct / 100 })}
+            />
+            <span className="num" style={{ minWidth: 30, textAlign: "right" }}>
+              {Math.round(op.tolerance * 100)}%
+            </span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+            <span style={{ color: "var(--ink-muted)", minWidth: 56 }}>Feather</span>
+            <Slider
+              ariaLabel="Edge feathering"
+              min={0}
+              max={30}
+              step={2}
+              defaultValue={6}
+              value={Math.round(op.feather * 100)}
+              onChange={(pct) => onChange({ ...op, feather: pct / 100 })}
+            />
+            <span className="num" style={{ minWidth: 30, textAlign: "right" }}>
+              {Math.round(op.feather * 100)}%
+            </span>
+          </div>
+        </div>
+      )}
+
+      {op.op === "center-3d" && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={op.ground_y}
+              onChange={(e) => onChange({ ...op, ground_y: e.target.checked })}
+            />
+            Ground bottom to Y = 0
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={op.normalize_unit}
+              onChange={(e) => onChange({ ...op, normalize_unit: e.target.checked })}
+            />
+            Normalize to 1.0m
+          </label>
+        </div>
+      )}
+
+      {op.op === "adjust-color" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {(
+            [
+              ["Brightness", "brightness", -50, 50, 100],
+              ["Contrast", "contrast", -50, 80, 100],
+              ["Saturation", "saturation", -100, 100, 100],
+              ["Hue", "hue_rotate", -180, 180, 1],
+              ["Blur", "blur", 0, 12, 1],
+            ] as const
+          ).map(([label, key, min, max, scale]) => {
+            const raw = op[key];
+            const val = Math.round(raw * scale);
+            return (
+              <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+                <span style={{ color: "var(--ink-muted)", minWidth: 62 }}>{label}</span>
+                <Slider
+                  ariaLabel={label}
+                  min={min}
+                  max={max}
+                  step={key === "hue_rotate" ? 5 : 1}
+                  value={val}
+                  onChange={(next) => onChange({ ...op, [key]: next / scale })}
+                />
+                <span className="num" style={{ minWidth: 34, textAlign: "right" }}>
+                  {key === "hue_rotate" ? `${val}°` : key === "blur" ? `${val}px` : `${val > 0 ? `+${val}` : val}%`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {op.op === "duotone" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="recolor-pair-row">
+            <ColorPicker
+              label="Shadow"
+              value={op.shadow}
+              assetColors={assetColors}
+              onChange={(hex) => onChange({ ...op, shadow: hex })}
+            />
+            <span style={{ color: "var(--e2-ink-muted)", fontSize: 11 }}>→</span>
+            <ColorPicker
+              label="Highlight"
+              value={op.highlight}
+              assetColors={assetColors}
+              onChange={(hex) => onChange({ ...op, highlight: hex })}
+            />
+          </div>
+          <div className="preset-tiles-row">
+            {[
+              { name: "Cobalt", s: "#1e1b4b", h: "#38bdf8" },
+              { name: "Amber", s: "#291408", h: "#fbbf24" },
+              { name: "Mint", s: "#052e16", h: "#4ade80" },
+            ].map((p) => (
+              <button
+                key={p.name}
+                type="button"
+                className="preset-tile"
+                onClick={() => onChange({ ...op, shadow: p.s, highlight: p.h })}
+              >
+                <span className="preset-tile-chip" style={{ background: `linear-gradient(135deg, ${p.s}, ${p.h})` }} />
+                {p.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {op.op === "aspect-frame" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="when-chip-grid">
+            {[
+              { label: "1:1", rw: 1, rh: 1, w: 512 },
+              { label: "16:9", rw: 16, rh: 9, w: 640 },
+              { label: "9:16", rw: 9, rh: 16, w: 450 },
+              { label: "4:5", rw: 4, rh: 5, w: 480 },
+              { label: "OG", rw: 1200, rh: 630, w: 600 },
+            ].map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className={`when-chip ${op.ratio_w === p.rw && op.ratio_h === p.rh ? "active" : ""}`}
+                onClick={() => onChange({ ...op, ratio_w: p.rw, ratio_h: p.rh, width: p.w })}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <div className="op-row">
+            <Select<AspectFrameMode>
+              ariaLabel="Aspect frame mode"
+              value={op.mode}
+              options={[
+                { value: "smart-crop", label: "Smart crop" },
+                { value: "blur-fill", label: "Blur fill" },
+                { value: "crop", label: "Center crop" },
+                { value: "solid-fill", label: "Solid pad" },
+              ]}
+              onChange={(mode) => onChange({ ...op, mode })}
+            />
+            <Input
+              type="number"
+              numeric
+              value={op.width}
+              placeholder="Width px"
+              onChange={(e) => onChange({ ...op, width: Math.max(64, Number(e.target.value) || 640) })}
+            />
+          </div>
+        </div>
+      )}
+
+      {op.op === "stamp" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <Input
+            mono
+            value={op.text}
+            placeholder="PROOF {width}x{height}"
+            onChange={(e) => onChange({ ...op, text: e.target.value })}
+          />
+          <div className="op-row">
+            <Select<Anchor>
+              ariaLabel="Stamp anchor"
+              value={op.anchor}
+              options={[
+                { value: "bottom-right", label: "Bottom right" },
+                { value: "bottom-left", label: "Bottom left" },
+                { value: "top-right", label: "Top right" },
+                { value: "top-left", label: "Top left" },
+                { value: "center", label: "Center" },
+              ]}
+              onChange={(anchor) => onChange({ ...op, anchor })}
+            />
+            <ColorPicker
+              label="Stamp color"
+              value={op.color}
+              assetColors={["#ffffff", "#161614", "#fbbf24", "#38bdf8"]}
+              onChange={(hex) => onChange({ ...op, color: hex })}
+            />
+          </div>
+        </div>
+      )}
+
+      {op.op === "lut-3d" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="when-chip-grid">
+            {[
+              { id: "kodak-2383", label: "Kodak 2383" },
+              { id: "fuji-velvia", label: "Fuji Velvia" },
+              { id: "bleach-bypass", label: "Bleach" },
+              { id: "warm-film", label: "Warm Film" },
+            ].map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`when-chip ${op.preset === p.id && !op.cube_data ? "active" : ""}`}
+                onClick={() => onChange({ ...op, preset: p.id, cube_data: null })}
+              >
+                {p.label}
+              </button>
+            ))}
+            <label className="when-chip" style={{ cursor: "pointer" }}>
+              {op.cube_data ? "Custom .cube ✓" : "+ .cube"}
+              <input
+                type="file"
+                accept=".cube"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  void file.text().then((text) => {
+                    onChange({ ...op, preset: file.name, cube_data: text });
+                  });
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+            <span style={{ color: "var(--ink-muted)", minWidth: 56 }}>Intensity</span>
+            <Slider
+              ariaLabel="LUT intensity"
+              min={0}
+              max={100}
+              step={5}
+              value={Math.round(op.intensity * 100)}
+              onChange={(pct) => onChange({ ...op, intensity: pct / 100 })}
+            />
+            <span className="num" style={{ minWidth: 32, textAlign: "right" }}>
+              {Math.round(op.intensity * 100)}%
+            </span>
+          </div>
+        </div>
+      )}
+
+      {op.op === "target-size" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="when-chip-grid">
+            {[50, 150, 500].map((kb) => (
+              <button
+                key={kb}
+                type="button"
+                className={`when-chip ${op.max_kb === kb ? "active" : ""}`}
+                onClick={() => onChange({ ...op, max_kb: kb })}
+              >
+                ≤ {kb} KB
+              </button>
+            ))}
+          </div>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Max KB</span>
+              <Input
+                type="number"
+                numeric
+                value={op.max_kb}
+                onChange={(e) =>
+                  onChange({ ...op, max_kb: Math.max(1, Number(e.target.value) || 150) })
+                }
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Min Quality</span>
+              <Input
+                type="number"
+                numeric
+                value={op.min_quality}
+                onChange={(e) =>
+                  onChange({
+                    ...op,
+                    min_quality: Math.max(10, Math.min(95, Number(e.target.value) || 40)),
+                  })
+                }
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {op.op === "decimate-3d" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+            <span style={{ color: "var(--ink-muted)", minWidth: 56 }}>Triangles</span>
+            <Slider
+              ariaLabel="Triangle retention ratio"
+              min={10}
+              max={100}
+              step={5}
+              value={Math.round(op.ratio * 100)}
+              onChange={(pct) => onChange({ ...op, ratio: pct / 100 })}
+            />
+            <span className="num" style={{ minWidth: 34, textAlign: "right" }}>
+              {Math.round(op.ratio * 100)}%
+            </span>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <label className="op-check-label">
+              <input
+                type="checkbox"
+                checked={op.repair ?? true}
+                onChange={(e) => onChange({ ...op, repair: e.target.checked })}
+              />
+              Weld &amp; Repair
+            </label>
+            <label className="op-check-label">
+              <input
+                type="checkbox"
+                checked={op.uv_pack ?? true}
+                onChange={(e) => onChange({ ...op, uv_pack: e.target.checked })}
+              />
+              UV Pack
+            </label>
+            <label className="op-check-label">
+              <input
+                type="checkbox"
+                checked={op.convex_hulls ?? false}
+                onChange={(e) => onChange({ ...op, convex_hulls: e.target.checked })}
+              />
+              UCX Hulls
+            </label>
+          </div>
+        </div>
+      )}
+
+      {op.op === "tonemap" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <Select<TonemapMode>
+            ariaLabel="Tonemap operator"
+            value={op.mode}
+            options={[
+              { value: "aces", label: "ACES Filmic" },
+              { value: "agx", label: "AgX Studio" },
+              { value: "reinhard", label: "Reinhard" },
+            ]}
+            onChange={(mode) => onChange({ ...op, mode })}
+          />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+            <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Exposure</span>
+            <Slider
+              ariaLabel="Exposure EV"
+              min={-30}
+              max={30}
+              step={2}
+              value={Math.round(op.exposure * 10)}
+              onChange={(v) => onChange({ ...op, exposure: v / 10 })}
+            />
+            <span className="num" style={{ minWidth: 38, textAlign: "right" }}>
+              {op.exposure >= 0 ? "+" : ""}
+              {op.exposure.toFixed(1)} EV
+            </span>
+          </div>
+        </div>
+      )}
+
+      {op.op === "normal-map" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+            <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Strength</span>
+            <Slider
+              ariaLabel="Normal map strength"
+              min={5}
+              max={100}
+              step={5}
+              value={Math.round(op.strength * 10)}
+              onChange={(v) => onChange({ ...op, strength: v / 10 })}
+            />
+            <span className="num" style={{ minWidth: 34, textAlign: "right" }}>
+              {op.strength.toFixed(1)}
+            </span>
+          </div>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={op.invert_y}
+              onChange={(e) => onChange({ ...op, invert_y: e.target.checked })}
+            />
+            Invert Green Channel (DirectX)
+          </label>
+        </div>
+      )}
+
+      {op.op === "channel-pack" && (
+        <Select<ChannelPackMode>
+          ariaLabel="PBR channel pack layout"
+          value={op.mode}
+          options={[
+            { value: "orm", label: "glTF ORM (R=AO, G=Rough, B=Metal)" },
+            { value: "mask-hdrp", label: "Unity HDRP Mask Map" },
+            { value: "gray-alpha", label: "Grayscale + Alpha" },
+          ]}
+          onChange={(mode) => onChange({ ...op, mode })}
+        />
+      )}
+
+      {op.op === "tile-seamless" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Crossfade</span>
+          <Slider
+            ariaLabel="Seamless edge blend percent"
+            min={5}
+            max={45}
+            step={5}
+            value={Math.round(op.blend_pct * 100)}
+            onChange={(pct) => onChange({ ...op, blend_pct: pct / 100 })}
+          />
+          <span className="num" style={{ minWidth: 34, textAlign: "right" }}>
+            {Math.round(op.blend_pct * 100)}%
+          </span>
+        </div>
+      )}
+
+      {op.op === "dither" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <Select<DitherMode>
+            ariaLabel="Dither mode"
+            value={op.mode}
+            options={[
+              { value: "floyd-steinberg", label: "Floyd-Steinberg Diffusion" },
+              { value: "bayer4", label: "Bayer 4x4 Ordered" },
+              { value: "gameboy", label: "Retro Handheld (4-Shade)" },
+              { value: "mono", label: "1-Bit Monochrome" },
+            ]}
+            onChange={(mode) => onChange({ ...op, mode })}
+          />
+          {op.mode !== "gameboy" && op.mode !== "mono" && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+              <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Levels</span>
+              <Slider
+                ariaLabel="Dither color levels"
+                min={2}
+                max={12}
+                step={1}
+                value={op.colors}
+                onChange={(colors) => onChange({ ...op, colors })}
+              />
+              <span className="num" style={{ minWidth: 24, textAlign: "right" }}>
+                {op.colors}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {op.op === "pixelate" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Block</span>
+          <Slider
+            ariaLabel="Pixelate block size"
+            min={2}
+            max={32}
+            step={2}
+            value={op.block_size}
+            onChange={(block_size) => onChange({ ...op, block_size })}
+          />
+          <span className="num" style={{ minWidth: 36, textAlign: "right" }}>
+            {op.block_size} px
+          </span>
+        </div>
+      )}
+
+      {op.op === "halftone" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Dot Pitch</span>
+          <Slider
+            ariaLabel="Halftone cell size"
+            min={4}
+            max={20}
+            step={2}
+            value={op.cell_size}
+            onChange={(cell_size) => onChange({ ...op, cell_size })}
+          />
+          <span className="num" style={{ minWidth: 36, textAlign: "right" }}>
+            {op.cell_size} px
+          </span>
+        </div>
+      )}
+
+      {op.op === "qr-stamp" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <Input
+            mono
+            value={op.data}
+            placeholder="URL or verification text…"
+            onChange={(e) => onChange({ ...op, data: e.target.value })}
+          />
+          <Select<Anchor>
+            ariaLabel="QR badge anchor"
+            value={op.anchor}
+            options={[
+              { value: "bottom-right", label: "Bottom Right" },
+              { value: "bottom-left", label: "Bottom Left" },
+              { value: "top-right", label: "Top Right" },
+              { value: "top-left", label: "Top Left" },
+              { value: "center", label: "Center" },
+            ]}
+            onChange={(anchor) => onChange({ ...op, anchor })}
+          />
+        </div>
+      )}
+
+      {op.op === "scale-3d" && (
+        <Input
+          type="number"
+          step={0.1}
+          min={0.01}
+          numeric
+          value={op.factor}
+          onChange={(e) =>
+            onChange({
+              op: "scale-3d",
+              factor: Math.max(0.01, Number(e.target.value) || 1),
+            })
+          }
+        />
+      )}
+
+      {op.op === "audio-normalize" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Target</span>
+          <Slider
+            ariaLabel="Audio normalize target dBFS"
+            min={-18}
+            max={0}
+            step={0.5}
+            value={op.target_db}
+            onChange={(target_db) => onChange({ ...op, target_db })}
+          />
+          <span className="num" style={{ minWidth: 52, textAlign: "right" }}>
+            {op.target_db.toFixed(1)} dB
+          </span>
+        </div>
+      )}
+
+      {op.op === "audio-gain" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Gain</span>
+          <Slider
+            ariaLabel="Audio gain dB"
+            min={-24}
+            max={18}
+            step={0.5}
+            value={op.gain_db}
+            onChange={(gain_db) => onChange({ ...op, gain_db })}
+          />
+          <span className="num" style={{ minWidth: 52, textAlign: "right" }}>
+            {op.gain_db >= 0 ? "+" : ""}
+            {op.gain_db.toFixed(1)} dB
+          </span>
+        </div>
+      )}
+
+      {op.op === "audio-speed" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Speed</span>
+          <Slider
+            ariaLabel="Audio speed multiplier"
+            min={25}
+            max={250}
+            step={5}
+            value={Math.round(op.factor * 100)}
+            onChange={(pct) => onChange({ ...op, factor: pct / 100 })}
+          />
+          <span className="num" style={{ minWidth: 42, textAlign: "right" }}>
+            {op.factor.toFixed(2)}x
+          </span>
+        </div>
+      )}
+
+      {op.op === "audio-fade" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>In (s)</span>
+            <Input
+              type="number"
+              step={0.05}
+              min={0}
+              numeric
+              value={op.fade_in_secs}
+              onChange={(e) =>
+                onChange({ ...op, fade_in_secs: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Out (s)</span>
+            <Input
+              type="number"
+              step={0.05}
+              min={0}
+              numeric
+              value={op.fade_out_secs}
+              onChange={(e) =>
+                onChange({ ...op, fade_out_secs: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "audio-trim" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Start (s)</span>
+            <Input
+              type="number"
+              step={0.05}
+              min={0}
+              numeric
+              value={op.start_secs}
+              onChange={(e) =>
+                onChange({ ...op, start_secs: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Dur (s)</span>
+            <Input
+              type="number"
+              step={0.05}
+              min={0.05}
+              numeric
+              value={op.duration_secs ?? 0.5}
+              onChange={(e) =>
+                onChange({ ...op, duration_secs: Math.max(0.05, Number(e.target.value) || 0.5) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "vision-redact" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <label className="op-check-label">
+              <input
+                type="checkbox"
+                checked={op.faces}
+                onChange={(e) => onChange({ ...op, faces: e.target.checked })}
+              />
+              Faces
+            </label>
+            <label className="op-check-label">
+              <input
+                type="checkbox"
+                checked={op.text}
+                onChange={(e) => onChange({ ...op, text: e.target.checked })}
+              />
+              OCR Text
+            </label>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+            <span style={{ color: "var(--ink-muted)", minWidth: 44 }}>Blur</span>
+            <Slider
+              ariaLabel="Redaction blur radius"
+              min={4}
+              max={32}
+              step={2}
+              value={op.blur_radius}
+              onChange={(blur_radius) => onChange({ ...op, blur_radius })}
+            />
+            <span className="num" style={{ minWidth: 34, textAlign: "right" }}>
+              {op.blur_radius}px
+            </span>
+          </div>
+        </div>
+      )}
+
+      {op.op === "coreml" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <Input
+            mono
+            value={op.model}
+            placeholder="model.mlpackage or ~/.config/export2/models/..."
+            onChange={(e) => onChange({ ...op, model: e.target.value })}
+          />
+          <Select<"ane" | "all" | "gpu" | "cpu">
+            ariaLabel="Core ML compute units"
+            value={op.compute}
+            options={[
+              { value: "ane", label: "Apple Neural Engine (ANE)" },
+              { value: "all", label: "All (ANE + GPU + CPU)" },
+              { value: "gpu", label: "Metal GPU" },
+              { value: "cpu", label: "CPU Only" },
+            ]}
+            onChange={(compute) => onChange({ ...op, compute })}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

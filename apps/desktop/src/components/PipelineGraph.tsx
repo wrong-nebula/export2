@@ -1,0 +1,312 @@
+import { Badge, Button } from "@export2/ui";
+import type {
+  FanoutBranch,
+  Format,
+  Operation,
+  PipelineStep,
+  PreviewResponse,
+  QueuedAsset,
+  WhenTriggers,
+} from "../types";
+import { EyeIcon, EyeOffIcon, LayersIcon, SparklesIcon } from "./Icons";
+
+function summarizeOp(op: Operation): string {
+  switch (op.op) {
+    case "strip-layers":
+      return op.target.mode === "matching" ? `glob ${op.target.pattern}` : op.target.mode;
+    case "flatten":
+      return "merge groups";
+    case "recolor":
+      return `${op.from} -> ${op.to}`;
+    case "recolor-map":
+      return `${op.pairs.length} color pairs`;
+    case "resize":
+      return `${op.width ?? "auto"}x${op.height ?? "auto"} (${op.mode})`;
+    case "pad":
+      return `${op.width}x${op.height} margin ${op.margin}px`;
+    case "remove-bg":
+      return `tol ${Math.round((op.tolerance <= 1 ? op.tolerance : op.tolerance / 255) * 100)}%`;
+    case "trim":
+      return `tol ${op.tolerance}`;
+    case "grayscale":
+      return "luminance";
+    case "invert":
+      return "invert RGB";
+    case "adjust-color":
+      return `B${op.brightness >= 0 ? "+" : ""}${Math.round(op.brightness * 100)}% C${op.contrast >= 0 ? "+" : ""}${Math.round(op.contrast * 100)}%`;
+    case "duotone":
+      return `${op.shadow} -> ${op.highlight}`;
+    case "aspect-frame":
+      return `${op.ratio_w}:${op.ratio_h} ${op.mode} (${op.width}px)`;
+    case "stamp":
+      return `"${op.text}" @ ${op.anchor}`;
+    case "strip-animations":
+      return op.pattern ? `glob ${op.pattern}` : "all clips";
+    case "strip-metadata":
+      return "EXIF / extras";
+    case "scale-3d":
+      return `${op.factor.toFixed(2)}x`;
+    case "center-3d":
+      return op.ground_y ? "origin + Y=0" : "origin";
+    case "decimate-3d":
+      return `${Math.round(op.ratio * 100)}% tris${op.uv_pack ? " + UV" : ""}`;
+    case "target-size":
+      return `<= ${op.max_kb} KB`;
+    case "lut-3d":
+      return `${op.preset} (${Math.round(op.intensity * 100)}%)`;
+    case "tonemap":
+      return `${op.mode.toUpperCase()} (${op.exposure >= 0 ? "+" : ""}${op.exposure.toFixed(1)} EV)`;
+    case "normal-map":
+      return `str ${op.strength.toFixed(1)}${op.invert_y ? " DX" : " GL"}`;
+    case "channel-pack":
+      return op.mode.toUpperCase();
+    case "tile-seamless":
+      return `blend ${Math.round(op.blend_pct * 100)}%`;
+    case "dither":
+      return `${op.mode} (${op.colors} lvl)`;
+    case "pixelate":
+      return `${op.block_size}px blocks`;
+    case "halftone":
+      return `${op.cell_size}px dots`;
+    case "qr-stamp":
+      return `"${op.data.slice(0, 14)}" @ ${op.anchor}`;
+    case "audio-normalize":
+      return `${op.target_db >= 0 ? "+" : ""}${op.target_db.toFixed(1)} dBFS`;
+    case "audio-trim":
+      return `${op.start_secs.toFixed(2)}s${op.duration_secs ? ` (${op.duration_secs.toFixed(2)}s)` : "+"}`;
+    case "audio-fade":
+      return `in ${op.fade_in_secs.toFixed(2)}s / out ${op.fade_out_secs.toFixed(2)}s`;
+    case "audio-gain":
+      return `${op.gain_db >= 0 ? "+" : ""}${op.gain_db.toFixed(1)} dB`;
+    case "audio-reverse":
+      return "reverse frames";
+    case "audio-mono":
+      return "mix to mono";
+    case "audio-speed":
+      return `${op.factor.toFixed(2)}x pitch/tempo`;
+    case "vision-cutout":
+      return "Apple Vision subject mask";
+    case "vision-redact":
+      return `${op.faces ? "faces" : ""}${op.faces && op.text ? " + " : ""}${op.text ? "OCR text" : ""}`;
+    case "vision-deskew":
+      return "document perspective";
+    case "coreml":
+      return `${op.model || "model.mlpackage"} (${op.compute.toUpperCase()})`;
+    case "optimize":
+      return "compact output";
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function PipelineGraph({
+  selected,
+  ruleName,
+  ruleFormats,
+  whenTriggers,
+  steps,
+  soloStepIndex,
+  onSelectSoloStep,
+  onToggleStep,
+  targetFormat,
+  fanoutBranches,
+  preview,
+}: {
+  selected: QueuedAsset | null;
+  ruleName: string;
+  ruleFormats: Format[];
+  whenTriggers: WhenTriggers;
+  steps: PipelineStep[];
+  soloStepIndex: number | null;
+  onSelectSoloStep: (index: number | null) => void;
+  onToggleStep: (stepId: string) => void;
+  targetFormat: Format;
+  fanoutBranches: FanoutBranch[];
+  preview: PreviewResponse | null;
+}) {
+  const triggerBadges: string[] = [];
+  if (whenTriggers.hasHiddenLayers) triggerBadges.push("has_hidden_layers");
+  if (whenTriggers.minWidth) triggerBadges.push(`width >= ${whenTriggers.minWidth}px`);
+  if (whenTriggers.hasAnimations) triggerBadges.push("has_animations");
+  if (whenTriggers.containsColor) triggerBadges.push(`color ${whenTriggers.containsColor}`);
+
+  const engineLabel = preview?.engineUsed ?? "export2-wasm";
+
+  return (
+    <div className="pgraph-root" aria-label="Visual pipeline DAG">
+      {soloStepIndex !== null && (
+        <div className="pgraph-solo-banner">
+          <span>
+            Inspecting after <strong>Step {soloStepIndex + 1}</strong>
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => onSelectSoloStep(null)}>
+            Show full pipeline
+          </Button>
+        </div>
+      )}
+
+      {/* Source Node */}
+      <div className="pgraph-node pgraph-node--source">
+        <div className="pgraph-node-head">
+          <span className="pgraph-node-title">
+            <LayersIcon size={12} />
+            Source
+          </span>
+          <Badge>{selected ? selected.inspection.format.toUpperCase() : "ANY"}</Badge>
+        </div>
+        <div className="pgraph-node-meta">
+          <span>{selected ? selected.name : "Drop or select an asset"}</span>
+          {selected && (
+            <span className="mono num">
+              {selected.inspection.width && selected.inspection.height
+                ? `${selected.inspection.width}×${selected.inspection.height} · `
+                : ""}
+              {formatBytes(selected.inspection.byte_size)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Rule / Filter Node */}
+      {(ruleFormats.length > 0 || triggerBadges.length > 0) && (
+        <>
+          <div className="pgraph-edge" aria-hidden="true" />
+          <div className="pgraph-node pgraph-node--filter">
+            <div className="pgraph-node-head">
+              <span className="pgraph-node-title">Rule Filter · {ruleName}</span>
+              <Badge tone="accent">IFTTT</Badge>
+            </div>
+            <div className="pgraph-chip-row">
+              {ruleFormats.map((f) => (
+                <Badge key={f}>{f.toUpperCase()}</Badge>
+              ))}
+              {triggerBadges.map((t) => (
+                <Badge key={t} tone="accent">
+                  {t}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Step Nodes */}
+      {steps.length === 0 ? (
+        <>
+          <div className="pgraph-edge" aria-hidden="true" />
+          <div className="pgraph-node pgraph-node--muted">
+            <div className="pgraph-node-meta">
+              Pass-through conversion (add operations below or press ⌘K)
+            </div>
+          </div>
+        </>
+      ) : (
+        steps.map((step, index) => {
+          const isSoloTarget = soloStepIndex === index;
+          const isDownstreamOfSolo = soloStepIndex !== null && index > soloStepIndex;
+          return (
+            <div key={step.id} className="pgraph-step-wrap">
+              <div
+                className={`pgraph-edge ${isDownstreamOfSolo ? "is-dimmed" : ""}`}
+                aria-hidden="true"
+              />
+              <div
+                className={`pgraph-node pgraph-node--step ${!step.enabled ? "is-bypassed" : ""} ${
+                  isSoloTarget ? "is-solo" : ""
+                } ${isDownstreamOfSolo ? "is-dimmed" : ""}`}
+              >
+                <div className="pgraph-node-head">
+                  <button
+                    type="button"
+                    className="pgraph-step-pick"
+                    title="Click to solo live preview right after this step"
+                    onClick={() => onSelectSoloStep(isSoloTarget ? null : index)}
+                  >
+                    <span className="op-step-num num">{index + 1}</span>
+                    <span className="pgraph-step-name">{step.op.op}</span>
+                    {isSoloTarget && <Badge tone="accent">SOLO</Badge>}
+                  </button>
+                  <button
+                    type="button"
+                    className="pgraph-eye-btn"
+                    title={step.enabled ? "Bypass step" : "Enable step"}
+                    aria-label={step.enabled ? "Bypass step" : "Enable step"}
+                    onClick={() => onToggleStep(step.id)}
+                  >
+                    {step.enabled ? <EyeIcon size={12} /> : <EyeOffIcon size={12} />}
+                  </button>
+                </div>
+                <div className="pgraph-node-meta mono">
+                  <span>{summarizeOp(step.op)}</span>
+                  <button
+                    type="button"
+                    className="pgraph-solo-link"
+                    onClick={() => onSelectSoloStep(isSoloTarget ? null : index)}
+                  >
+                    {isSoloTarget ? "Release" : "Inspect here"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })
+      )}
+
+      {/* Engine Router Node */}
+      <div className="pgraph-edge" aria-hidden="true" />
+      <div className="pgraph-node pgraph-node--engine">
+        <div className="pgraph-node-head">
+          <span className="pgraph-node-title">
+            <SparklesIcon size={12} />
+            Engine Router
+          </span>
+          <Badge tone="accent">{engineLabel}</Badge>
+        </div>
+        <div className="pgraph-node-meta">
+          <span>
+            {soloStepIndex !== null
+              ? `Previewing steps 1..${soloStepIndex + 1}`
+              : `${steps.filter((s) => s.enabled).length} active ops`}
+          </span>
+          {preview && <span className="mono num">{preview.elapsedMs} ms</span>}
+        </div>
+      </div>
+
+      {/* Outputs + Fan-out */}
+      <div className="pgraph-edge" aria-hidden="true" />
+      <div className="pgraph-outputs">
+        <div className="pgraph-node pgraph-node--output">
+          <div className="pgraph-node-head">
+            <span className="pgraph-node-title">Primary Output</span>
+            <Badge tone="ok">{targetFormat.toUpperCase()}</Badge>
+          </div>
+          <div className="pgraph-node-meta mono num">
+            <span>{preview ? formatBytes(preview.after.byte_size) : "Ready"}</span>
+            {preview?.after.width && preview.after.height && (
+              <span>
+                {preview.after.width}×{preview.after.height}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {fanoutBranches.map((branch) => (
+          <div key={branch.id} className="pgraph-node pgraph-node--fanout">
+            <div className="pgraph-node-head">
+              <span className="pgraph-node-title">{branch.label}</span>
+              <Badge>{branch.format.toUpperCase()}</Badge>
+            </div>
+            <div className="pgraph-node-meta mono">
+              <span>suffix {branch.suffix}</span>
+              {branch.width && <span>{branch.width}px</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

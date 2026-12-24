@@ -1,0 +1,605 @@
+//! Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio (`export2 mcp`).
+//!
+//! Exposes `export2-core` inspection, single-file conversion, parallel batch conversion,
+//! YAML recipe execution, and format capability discovery to AI agents.
+
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use export2_core::{
+    AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, Recipe, Rgba, Rule,
+    check_path, contact_sheet, diff_files, inspect_file, pack_atlas, process_file, run_recipe,
+};
+use serde_json::{Value, json};
+
+const PROTOCOL_VERSION: &str = "2024-11-05";
+
+/// Runs the Export² MCP server over newline-delimited JSON-RPC 2.0 on stdin/stdout.
+pub fn run_stdio() -> Result<()> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut reader = io::BufReader::new(stdin.lock());
+    let mut writer = io::BufWriter::new(stdout.lock());
+
+    while let Some(raw) = read_message(&mut reader)? {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let parsed: Value = match serde_json::from_str(&raw) {
+            Ok(val) => val,
+            Err(err) => {
+                write_message(
+                    &mut writer,
+                    &json_rpc_error(&Value::Null, -32700, &format!("Parse error: {err}")),
+                )?;
+                continue;
+            }
+        };
+
+        if let Some(reply) = handle_request(&parsed) {
+            write_message(&mut writer, &reply)?;
+        }
+    }
+
+    Ok(())
+}
+
+fn read_message<R: BufRead>(reader: &mut R) -> io::Result<Option<String>> {
+    let mut first = String::new();
+    let n = reader.read_line(&mut first)?;
+    if n == 0 {
+        return Ok(None);
+    }
+
+    // Support LSP-style Content-Length framing as well as newline-delimited JSON-RPC.
+    if first.to_ascii_lowercase().starts_with("content-length:") {
+        let len_str = first
+            .split_once(':')
+            .map_or("", |(_, v)| v.trim());
+        let content_len: usize = len_str.parse().unwrap_or(0);
+        let mut header_line = String::new();
+        loop {
+            header_line.clear();
+            let read = reader.read_line(&mut header_line)?;
+            if read == 0 || header_line == "\r\n" || header_line == "\n" {
+                break;
+            }
+        }
+        let mut buf = vec![0u8; content_len];
+        reader.read_exact(&mut buf)?;
+        return Ok(Some(String::from_utf8_lossy(&buf).into_owned()));
+    }
+
+    Ok(Some(first))
+}
+
+fn write_message<W: Write>(writer: &mut W, payload: &Value) -> io::Result<()> {
+    let line = serde_json::to_string(payload)?;
+    writer.write_all(line.as_bytes())?;
+    writer.write_all(b"\n")?;
+    writer.flush()
+}
+
+fn handle_request(req: &Value) -> Option<Value> {
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = req.get("params").cloned().unwrap_or(Value::Null);
+
+    // Notifications (no `id`) do not receive responses.
+    let id = id?;
+
+    let response = match method {
+        "initialize" => {
+            let client_ver = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(PROTOCOL_VERSION);
+            json_rpc_ok(
+                &id,
+                &json!({
+                    "protocolVersion": client_ver,
+                    "capabilities": {
+                        "tools": {}
+                    },
+                    "serverInfo": {
+                        "name": "export2",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }),
+            )
+        }
+        "ping" => json_rpc_ok(&id, &json!({})),
+        "tools/list" => json_rpc_ok(&id, &json!({ "tools": tool_definitions() })),
+        "tools/call" => {
+            let name = params
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match call_tool(name, &args) {
+                Ok(data) => {
+                    let text = serde_json::to_string_pretty(&data)
+                        .unwrap_or_else(|_| data.to_string());
+                    json_rpc_ok(
+                        &id,
+                        &json!({
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": data,
+                            "isError": false
+                        }),
+                    )
+                }
+                Err(err) => json_rpc_ok(
+                    &id,
+                    &json!({
+                        "content": [{ "type": "text", "text": err }],
+                        "isError": true
+                    }),
+                ),
+            }
+        }
+        other => json_rpc_error(&id, -32601, &format!("Method not found: {other}")),
+    };
+
+    Some(response)
+}
+
+fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
+    match name {
+        "inspect_file" => tool_inspect_file(args),
+        "convert_file" => tool_convert_file(args),
+        "batch_convert" => tool_batch_convert(args),
+        "run_recipe" => tool_run_recipe(args),
+        "check_assets" => tool_check_assets(args),
+        "diff_assets" => tool_diff_assets(args),
+        "pack_atlas" => tool_pack_atlas(args),
+        "contact_sheet" => tool_contact_sheet(args),
+        "list_formats" => Ok(tool_list_formats()),
+        other => Err(format!("Unknown tool: {other}")),
+    }
+}
+
+fn tool_inspect_file(args: &Value) -> Result<Value, String> {
+    let path = require_str(args, "path")?;
+    let info = inspect_file(Path::new(path)).map_err(|e| e.to_string())?;
+    serde_json::to_value(&info).map_err(|e| e.to_string())
+}
+
+fn tool_convert_file(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target_format = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let quality = args
+        .get("quality")
+        .and_then(Value::as_u64)
+        .map(|q| q.clamp(1, 100) as u8);
+    let ops = parse_ops(args.get("ops"))?;
+
+    let processed = process_file(&input, &output, &ops, target_format, quality)
+        .map_err(|e| e.to_string())?;
+
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": processed.source_format,
+        "output_format": processed.output_format,
+        "input_bytes": processed.before.byte_size,
+        "output_bytes": processed.after.byte_size,
+        "applied_ops": processed.applied_ops,
+        "elapsed_ms": processed.elapsed_ms,
+        "after": processed.after,
+    }))
+}
+
+fn tool_batch_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output_dir = PathBuf::from(require_str(args, "output_dir")?);
+    let target_format = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let quality = args
+        .get("quality")
+        .and_then(Value::as_u64)
+        .map(|q| q.clamp(1, 100) as u8);
+    let glob = args.get("glob").and_then(Value::as_str).map(str::to_owned);
+    let dry_run = args
+        .get("dry_run")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let ops = parse_ops(args.get("ops"))?;
+
+    let recipe = Recipe {
+        name: "MCP Batch Convert".to_owned(),
+        description: None,
+        vars: std::collections::BTreeMap::new(),
+        rules: vec![Rule {
+            name: "batch".to_owned(),
+            when: MatchFilter {
+                glob,
+                formats: Vec::new(),
+                ..Default::default()
+            },
+            ops,
+            export: OutputSpec {
+                format: target_format,
+                filename: None,
+                subdir: None,
+                quality,
+            },
+            exports: Vec::new(),
+        }],
+    };
+    let mode = if dry_run {
+        ExecutionMode::DryRun
+    } else {
+        ExecutionMode::Apply
+    };
+    let report = run_recipe(&recipe, &input, &output_dir, mode).map_err(|e| e.to_string())?;
+    serde_json::to_value(&report).map_err(|e| e.to_string())
+}
+
+fn tool_run_recipe(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output_dir = PathBuf::from(require_str(args, "output_dir")?);
+    let dry_run = args
+        .get("dry_run")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let recipe = if let Some(yaml) = args.get("recipe_yaml").and_then(Value::as_str) {
+        Recipe::from_yaml_str(yaml).map_err(|e| e.to_string())?
+    } else if let Some(path) = args.get("recipe_path").and_then(Value::as_str) {
+        Recipe::from_file(Path::new(path)).map_err(|e| e.to_string())?
+    } else {
+        return Err("provide either `recipe_path` or `recipe_yaml`".to_owned());
+    };
+
+    let mode = if dry_run {
+        ExecutionMode::DryRun
+    } else {
+        ExecutionMode::Apply
+    };
+    let report = run_recipe(&recipe, &input, &output_dir, mode).map_err(|e| e.to_string())?;
+    serde_json::to_value(&report).map_err(|e| e.to_string())
+}
+
+fn tool_check_assets(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let fix = args.get("fix").and_then(Value::as_bool).unwrap_or(false);
+    let policy = AssetPolicy {
+        max_bytes: args
+            .get("max_bytes")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize),
+        max_width: args
+            .get("max_width")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32),
+        max_height: args
+            .get("max_height")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32),
+        forbid_hidden_layers: args
+            .get("forbid_hidden_layers")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_animations: args
+            .get("forbid_animations")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_triangles: args
+            .get("max_triangles")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize),
+    };
+    let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
+    serde_json::to_value(&report).map_err(|e| e.to_string())
+}
+
+fn tool_diff_assets(args: &Value) -> Result<Value, String> {
+    let before = PathBuf::from(require_str(args, "before")?);
+    let after = PathBuf::from(require_str(args, "after")?);
+    let heatmap = args
+        .get("heatmap")
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+    let diff = diff_files(&before, &after, heatmap.as_deref()).map_err(|e| e.to_string())?;
+    serde_json::to_value(&diff).map_err(|e| e.to_string())
+}
+
+fn tool_pack_atlas(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let manifest = args
+        .get("manifest")
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+    let padding = args.get("padding").and_then(Value::as_u64).unwrap_or(4) as u32;
+    let max_width = args.get("max_width").and_then(Value::as_u64).unwrap_or(2048) as u32;
+    let res = pack_atlas(&inputs, &output, manifest.as_deref(), padding, max_width)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(&res).map_err(|e| e.to_string())
+}
+
+fn tool_contact_sheet(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let columns = args.get("columns").and_then(Value::as_u64).unwrap_or(4) as u32;
+    let cell_size = args.get("cell_size").and_then(Value::as_u64).unwrap_or(192) as u32;
+    let gap = args.get("gap").and_then(Value::as_u64).unwrap_or(12) as u32;
+    let bg = args
+        .get("background")
+        .and_then(Value::as_str)
+        .unwrap_or("#f5f4f0")
+        .parse::<Rgba>()
+        .map_err(|e| e.to_string())?;
+    let (w, h) =
+        contact_sheet(&inputs, &output, columns, cell_size, gap, bg).map_err(|e| e.to_string())?;
+    Ok(json!({ "output": output.display().to_string(), "width": w, "height": h, "count": inputs.len() }))
+}
+
+fn require_path_list(args: &Value, key: &str) -> Result<Vec<PathBuf>, String> {
+    let arr = args
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("missing required string array `{key}`"))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for v in arr {
+        let s = v
+            .as_str()
+            .ok_or_else(|| format!("every entry in `{key}` must be a string path"))?;
+        out.push(PathBuf::from(s));
+    }
+    Ok(out)
+}
+
+fn tool_list_formats() -> Value {
+    let all = [
+        Format::Png,
+        Format::Jpeg,
+        Format::Webp,
+        Format::Gif,
+        Format::Ico,
+        Format::Icns,
+        Format::Psd,
+        Format::Svg,
+        Format::Lottie,
+        Format::Glb,
+        Format::Gltf,
+        Format::Obj,
+        Format::Stl,
+        Format::Tiff,
+        Format::Tga,
+        Format::Pdf,
+    ];
+    let formats: Vec<Value> = all
+        .iter()
+        .map(|f| {
+            json!({
+                "format": f,
+                "extension": f.extension(),
+                "kind": f.kind(),
+                "mime": f.mime_type(),
+                "export_targets": f.export_targets(),
+            })
+        })
+        .collect();
+    json!({
+        "formats": formats,
+        "operations": [
+            "strip-layers",
+            "flatten",
+            "recolor",
+            "recolor-map",
+            "resize",
+            "pad",
+            "trim",
+            "remove-bg",
+            "composite",
+            "grayscale",
+            "invert",
+            "adjust-color",
+            "duotone",
+            "aspect-frame",
+            "stamp",
+            "lut-3d",
+            "target-size",
+            "strip-animations",
+            "strip-metadata",
+            "scale-3d",
+            "center-3d",
+            "decimate-3d",
+            "optimize",
+            "exec"
+        ]
+    })
+}
+
+fn parse_ops(raw: Option<&Value>) -> Result<Vec<Operation>, String> {
+    match raw {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(val) => serde_json::from_value::<Vec<Operation>>(val.clone())
+            .map_err(|e| format!("invalid ops array: {e}")),
+    }
+}
+
+fn require_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| format!("missing required string parameter `{key}`"))
+}
+
+fn json_rpc_ok(id: &Value, result: &Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result
+    })
+}
+
+fn json_rpc_error(id: &Value, code: i32, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message
+        }
+    })
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "JSON schema catalog lists all 9 MCP tools in one declarative array"
+)]
+fn tool_definitions() -> Value {
+    let ops_schema = json!({
+        "type": "array",
+        "description": "Ordered list of Export² operations (e.g. {\"op\":\"strip-layers\",\"target\":{\"mode\":\"hidden\"}}, {\"op\":\"recolor\",\"from\":\"#ff0000\",\"to\":\"#1d4ed8\",\"tolerance\":0.25}, {\"op\":\"resize\",\"width\":512,\"mode\":\"fit\"}, {\"op\":\"trim\"}, {\"op\":\"scale-3d\",\"factor\":0.5}, {\"op\":\"optimize\"}).",
+        "items": { "type": "object" }
+    });
+
+    json!([
+        {
+            "name": "inspect_file",
+            "description": "Inspect a 2D raster (PNG/JPG/WebP/GIF/ICO), PSD, SVG, Lottie JSON, or 3D (GLB/glTF/OBJ/STL) file to read its dimensions, layers, colors, animations, 3D materials/nodes, and supported export targets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute or relative path to the asset file." }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "convert_file",
+            "description": "Convert and transform a single creative asset through an ordered pipeline of operations and write the output file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to source asset file." },
+                    "output": { "type": "string", "description": "Path to destination file." },
+                    "format": { "type": "string", "description": "Optional explicit target format (png, webp, jpeg, gif, ico, svg, lottie, glb, gltf, obj, stl)." },
+                    "quality": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Optional JPEG/WebP quality." },
+                    "ops": ops_schema
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "batch_convert",
+            "description": "Convert and transform all matching assets in a directory in parallel using Rayon.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Input file or directory path." },
+                    "output_dir": { "type": "string", "description": "Destination directory for exported assets." },
+                    "format": { "type": "string", "description": "Optional target format." },
+                    "glob": { "type": "string", "description": "Optional filename glob filter (e.g. '*.svg')." },
+                    "quality": { "type": "integer", "minimum": 1, "maximum": 100 },
+                    "dry_run": { "type": "boolean", "description": "If true, plans outputs without writing files." },
+                    "ops": ops_schema
+                },
+                "required": ["input", "output_dir"]
+            }
+        },
+        {
+            "name": "run_recipe",
+            "description": "Execute a deterministic Export² YAML/JSON recipe across a file or directory in parallel.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "recipe_path": { "type": "string", "description": "Path to a .yaml/.json recipe file." },
+                    "recipe_yaml": { "type": "string", "description": "Inline YAML recipe string (alternative to recipe_path)." },
+                    "input": { "type": "string", "description": "Input file or directory." },
+                    "output_dir": { "type": "string", "description": "Destination directory." },
+                    "dry_run": { "type": "boolean" }
+                },
+                "required": ["input", "output_dir"]
+            }
+        },
+        {
+            "name": "check_assets",
+            "description": "Lint creative assets against size, dimension, hidden-layer, animation, or 3D triangle budgets, with optional in-place auto-fix.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "File or directory path to lint." },
+                    "max_bytes": { "type": "integer" },
+                    "max_width": { "type": "integer" },
+                    "max_height": { "type": "integer" },
+                    "forbid_hidden_layers": { "type": "boolean" },
+                    "forbid_animations": { "type": "boolean" },
+                    "max_triangles": { "type": "integer" },
+                    "fix": { "type": "boolean", "description": "Automatically repair fixable violations in place." }
+                },
+                "required": ["input"]
+            }
+        },
+        {
+            "name": "diff_assets",
+            "description": "Compute perceptual pixel diff (changed %, RMSE, optional heatmap PNG) and structural diff (layers, colors, 3D triangles) between two creative assets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "before": { "type": "string", "description": "Original asset path." },
+                    "after": { "type": "string", "description": "Modified asset path." },
+                    "heatmap": { "type": "string", "description": "Optional output path for diff heatmap PNG." }
+                },
+                "required": ["before", "after"]
+            }
+        },
+        {
+            "name": "pack_atlas",
+            "description": "Pack multiple creative assets (PNG, SVG, PSD, Lottie, GLB) into a single texture atlas PNG/WebP and JSON sprite manifest.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" } },
+                    "output": { "type": "string" },
+                    "manifest": { "type": "string" },
+                    "padding": { "type": "integer" },
+                    "max_width": { "type": "integer" }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "contact_sheet",
+            "description": "Render multiple mixed creative assets (2D, SVG, PSD, Lottie, 3D GLB) into a labeled studio contact sheet grid image.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" } },
+                    "output": { "type": "string" },
+                    "columns": { "type": "integer" },
+                    "cell_size": { "type": "integer" },
+                    "gap": { "type": "integer" },
+                    "background": { "type": "string" }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "list_formats",
+            "description": "List all supported media formats, valid export target matrices, and available operations.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    ])
+}

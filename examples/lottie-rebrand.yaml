@@ -1,0 +1,23 @@
+name: Lottie Rebrand & Compact
+description: Remove hidden/watermark layers, swap primary red to cobalt blue across keyframes, and minify JSON
+rules:
+  - name: Rebrand Lottie JSON
+    when:
+      formats: [lottie]
+    ops:
+      - op: strip-layers
+        target:
+          mode: hidden
+      - op: strip-layers
+        target:
+          mode: matching
+          pattern: "*watermark*"
+      - op: recolor
+        from: red
+        to: "#1d4ed8"
+        tolerance: 0.25
+      - op: strip-metadata
+      - op: optimize
+    export:
+      format: lottie
+      filename: "{stem}.rebrand.{ext}"
