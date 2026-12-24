@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  rust:
+    name: Rust (clippy + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy (native)
+        run: cargo clippy -p export2-core -p export2-cli -p export2-wasm --all-targets -- -D warnings
+      - name: Clippy (wasm32)
+        run: cargo clippy -p export2-wasm --target wasm32-unknown-unknown -- -D warnings
+      - name: Integration & unit tests
+        run: |
+          cargo test -p export2-core --test integration
+          cargo test -p export2-wasm
+          cargo test -p export2-cli
+
+  desktop:
+    name: Desktop & WASM PBT
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Typecheck & Vite build
+        run: bun run build
+      - name: Property-based tests (34 suites)
+        run: bun run test:pbt

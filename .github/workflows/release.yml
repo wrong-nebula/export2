@@ -1,0 +1,187 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create draft release if missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create "$TAG" \
+              --repo "${{ github.repository }}" \
+              --draft \
+              --title "Export² $TAG" \
+              --notes "Prebuilt CLI binaries and desktop installers for Export² ($TAG)."
+
+  cli:
+    name: CLI (${{ matrix.target }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            ext: tar.gz
+            bin: export2
+            build_apple_ml: true
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            ext: tar.gz
+            bin: export2
+            build_apple_ml: false
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            ext: tar.gz
+            bin: export2
+            build_apple_ml: false
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: zip
+            bin: export2.exe
+            build_apple_ml: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.target }}
+
+      - name: Build export2-cli
+        shell: bash
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=."
+        run: cargo build --release -p export2-cli --target ${{ matrix.target }}
+
+      - name: Build export2-apple-ml helper (macOS Apple Silicon)
+        if: matrix.build_apple_ml == true
+        shell: bash
+        run: |
+          mkdir -p staging
+          swiftc -O -parse-as-library \
+            -framework Foundation -framework Vision -framework CoreML -framework CoreImage -framework AppKit \
+            crates/export2-apple-ml/src/main.swift -o staging/export2-apple-ml
+
+      - name: Package CLI archive
+        shell: bash
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          NAME="export2-${TAG}-${{ matrix.target }}"
+          mkdir -p staging
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" staging/
+          cp LICENSE README.md staging/
+          if [ "${{ matrix.ext }}" = "tar.gz" ]; then
+            tar -czf "${NAME}.tar.gz" -C staging .
+          else
+            powershell -Command "Compress-Archive -Path staging/* -DestinationPath '${NAME}.zip' -Force"
+          fi
+          echo "ASSET=${NAME}.${{ matrix.ext }}" >> "$GITHUB_ENV"
+
+      - name: Upload CLI artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" "$ASSET" --clobber --repo "${{ github.repository }}"
+
+  desktop:
+    name: Desktop (${{ matrix.target }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            args: "--target aarch64-apple-darwin --bundles dmg"
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            args: "--target x86_64-apple-darwin --bundles dmg"
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            args: "--bundles deb,appimage"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: "--bundles nsis,msi"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.target }}
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: bun install --frozen-lockfile
+
+      - name: Build and upload Tauri desktop bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=."
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ needs.prepare.outputs.tag }}
+          releaseName: "Export² ${{ needs.prepare.outputs.tag }}"
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  publish:
+    name: Generate checksums & publish release
+    needs: [prepare, cli, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate SHA256SUMS.txt and publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p release-assets
+          gh release download "$TAG" --dir release-assets --repo "${{ github.repository }}"
+          rm -f release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          gh release upload "$TAG" release-assets/SHA256SUMS.txt --clobber --repo "${{ github.repository }}"
+          gh release edit "$TAG" --draft=false --repo "${{ github.repository }}"

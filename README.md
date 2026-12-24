@@ -1,8 +1,26 @@
 # Export²
 
+[![CI](https://github.com/wrong-nebula/export2/actions/workflows/ci.yml/badge.svg)](https://github.com/wrong-nebula/export2/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/wrong-nebula/export2?label=release)](https://github.com/wrong-nebula/export2/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+
 Convert and edit creative files in one step.
 
 Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 90 image, vector, animation, 3D, audio, font, and palette formats. Chain structural edits (strip layers, recolor, resize, decimate, normalize) with format conversion, or run YAML recipes on a folder.
+
+![Export² multi-format pipeline preview](./docs/preview.png)
+
+## Install
+
+### Prebuilt binaries (macOS, Linux, Windows)
+
+Download the latest CLI archive or desktop installer (`.dmg`, `.deb`, `.AppImage`, `.msi`, `.exe`) from [GitHub Releases](https://github.com/wrong-nebula/export2/releases/latest).
+
+### From source (Cargo)
+
+```bash
+cargo install --git https://github.com/wrong-nebula/export2 export2-cli
+```
 
 ## Quickstart
 
@@ -10,20 +28,20 @@ Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transformin
 
 ```bash
 # Inspect layers, colors, dimensions, or 3D materials
-cargo run -p export2-cli -- inspect logo.svg
+export2 inspect logo.svg
 
 # Strip hidden layers, shift red to blue, resize, and export PNG
-cargo run -p export2-cli -- convert logo.svg -o logo.png \
+export2 convert logo.svg -o logo.png \
   --strip-layers hidden \
   --recolor red:#1d4ed8 \
   --width 512
 
 # Run a recipe across a folder, or watch for incoming files
-cargo run -p export2-cli -- run examples/design-pipeline.yaml ./raw -o ./dist
-cargo run -p export2-cli -- watch examples/design-pipeline.yaml ./inbox -o ./dist
+export2 run examples/design-pipeline.yaml ./raw -o ./dist
+export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
 ```
 
-### Desktop App
+### Desktop App (from source)
 
 ```bash
 cd apps/desktop
