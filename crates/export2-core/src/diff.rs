@@ -1,5 +1,6 @@
 //! Perceptual pixel and structural diffing across creative formats (`export2 diff`).
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -68,8 +69,34 @@ pub fn diff_bytes(
     after_bytes: &[u8],
     after_hint: Option<&Path>,
 ) -> Result<DiffResult> {
-    let before = inspect_bytes(before_bytes, before_hint)?;
-    let after = inspect_bytes(after_bytes, after_hint)?;
+    // Decode raster inputs once and reuse the RGBA buffer for both inspection and pixel diff.
+    let inspect_and_render =
+        |bytes: &[u8], hint: Option<&Path>| -> Result<(AssetInspection, Option<RgbaImage>)> {
+            let fmt = Format::detect(hint, bytes)?;
+            if fmt.is_raster()
+                && !matches!(fmt, Format::Gif | Format::Apng | Format::Ico | Format::Icns)
+                && let Ok(img) = raster::decode_rgba(bytes, fmt)
+            {
+                let info = raster::inspect_rgba(&img, fmt, bytes.len());
+                return Ok((info, Some(img)));
+            }
+            let info = inspect_bytes(bytes, hint)?;
+            let rendered = render_to_rgba(bytes, hint, info.format).ok();
+            Ok((info, rendered))
+        };
+
+    #[cfg(feature = "native")]
+    let (before_res, after_res) = rayon::join(
+        || inspect_and_render(before_bytes, before_hint),
+        || inspect_and_render(after_bytes, after_hint),
+    );
+    #[cfg(not(feature = "native"))]
+    let (before_res, after_res) = (
+        inspect_and_render(before_bytes, before_hint),
+        inspect_and_render(after_bytes, after_hint),
+    );
+    let (before, before_img) = before_res?;
+    let (after, after_img) = after_res?;
 
     let before_layers = collect_structure_names(&before);
     let after_layers = collect_structure_names(&after);
@@ -93,14 +120,10 @@ pub fn diff_bytes(
         _ => None,
     };
 
-    let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) =
-        match (
-            render_to_rgba(before_bytes, before_hint, before.format),
-            render_to_rgba(after_bytes, after_hint, after.format),
-        ) {
-            (Ok(img_a), Ok(img_b)) => compute_pixel_diff(&img_a, &img_b),
-            _ => (0.0, 0.0, 0, None),
-        };
+    let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
+        (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
+        _ => (0.0, 0.0, 0, None),
+    };
 
     Ok(DiffResult {
         diff: AssetDiff {
@@ -165,56 +188,65 @@ fn render_to_rgba(bytes: &[u8], hint: Option<&Path>, format: Format) -> Result<R
 fn compute_pixel_diff(img_a: &RgbaImage, img_b: &RgbaImage) -> (f64, f64, u8, Option<Vec<u8>>) {
     let w = img_a.width().max(img_b.width()).max(1);
     let h = img_a.height().max(img_b.height()).max(1);
-    let a = if img_a.dimensions() == (w, h) {
-        img_a.clone()
+    let a: Cow<'_, RgbaImage> = if img_a.dimensions() == (w, h) {
+        Cow::Borrowed(img_a)
     } else {
-        raster::resize_image(img_a, w, h, ResizeMode::Exact)
+        Cow::Owned(raster::resize_image(img_a, w, h, ResizeMode::Exact))
     };
-    let b = if img_b.dimensions() == (w, h) {
-        img_b.clone()
+    let b: Cow<'_, RgbaImage> = if img_b.dimensions() == (w, h) {
+        Cow::Borrowed(img_b)
     } else {
-        raster::resize_image(img_b, w, h, ResizeMode::Exact)
+        Cow::Owned(raster::resize_image(img_b, w, h, ResizeMode::Exact))
     };
 
-    let mut heatmap = RgbaImage::new(w, h);
     let total_pixels = (w as usize) * (h as usize);
+    let a_raw = a.as_raw();
+    let b_raw = b.as_raw();
+    let mut heatmap_raw = vec![0u8; total_pixels * 4];
     let mut changed_pixels = 0usize;
-    let mut sq_err_sum = 0.0_f64;
+    let mut sq_err_sum = 0u64;
     let mut max_delta = 0u8;
 
-    for y in 0..h {
-        for x in 0..w {
-            let pa = a.get_pixel(x, y);
-            let pb = b.get_pixel(x, y);
-            let dr = pa[0].abs_diff(pb[0]);
-            let dg = pa[1].abs_diff(pb[1]);
-            let db = pa[2].abs_diff(pb[2]);
-            let da = pa[3].abs_diff(pb[3]);
-            let peak = dr.max(dg).max(db).max(da);
-            max_delta = max_delta.max(peak);
+    for ((pa, pb), dst) in a_raw
+        .chunks_exact(4)
+        .zip(b_raw.chunks_exact(4))
+        .zip(heatmap_raw.chunks_exact_mut(4))
+    {
+        let dr = pa[0].abs_diff(pb[0]);
+        let dg = pa[1].abs_diff(pb[1]);
+        let db = pa[2].abs_diff(pb[2]);
+        let da = pa[3].abs_diff(pb[3]);
+        let peak = dr.max(dg).max(db).max(da);
+        max_delta = max_delta.max(peak);
 
-            sq_err_sum += f64::from(dr).powi(2)
-                + f64::from(dg).powi(2)
-                + f64::from(db).powi(2)
-                + f64::from(da).powi(2);
+        let sq = |delta: u8| -> u64 {
+            let val = u64::from(delta);
+            val * val
+        };
+        sq_err_sum += sq(dr) + sq(dg) + sq(db) + sq(da);
 
-            if peak > 4 {
-                changed_pixels += 1;
-                let intensity = peak.max(140);
-                heatmap.put_pixel(x, y, image::Rgba([intensity, 28, 48, 255]));
-            } else {
-                let luma = (0.2126 * f32::from(pb[0])
-                    + 0.7152 * f32::from(pb[1])
-                    + 0.0722 * f32::from(pb[2]))
-                .round() as u8;
-                let muted = luma / 2 + 64;
-                heatmap.put_pixel(x, y, image::Rgba([muted, muted, muted, pb[3].max(90)]));
-            }
+        if peak > 4 {
+            changed_pixels += 1;
+            dst[0] = peak.max(140);
+            dst[1] = 28;
+            dst[2] = 48;
+            dst[3] = 255;
+        } else {
+            let luma = (0.2126 * f32::from(pb[0])
+                + 0.7152 * f32::from(pb[1])
+                + 0.0722 * f32::from(pb[2]))
+            .round() as u8;
+            let muted = luma / 2 + 64;
+            dst[0] = muted;
+            dst[1] = muted;
+            dst[2] = muted;
+            dst[3] = pb[3].max(90);
         }
     }
 
     let changed_pct = ((changed_pixels as f64 / total_pixels as f64) * 10_000.0).round() / 100.0;
-    let rmse = ((sq_err_sum / (total_pixels as f64 * 4.0)).sqrt() * 100.0).round() / 100.0;
-    let heatmap_png = raster::encode_rgba(&heatmap, Format::Png, None).ok();
+    let rmse = ((sq_err_sum as f64 / (total_pixels as f64 * 4.0)).sqrt() * 100.0).round() / 100.0;
+    let heatmap = RgbaImage::from_raw(w, h, heatmap_raw);
+    let heatmap_png = heatmap.and_then(|img| raster::encode_rgba(&img, Format::Png, None).ok());
     (changed_pct, rmse, max_delta, heatmap_png)
 }

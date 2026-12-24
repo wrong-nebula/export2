@@ -276,6 +276,18 @@ pub fn assemble_gif_bytes(inputs: &[CombineInput<'_>], fps: u32) -> Result<(Vec<
     for item in inputs {
         frames_rgba.push(load_bytes_as_rgba(item.name, item.bytes)?);
     }
+    let count = frames_rgba.len();
+    let buf = assemble_gif_from_rgba(&frames_rgba, fps)?;
+    Ok((buf, count))
+}
+
+/// Encodes already-decoded RGBA frames directly into a looping animated GIF without PNG round-trips.
+pub(crate) fn assemble_gif_from_rgba(frames_rgba: &[RgbaImage], fps: u32) -> Result<Vec<u8>> {
+    if frames_rgba.is_empty() {
+        return Err(Error::InvalidRecipe {
+            detail: "assemble-gif requires at least one frame".to_owned(),
+        });
+    }
     let target_w = frames_rgba.iter().map(RgbaImage::width).max().unwrap_or(64);
     let target_h = frames_rgba.iter().map(RgbaImage::height).max().unwrap_or(64);
     let delay_ms = (1000 / fps.clamp(1, 60)).max(16);
@@ -286,7 +298,7 @@ pub fn assemble_gif_bytes(inputs: &[CombineInput<'_>], fps: u32) -> Result<(Vec<
         encoder
             .set_repeat(Repeat::Infinite)
             .map_err(|e| Error::codec("gif", e.to_string()))?;
-        for raw in &frames_rgba {
+        for raw in frames_rgba {
             let aligned = if raw.dimensions() == (target_w, target_h) {
                 raw.clone()
             } else {
@@ -298,7 +310,7 @@ pub fn assemble_gif_bytes(inputs: &[CombineInput<'_>], fps: u32) -> Result<(Vec<
                 .map_err(|e| Error::codec("gif", e.to_string()))?;
         }
     }
-    Ok((buf, frames_rgba.len()))
+    Ok(buf)
 }
 
 /// Assembles in-memory frames into a lossless looping Animated PNG (`.apng`).

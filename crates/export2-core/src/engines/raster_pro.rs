@@ -2,9 +2,12 @@
 //!
 //! Zero external C dependencies; 100% compatible with both native and `wasm32-unknown-unknown`.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use image::{ImageBuffer, Rgba as ImgRgba, RgbaImage};
+use image::{ExtendedColorType, ImageBuffer, ImageEncoder as _, Rgba as ImgRgba, RgbaImage};
+#[cfg(feature = "native")]
+use rayon::prelude::*;
 
 use crate::bundle::crc32_ieee;
 use crate::error::{Error, Result};
@@ -684,19 +687,27 @@ pub(crate) fn encode_apng_frames(frames: &[RgbaImage], fps: u32) -> Result<Vec<u
     }
     let (w, h) = frames[0].dimensions();
     let delay_den = fps.clamp(1, 60) as u16;
-    let mut encoded_pngs = Vec::with_capacity(frames.len());
-    for frame in frames {
-        let resized = if frame.dimensions() == (w, h) {
-            frame.clone()
+    let encode_one = |frame: &RgbaImage| -> Result<Vec<u8>> {
+        let aligned: Cow<'_, RgbaImage> = if frame.dimensions() == (w, h) {
+            Cow::Borrowed(frame)
         } else {
-            image::imageops::resize(frame, w, h, image::imageops::FilterType::Triangle)
+            Cow::Owned(image::imageops::resize(
+                frame,
+                w,
+                h,
+                image::imageops::FilterType::Triangle,
+            ))
         };
-        let mut buf = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(resized)
-            .write_to(&mut buf, image::ImageFormat::Png)
+        let mut buf = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut buf)
+            .write_image(aligned.as_raw(), w, h, ExtendedColorType::Rgba8)
             .map_err(|e| Error::codec("apng", format!("encoding APNG frame PNG: {e}")))?;
-        encoded_pngs.push(buf.into_inner());
-    }
+        Ok(buf)
+    };
+    #[cfg(feature = "native")]
+    let encoded_pngs: Vec<Vec<u8>> = frames.par_iter().map(encode_one).collect::<Result<_>>()?;
+    #[cfg(not(feature = "native"))]
+    let encoded_pngs: Vec<Vec<u8>> = frames.iter().map(encode_one).collect::<Result<_>>()?;
 
     let first_ihdr = extract_png_chunks(&encoded_pngs[0], *b"IHDR")
         .into_iter()
@@ -782,27 +793,26 @@ fn extract_png_chunks(png: &[u8], target_type: [u8; 4]) -> Vec<Vec<u8>> {
 
 pub(crate) fn apply_tonemap(img: &mut RgbaImage, mode: TonemapMode, exposure: f32) {
     let gain = 2.0f32.powf(exposure.clamp(-6.0, 6.0));
-    for px in img.pixels_mut() {
-        let mut rgb = [
-            srgb_u8_to_linear(px[0]) * gain,
-            srgb_u8_to_linear(px[1]) * gain,
-            srgb_u8_to_linear(px[2]) * gain,
-        ];
-        for c in &mut rgb {
-            *c = match mode {
-                TonemapMode::Aces => aces_filmic_channel(*c),
-                TonemapMode::Reinhard => *c / (1.0 + *c),
-                TonemapMode::Agx => {
-                    let x = (*c * 1.15).max(0.0);
-                    let log_x = (x + 0.002).ln();
-                    let t = ((log_x + 6.5) / 10.5).clamp(0.0, 1.0);
-                    t * t * (3.0 - 2.0 * t)
-                }
-            };
-        }
-        px[0] = to_srgb_u8(rgb[0]);
-        px[1] = to_srgb_u8(rgb[1]);
-        px[2] = to_srgb_u8(rgb[2]);
+    // Every channel transform is a pure `u8 -> u8` function; precompute a 256-entry LUT.
+    let mut lut = [0u8; 256];
+    for (i, slot) in lut.iter_mut().enumerate() {
+        let c = srgb_u8_to_linear(i as u8) * gain;
+        let mapped = match mode {
+            TonemapMode::Aces => aces_filmic_channel(c),
+            TonemapMode::Reinhard => c / (1.0 + c),
+            TonemapMode::Agx => {
+                let x = (c * 1.15).max(0.0);
+                let log_x = (x + 0.002).ln();
+                let t = ((log_x + 6.5) / 10.5).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            }
+        };
+        *slot = to_srgb_u8(mapped);
+    }
+    for px in img.as_mut().chunks_exact_mut(4) {
+        px[0] = lut[usize::from(px[0])];
+        px[1] = lut[usize::from(px[1])];
+        px[2] = lut[usize::from(px[2])];
     }
 }
 
@@ -811,24 +821,39 @@ pub(crate) fn apply_normal_map(img: &RgbaImage, strength: f32, invert_y: bool) -
     if width == 0 || height == 0 {
         return img.clone();
     }
+    let wu = width as usize;
+    let hu = height as usize;
     let gain = strength.clamp(0.1, 16.0);
-    let luma = |x: i32, y: i32| -> f32 {
-        let cx = x.rem_euclid(width as i32) as u32;
-        let cy = y.rem_euclid(height as i32) as u32;
-        let ImgRgba([red, green, blue, _]) = *img.get_pixel(cx, cy);
-        (0.2126 * f32::from(red) + 0.7152 * f32::from(green) + 0.0722 * f32::from(blue)) / 255.0
-    };
-    let mut out = RgbaImage::new(width, height);
-    for y in 0..height as i32 {
-        for x in 0..width as i32 {
-            let tl = luma(x - 1, y - 1);
-            let tc = luma(x, y - 1);
-            let tr = luma(x + 1, y - 1);
-            let ml = luma(x - 1, y);
-            let mr = luma(x + 1, y);
-            let bl = luma(x - 1, y + 1);
-            let bc = luma(x, y + 1);
-            let br = luma(x + 1, y + 1);
+
+    // Precompute luma once per pixel (instead of 8 redundant RGB->luma conversions per Sobel tap).
+    let src_raw = img.as_raw();
+    let mut luma = vec![0.0f32; wu * hu];
+    for (dst, px) in luma.iter_mut().zip(src_raw.chunks_exact(4)) {
+        *dst = (0.2126 * f32::from(px[0]) + 0.7152 * f32::from(px[1]) + 0.0722 * f32::from(px[2]))
+            / 255.0;
+    }
+
+    let mut out_raw = vec![0u8; wu * hu * 4];
+    let row_stride = wu * 4;
+    let process_row = |(y, out_row): (usize, &mut [u8])| {
+        let y_prev = if y == 0 { hu - 1 } else { y - 1 };
+        let y_next = if y + 1 == hu { 0 } else { y + 1 };
+        let r_top = &luma[y_prev * wu..(y_prev + 1) * wu];
+        let r_mid = &luma[y * wu..(y + 1) * wu];
+        let r_bot = &luma[y_next * wu..(y_next + 1) * wu];
+
+        for x in 0..wu {
+            let xl = if x == 0 { wu - 1 } else { x - 1 };
+            let xr = if x + 1 == wu { 0 } else { x + 1 };
+
+            let tl = r_top[xl];
+            let tc = r_top[x];
+            let tr = r_top[xr];
+            let ml = r_mid[xl];
+            let mr = r_mid[xr];
+            let bl = r_bot[xl];
+            let bc = r_bot[x];
+            let br = r_bot[xr];
 
             let dx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
             let dy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr);
@@ -836,13 +861,33 @@ pub(crate) fn apply_normal_map(img: &RgbaImage, strength: f32, invert_y: bool) -
             let ny = if invert_y { dy * gain } else { -dy * gain };
             let nz = 1.0f32;
             let inv_len = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
-            let out_r = ((nx * inv_len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-            let out_g = ((ny * inv_len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-            let out_b = ((nz * inv_len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-            out.put_pixel(x as u32, y as u32, ImgRgba([out_r, out_g, out_b, 255]));
+            let o = x * 4;
+            out_row[o] = ((nx * inv_len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+            out_row[o + 1] = ((ny * inv_len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+            out_row[o + 2] = ((nz * inv_len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+            out_row[o + 3] = 255;
         }
+    };
+
+    #[cfg(feature = "native")]
+    if wu * hu >= 65_536 {
+        out_raw
+            .par_chunks_exact_mut(row_stride)
+            .enumerate()
+            .for_each(process_row);
+    } else {
+        out_raw
+            .chunks_exact_mut(row_stride)
+            .enumerate()
+            .for_each(process_row);
     }
-    out
+    #[cfg(not(feature = "native"))]
+    out_raw
+        .chunks_exact_mut(row_stride)
+        .enumerate()
+        .for_each(process_row);
+
+    RgbaImage::from_raw(width, height, out_raw).unwrap_or_else(|| img.clone())
 }
 
 pub(crate) fn apply_channel_pack(img: &mut RgbaImage, mode: ChannelPackMode) {
@@ -876,39 +921,74 @@ pub(crate) fn apply_tile_seamless(img: &RgbaImage, blend_pct: f32) -> RgbaImage 
     if width < 4 || height < 4 {
         return img.clone();
     }
+    let wu = width as usize;
+    let hu = height as usize;
     let blend = blend_pct.clamp(0.05, 0.45);
     let bw = ((width as f32) * blend).round().max(2.0) as u32;
     let bh = ((height as f32) * blend).round().max(2.0) as u32;
-    let mut out = RgbaImage::new(width, height);
-    for y in 0..height {
-        let sy = (y + height / 2) % height;
-        let dy = y.min(height - 1 - y);
+
+    // Precompute separable cosine feather weights in O(W + H) instead of O(W * H) cos() calls.
+    let wx_table: Vec<f32> = (0..width)
+        .map(|x| {
+            let dx = x.min(width - 1 - x);
+            if dx < bw {
+                0.5 - 0.5 * ((dx as f32 / bw as f32) * std::f32::consts::PI).cos()
+            } else {
+                1.0
+            }
+        })
+        .collect();
+    let sx_table: Vec<usize> = (0..wu).map(|x| ((x + wu / 2) % wu) * 4).collect();
+
+    let src_raw = img.as_raw();
+    let row_stride = wu * 4;
+    let mut out_raw = vec![0u8; row_stride * hu];
+
+    let process_row = |(y, out_row): (usize, &mut [u8])| {
+        let sy = (y + hu / 2) % hu;
+        let dy = (y as u32).min(height - 1 - y as u32);
         let wy = if dy < bh {
             0.5 - 0.5 * ((dy as f32 / bh as f32) * std::f32::consts::PI).cos()
         } else {
             1.0
         };
-        for x in 0..width {
-            let sx = (x + width / 2) % width;
-            let dx = x.min(width - 1 - x);
-            let wx = if dx < bw {
-                0.5 - 0.5 * ((dx as f32 / bw as f32) * std::f32::consts::PI).cos()
-            } else {
-                1.0
-            };
-            let weight = (wx * wy).clamp(0.0, 1.0);
-            let shifted = img.get_pixel(sx, sy).0;
-            let orig = img.get_pixel(x, y).0;
-            let mix = [
-                (f32::from(shifted[0]) * weight + f32::from(orig[0]) * (1.0 - weight)).round() as u8,
-                (f32::from(shifted[1]) * weight + f32::from(orig[1]) * (1.0 - weight)).round() as u8,
-                (f32::from(shifted[2]) * weight + f32::from(orig[2]) * (1.0 - weight)).round() as u8,
-                (f32::from(shifted[3]) * weight + f32::from(orig[3]) * (1.0 - weight)).round() as u8,
-            ];
-            out.put_pixel(x, y, ImgRgba(mix));
+        let shifted_row = &src_raw[sy * row_stride..(sy + 1) * row_stride];
+        let orig_row = &src_raw[y * row_stride..(y + 1) * row_stride];
+
+        for x in 0..wu {
+            let weight = (wx_table[x] * wy).clamp(0.0, 1.0);
+            let inv_w = 1.0 - weight;
+            let so = sx_table[x];
+            let oo = x * 4;
+            out_row[oo] = (f32::from(shifted_row[so]) * weight + f32::from(orig_row[oo]) * inv_w).round() as u8;
+            out_row[oo + 1] =
+                (f32::from(shifted_row[so + 1]) * weight + f32::from(orig_row[oo + 1]) * inv_w).round() as u8;
+            out_row[oo + 2] =
+                (f32::from(shifted_row[so + 2]) * weight + f32::from(orig_row[oo + 2]) * inv_w).round() as u8;
+            out_row[oo + 3] =
+                (f32::from(shifted_row[so + 3]) * weight + f32::from(orig_row[oo + 3]) * inv_w).round() as u8;
         }
+    };
+
+    #[cfg(feature = "native")]
+    if wu * hu >= 65_536 {
+        out_raw
+            .par_chunks_exact_mut(row_stride)
+            .enumerate()
+            .for_each(process_row);
+    } else {
+        out_raw
+            .chunks_exact_mut(row_stride)
+            .enumerate()
+            .for_each(process_row);
     }
-    out
+    #[cfg(not(feature = "native"))]
+    out_raw
+        .chunks_exact_mut(row_stride)
+        .enumerate()
+        .for_each(process_row);
+
+    RgbaImage::from_raw(width, height, out_raw).unwrap_or_else(|| img.clone())
 }
 
 pub(crate) fn apply_pixelate(img: &RgbaImage, block_size: u32) -> RgbaImage {
@@ -948,6 +1028,10 @@ pub(crate) fn apply_pixelate(img: &RgbaImage, block_size: u32) -> RgbaImage {
     out
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single dispatch covering ordered Bayer/Gameboy/Mono and Floyd-Steinberg dithering"
+)]
 pub(crate) fn apply_dither(img: &mut RgbaImage, mode: DitherMode, colors: u8) {
     const BAYER4: [[f32; 4]; 4] = [
         [0.0 / 16.0, 8.0 / 16.0, 2.0 / 16.0, 10.0 / 16.0],
@@ -962,10 +1046,12 @@ pub(crate) fn apply_dither(img: &mut RgbaImage, mode: DitherMode, colors: u8) {
 
     match mode {
         DitherMode::Bayer4 | DitherMode::Gameboy | DitherMode::Mono => {
-            for y in 0..h {
-                for x in 0..w {
-                    let threshold = BAYER4[(y & 3) as usize][(x & 3) as usize] - 0.5;
-                    let p = img.get_pixel_mut(x, y);
+            let wu = w as usize;
+            let row_stride = wu * 4;
+            let process_row = |(y, row): (usize, &mut [u8])| {
+                let b_row = &BAYER4[y & 3];
+                for (x, p) in row.chunks_exact_mut(4).enumerate() {
+                    let threshold = b_row[x & 3] - 0.5;
                     if mode == DitherMode::Gameboy {
                         let lum = (0.2126 * f32::from(p[0])
                             + 0.7152 * f32::from(p[1])
@@ -987,13 +1073,29 @@ pub(crate) fn apply_dither(img: &mut RgbaImage, mode: DitherMode, colors: u8) {
                         p[1] = v;
                         p[2] = v;
                     } else {
-                        for c in 0..3 {
-                            let v = f32::from(p[c]) / 255.0 + threshold / levels;
-                            p[c] = ((v * levels).round().clamp(0.0, levels) / levels * 255.0) as u8;
+                        for chan in p.iter_mut().take(3) {
+                            let v = f32::from(*chan) / 255.0 + threshold / levels;
+                            *chan =
+                                ((v * levels).round().clamp(0.0, levels) / levels * 255.0) as u8;
                         }
                     }
                 }
+            };
+            let raw = img.as_mut();
+            #[cfg(feature = "native")]
+            if wu * (h as usize) >= 65_536 {
+                raw.par_chunks_exact_mut(row_stride)
+                    .enumerate()
+                    .for_each(process_row);
+            } else {
+                raw.chunks_exact_mut(row_stride)
+                    .enumerate()
+                    .for_each(process_row);
             }
+            #[cfg(not(feature = "native"))]
+            raw.chunks_exact_mut(row_stride)
+                .enumerate()
+                .for_each(process_row);
         }
         DitherMode::FloydSteinberg => {
             let mut buf: Vec<[f32; 3]> = img

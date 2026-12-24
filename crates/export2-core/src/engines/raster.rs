@@ -4,9 +4,11 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::Cursor;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, ExtendedColorType, GenericImageView, ImageEncoder as _, ImageFormat, RgbaImage};
+use image::{DynamicImage, ExtendedColorType, ImageEncoder as _, ImageFormat, RgbaImage};
+#[cfg(feature = "native")]
+use rayon::prelude::*;
 
-use crate::color::Rgba;
+use crate::color::{ColorShifter, Rgba};
 use crate::error::{Error, Result};
 use crate::format::{Format, MediaKind};
 use crate::inspect::AssetInspection;
@@ -643,38 +645,100 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
                 tolerance,
                 ..
             } => {
-                let mut changed = 0usize;
-                for px in img.pixels_mut() {
-                    let cur = Rgba::new(px[0], px[1], px[2], px[3]);
-                    let next = cur.shift_toward(*from, *to, *tolerance);
-                    if next != cur {
-                        px[0] = next.r;
-                        px[1] = next.g;
-                        px[2] = next.b;
-                        px[3] = next.a;
-                        changed += 1;
-                    }
-                }
-                log.push(format!("recolor {from} -> {to} ({changed} px)"));
-            }
-            Operation::RecolorMap {
-                pairs, tolerance, ..
-            } => {
-                let mut changed = 0usize;
-                for px in img.pixels_mut() {
-                    let cur = Rgba::new(px[0], px[1], px[2], px[3]);
-                    for swap in pairs {
-                        let next = cur.shift_toward(swap.from, swap.to, *tolerance);
+                let shifter = ColorShifter::new(*from, *to, *tolerance);
+                let raw = img.as_mut();
+                #[cfg(feature = "native")]
+                let changed: usize = raw
+                    .par_chunks_exact_mut(4 * 4096)
+                    .map(|chunk| {
+                        let mut local = 0usize;
+                        for px in chunk.chunks_exact_mut(4) {
+                            let cur = Rgba::new(px[0], px[1], px[2], px[3]);
+                            let next = shifter.shift(cur);
+                            if next != cur {
+                                px[0] = next.r;
+                                px[1] = next.g;
+                                px[2] = next.b;
+                                px[3] = next.a;
+                                local += 1;
+                            }
+                        }
+                        local
+                    })
+                    .sum::<usize>()
+                    + {
+                        let rem = raw.len() % (4 * 4096);
+                        let start = raw.len() - rem;
+                        let mut local = 0usize;
+                        for px in raw[start..].chunks_exact_mut(4) {
+                            let cur = Rgba::new(px[0], px[1], px[2], px[3]);
+                            let next = shifter.shift(cur);
+                            if next != cur {
+                                px[0] = next.r;
+                                px[1] = next.g;
+                                px[2] = next.b;
+                                px[3] = next.a;
+                                local += 1;
+                            }
+                        }
+                        local
+                    };
+                #[cfg(not(feature = "native"))]
+                let changed: usize = {
+                    let mut local = 0usize;
+                    for px in raw.chunks_exact_mut(4) {
+                        let cur = Rgba::new(px[0], px[1], px[2], px[3]);
+                        let next = shifter.shift(cur);
                         if next != cur {
                             px[0] = next.r;
                             px[1] = next.g;
                             px[2] = next.b;
                             px[3] = next.a;
-                            changed += 1;
-                            break;
+                            local += 1;
                         }
                     }
-                }
+                    local
+                };
+                log.push(format!("recolor {from} -> {to} ({changed} px)"));
+            }
+            Operation::RecolorMap {
+                pairs, tolerance, ..
+            } => {
+                let shifters: Vec<ColorShifter> = pairs
+                    .iter()
+                    .map(|swap| ColorShifter::new(swap.from, swap.to, *tolerance))
+                    .collect();
+                let raw = img.as_mut();
+                let apply_chunk = |chunk: &mut [u8]| -> usize {
+                    let mut local = 0usize;
+                    for px in chunk.chunks_exact_mut(4) {
+                        let cur = Rgba::new(px[0], px[1], px[2], px[3]);
+                        for shifter in &shifters {
+                            let next = shifter.shift(cur);
+                            if next != cur {
+                                px[0] = next.r;
+                                px[1] = next.g;
+                                px[2] = next.b;
+                                px[3] = next.a;
+                                local += 1;
+                                break;
+                            }
+                        }
+                    }
+                    local
+                };
+                #[cfg(feature = "native")]
+                let changed: usize = {
+                    let rem = raw.len() % (4 * 4096);
+                    let split = raw.len() - rem;
+                    let (head, tail) = raw.split_at_mut(split);
+                    head.par_chunks_exact_mut(4 * 4096)
+                        .map(apply_chunk)
+                        .sum::<usize>()
+                        + apply_chunk(tail)
+                };
+                #[cfg(not(feature = "native"))]
+                let changed: usize = apply_chunk(raw);
                 log.push(format!(
                     "recolor-map ({} rules, {changed} px)",
                     pairs.len()
@@ -733,19 +797,30 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
                 }
             }
             Operation::Grayscale => {
-                for px in img.pixels_mut() {
-                    let luma = (0.2126 * f32::from(px[0])
-                        + 0.7152 * f32::from(px[1])
-                        + 0.0722 * f32::from(px[2]))
-                    .round() as u8;
-                    px[0] = luma;
-                    px[1] = luma;
-                    px[2] = luma;
+                let apply_gray = |chunk: &mut [u8]| {
+                    for px in chunk.chunks_exact_mut(4) {
+                        let luma = (0.2126 * f32::from(px[0])
+                            + 0.7152 * f32::from(px[1])
+                            + 0.0722 * f32::from(px[2]))
+                        .round() as u8;
+                        px[0] = luma;
+                        px[1] = luma;
+                        px[2] = luma;
+                    }
+                };
+                let raw = img.as_mut();
+                #[cfg(feature = "native")]
+                if raw.len() >= 262_144 {
+                    raw.par_chunks_mut(4 * 4096).for_each(apply_gray);
+                } else {
+                    apply_gray(raw);
                 }
+                #[cfg(not(feature = "native"))]
+                apply_gray(raw);
                 log.push("grayscale".to_owned());
             }
             Operation::Invert => {
-                for px in img.pixels_mut() {
+                for px in img.as_mut().chunks_exact_mut(4) {
                     px[0] = 255 - px[0];
                     px[1] = 255 - px[1];
                     px[2] = 255 - px[2];
@@ -765,18 +840,32 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
                 ));
             }
             Operation::Duotone { shadow, highlight } => {
-                for px in img.pixels_mut() {
-                    let t = (0.2126 * f32::from(px[0])
-                        + 0.7152 * f32::from(px[1])
-                        + 0.0722 * f32::from(px[2]))
-                        / 255.0;
-                    px[0] = (f32::from(shadow.r) + (f32::from(highlight.r) - f32::from(shadow.r)) * t)
-                        .round() as u8;
-                    px[1] = (f32::from(shadow.g) + (f32::from(highlight.g) - f32::from(shadow.g)) * t)
-                        .round() as u8;
-                    px[2] = (f32::from(shadow.b) + (f32::from(highlight.b) - f32::from(shadow.b)) * t)
-                        .round() as u8;
+                let sr = f32::from(shadow.r);
+                let sg = f32::from(shadow.g);
+                let sb = f32::from(shadow.b);
+                let dr = f32::from(highlight.r) - sr;
+                let dg = f32::from(highlight.g) - sg;
+                let db = f32::from(highlight.b) - sb;
+                let apply_duo = |chunk: &mut [u8]| {
+                    for px in chunk.chunks_exact_mut(4) {
+                        let t = (0.2126 * f32::from(px[0])
+                            + 0.7152 * f32::from(px[1])
+                            + 0.0722 * f32::from(px[2]))
+                            / 255.0;
+                        px[0] = (sr + dr * t).round() as u8;
+                        px[1] = (sg + dg * t).round() as u8;
+                        px[2] = (sb + db * t).round() as u8;
+                    }
+                };
+                let raw = img.as_mut();
+                #[cfg(feature = "native")]
+                if raw.len() >= 262_144 {
+                    raw.par_chunks_mut(4 * 4096).for_each(apply_duo);
+                } else {
+                    apply_duo(raw);
                 }
+                #[cfg(not(feature = "native"))]
+                apply_duo(raw);
                 log.push(format!("duotone {shadow} -> {highlight}"));
             }
             Operation::AspectFrame {
@@ -990,17 +1079,41 @@ pub(crate) fn resize_image(
     mode: ResizeMode,
 ) -> RgbaImage {
     let (target_w, target_h) = clamp_safe_dims(target_w, target_h);
-    let dyn_img = DynamicImage::ImageRgba8(img.clone());
+    let (w, h) = img.dimensions();
+    if w == target_w && h == target_h {
+        return img.clone();
+    }
     match mode {
-        ResizeMode::Fit => dyn_img
-            .resize(target_w, target_h, FilterType::Lanczos3)
-            .to_rgba8(),
-        ResizeMode::Exact => dyn_img
-            .resize_exact(target_w, target_h, FilterType::Lanczos3)
-            .to_rgba8(),
-        ResizeMode::Fill => dyn_img
-            .resize_to_fill(target_w, target_h, FilterType::Lanczos3)
-            .to_rgba8(),
+        ResizeMode::Exact => image::imageops::resize(img, target_w, target_h, FilterType::Lanczos3),
+        ResizeMode::Fit => {
+            let wratio = f64::from(target_w) / f64::from(w.max(1));
+            let hratio = f64::from(target_h) / f64::from(h.max(1));
+            let ratio = wratio.min(hratio);
+            let nw = ((f64::from(w) * ratio).round() as u32).max(1);
+            let nh = ((f64::from(h) * ratio).round() as u32).max(1);
+            if nw == w && nh == h {
+                img.clone()
+            } else {
+                image::imageops::resize(img, nw, nh, FilterType::Lanczos3)
+            }
+        }
+        ResizeMode::Fill => {
+            let ratio = u64::from(w) * u64::from(target_h);
+            let nratio = u64::from(target_w) * u64::from(h);
+            let use_width = nratio <= ratio;
+            let intermediate = if use_width {
+                let cw = ((u64::from(h) * u64::from(target_w)) / u64::from(target_h.max(1))) as u32;
+                let cw = cw.clamp(1, w);
+                let x = (w - cw) / 2;
+                image::imageops::crop_imm(img, x, 0, cw, h)
+            } else {
+                let ch = ((u64::from(w) * u64::from(target_h)) / u64::from(target_w.max(1))) as u32;
+                let ch = ch.clamp(1, h);
+                let y = (h - ch) / 2;
+                image::imageops::crop_imm(img, 0, y, w, ch)
+            };
+            image::imageops::resize(&intermediate.to_image(), target_w, target_h, FilterType::Lanczos3)
+        }
     }
 }
 
@@ -1060,73 +1173,105 @@ pub(crate) fn remove_background(
     feather: u8,
     background: Option<Rgba>,
 ) -> usize {
-    let (w, h) = img.dimensions();
-    if w == 0 || h == 0 {
+    #[inline]
+    fn dist_sq3(raw: &[u8], idx: usize, bg_r: f32, bg_g: f32, bg_b: f32) -> f32 {
+        let off = idx * 4;
+        let dr = f32::from(raw[off]) - bg_r;
+        let dg = f32::from(raw[off + 1]) - bg_g;
+        let db = f32::from(raw[off + 2]) - bg_b;
+        dr * dr + dg * dg + db * db
+    }
+
+    let (width, height) = img.dimensions();
+    if width == 0 || height == 0 {
         return 0;
     }
-    let bg = background.unwrap_or_else(|| {
-        let p = img.get_pixel(0, 0);
-        Rgba::new(p[0], p[1], p[2], p[3])
-    });
+    let wu = width as usize;
+    let hu = height as usize;
+    let raw = img.as_mut();
+    let bg = background.unwrap_or_else(|| Rgba::new(raw[0], raw[1], raw[2], raw[3]));
+    let bg_r = f32::from(bg.r);
+    let bg_g = f32::from(bg.g);
+    let bg_b = f32::from(bg.b);
+
     let max_dist = f32::from(tolerance) + f32::from(feather);
+    let max_dist_sq_3 = max_dist * max_dist * 3.0;
     let tol_f = f32::from(tolerance);
-    let feather_f = f32::from(feather).max(1.0);
+    let tol_sq_3 = tol_f * tol_f * 3.0;
+    let inv_feather = 1.0 / f32::from(feather).max(1.0);
 
-    let color_dist = |px: &image::Rgba<u8>| -> f32 {
-        let dr = f32::from(px[0]) - f32::from(bg.r);
-        let dg = f32::from(px[1]) - f32::from(bg.g);
-        let db = f32::from(px[2]) - f32::from(bg.b);
-        ((dr * dr + dg * dg + db * db) / 3.0).sqrt()
-    };
-
-    let mut visited = vec![false; (w as usize) * (h as usize)];
-    let mut queue: VecDeque<(u32, u32)> = VecDeque::new();
+    let mut visited = vec![false; wu * hu];
+    let mut queue: VecDeque<u32> = VecDeque::with_capacity((wu + hu) * 4);
 
     // Seed from all 4 image edges.
-    for x in 0..w {
-        for y in [0, h - 1] {
-            let idx = (y as usize) * (w as usize) + (x as usize);
-            if !visited[idx] && color_dist(img.get_pixel(x, y)) <= max_dist {
+    for x in 0..wu {
+        for y in [0usize, hu - 1] {
+            let idx = y * wu + x;
+            if !visited[idx] && dist_sq3(raw, idx, bg_r, bg_g, bg_b) <= max_dist_sq_3 {
                 visited[idx] = true;
-                queue.push_back((x, y));
+                queue.push_back(idx as u32);
             }
         }
     }
-    for y in 0..h {
-        for x in [0, w - 1] {
-            let idx = (y as usize) * (w as usize) + (x as usize);
-            if !visited[idx] && color_dist(img.get_pixel(x, y)) <= max_dist {
+    for y in 0..hu {
+        for x in [0usize, wu - 1] {
+            let idx = y * wu + x;
+            if !visited[idx] && dist_sq3(raw, idx, bg_r, bg_g, bg_b) <= max_dist_sq_3 {
                 visited[idx] = true;
-                queue.push_back((x, y));
+                queue.push_back(idx as u32);
             }
         }
     }
 
     let mut cleared = 0usize;
-    while let Some((x, y)) = queue.pop_front() {
-        let px = img.get_pixel_mut(x, y);
-        let d = color_dist(px);
-        if d <= tol_f {
-            px[3] = 0;
+    while let Some(u_idx) = queue.pop_front() {
+        let idx = u_idx as usize;
+        let d_sq = dist_sq3(raw, idx, bg_r, bg_g, bg_b);
+        let off = idx * 4;
+        if d_sq <= tol_sq_3 {
+            raw[off + 3] = 0;
             cleared += 1;
-        } else if d <= max_dist {
-            let ratio = ((d - tol_f) / feather_f).clamp(0.0, 1.0);
-            px[3] = (f32::from(px[3]) * ratio).round() as u8;
-            cleared += 1;
-            continue; // Do not flood past feathered fringe pixels.
+        } else if d_sq <= max_dist_sq_3 {
+            let dist = (d_sq / 3.0).sqrt();
+            if dist <= tol_f {
+                raw[off + 3] = 0;
+                cleared += 1;
+            } else if dist <= max_dist {
+                let ratio = ((dist - tol_f) * inv_feather).clamp(0.0, 1.0);
+                raw[off + 3] = (f32::from(raw[off + 3]) * ratio).round() as u8;
+                cleared += 1;
+                continue; // Do not flood past feathered fringe pixels.
+            }
         }
 
-        for (dx, dy) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {
-            let nx = x as i32 + dx;
-            let ny = y as i32 + dy;
-            if nx >= 0 && ny >= 0 && (nx as u32) < w && (ny as u32) < h {
-                let ux = nx as u32;
-                let uy = ny as u32;
-                let nidx = (uy as usize) * (w as usize) + (ux as usize);
-                if !visited[nidx] && color_dist(img.get_pixel(ux, uy)) <= max_dist {
-                    visited[nidx] = true;
-                    queue.push_back((ux, uy));
-                }
+        let px_x = idx % wu;
+        let px_y = idx / wu;
+        if px_x > 0 {
+            let nidx = idx - 1;
+            if !visited[nidx] && dist_sq3(raw, nidx, bg_r, bg_g, bg_b) <= max_dist_sq_3 {
+                visited[nidx] = true;
+                queue.push_back(nidx as u32);
+            }
+        }
+        if px_x + 1 < wu {
+            let nidx = idx + 1;
+            if !visited[nidx] && dist_sq3(raw, nidx, bg_r, bg_g, bg_b) <= max_dist_sq_3 {
+                visited[nidx] = true;
+                queue.push_back(nidx as u32);
+            }
+        }
+        if px_y > 0 {
+            let nidx = idx - wu;
+            if !visited[nidx] && dist_sq3(raw, nidx, bg_r, bg_g, bg_b) <= max_dist_sq_3 {
+                visited[nidx] = true;
+                queue.push_back(nidx as u32);
+            }
+        }
+        if px_y + 1 < hu {
+            let nidx = idx + wu;
+            if !visited[nidx] && dist_sq3(raw, nidx, bg_r, bg_g, bg_b) <= max_dist_sq_3 {
+                visited[nidx] = true;
+                queue.push_back(nidx as u32);
             }
         }
     }
@@ -1269,9 +1414,11 @@ fn trim_image(img: &RgbaImage, tolerance: u8) -> RgbaImage {
     if w == 0 || h == 0 {
         return img.clone();
     }
-    let corner = *img.get_pixel(0, 0);
-    let is_bg = |px: &image::Rgba<u8>| {
-        if corner[3] == 0 {
+    let raw = img.as_raw();
+    let corner = [raw[0], raw[1], raw[2], raw[3]];
+    let is_transparent_corner = corner[3] == 0;
+    let is_bg = |px: &[u8]| -> bool {
+        if is_transparent_corner {
             px[3] <= tolerance
         } else {
             px[0].abs_diff(corner[0]) <= tolerance
@@ -1281,30 +1428,65 @@ fn trim_image(img: &RgbaImage, tolerance: u8) -> RgbaImage {
         }
     };
 
-    let mut min_x = w;
-    let mut min_y = h;
-    let mut max_x = 0u32;
-    let mut max_y = 0u32;
+    let wu = w as usize;
+    let hu = h as usize;
+    let row_bytes = wu * 4;
 
-    for y in 0..h {
-        for x in 0..w {
-            if !is_bg(img.get_pixel(x, y)) {
-                min_x = min_x.min(x);
-                min_y = min_y.min(y);
-                max_x = max_x.max(x);
-                max_y = max_y.max(y);
-            }
+    // Scan inward from top and bottom edges first, skipping interior rows entirely.
+    let mut min_y = hu;
+    for y in 0..hu {
+        let row = &raw[y * row_bytes..(y + 1) * row_bytes];
+        if row.chunks_exact(4).any(|px| !is_bg(px)) {
+            min_y = y;
+            break;
+        }
+    }
+    if min_y == hu {
+        return img.clone();
+    }
+    let mut max_y = min_y;
+    for y in (min_y..hu).rev() {
+        let row = &raw[y * row_bytes..(y + 1) * row_bytes];
+        if row.chunks_exact(4).any(|px| !is_bg(px)) {
+            max_y = y;
+            break;
         }
     }
 
-    if min_x > max_x || min_y > max_y {
+    // Scan inward from left and right edges within [min_y..=max_y].
+    let mut min_x = wu - 1;
+    let mut max_x = 0usize;
+    for y in min_y..=max_y {
+        let row = &raw[y * row_bytes..(y + 1) * row_bytes];
+        for x in 0..min_x {
+            let o = x * 4;
+            if !is_bg(&row[o..o + 4]) {
+                min_x = x;
+                break;
+            }
+        }
+        for x in (max_x + 1..wu).rev() {
+            let o = x * 4;
+            if !is_bg(&row[o..o + 4]) {
+                max_x = x;
+                break;
+            }
+        }
+        if min_x == 0 && max_x + 1 == wu {
+            break;
+        }
+    }
+    if min_x > max_x {
+        // Single-column non-bg edge case: ensure max_x >= min_x.
+        max_x = min_x;
+    }
+
+    let crop_w = (max_x - min_x + 1) as u32;
+    let crop_h = (max_y - min_y + 1) as u32;
+    if min_x == 0 && min_y == 0 && crop_w == w && crop_h == h {
         return img.clone();
     }
-    let crop_w = max_x - min_x + 1;
-    let crop_h = max_y - min_y + 1;
-    DynamicImage::ImageRgba8(img.clone())
-        .view(min_x, min_y, crop_w, crop_h)
-        .to_image()
+    image::imageops::crop_imm(img, min_x as u32, min_y as u32, crop_w, crop_h).to_image()
 }
 
 /// Samples dominant quantized hex colors from an image deterministically.
@@ -1362,21 +1544,47 @@ fn adjust_color_image(
     let c_fac = (1.0 + contrast.clamp(-0.95, 1.5)).max(0.05);
     let s_fac = (1.0 + saturation.clamp(-1.0, 1.5)).max(0.0);
     let h_deg = hue_rotate;
+    let needs_hsl = (s_fac - 1.0).abs() > 1e-3 || h_deg.abs() > 0.1;
 
-    for px in img.pixels_mut() {
-        let mut red = ((f32::from(px[0]) / 255.0 + b_off - 0.5) * c_fac + 0.5).clamp(0.0, 1.0);
-        let mut green = ((f32::from(px[1]) / 255.0 + b_off - 0.5) * c_fac + 0.5).clamp(0.0, 1.0);
-        let mut blue = ((f32::from(px[2]) / 255.0 + b_off - 0.5) * c_fac + 0.5).clamp(0.0, 1.0);
-
-        if (s_fac - 1.0).abs() > 1e-3 || h_deg.abs() > 0.1 {
-            let (mut hue, mut sat, lum) = rgb_f32_to_hsl(red, green, blue);
-            hue = (hue + h_deg).rem_euclid(360.0);
-            sat = (sat * s_fac).clamp(0.0, 1.0);
-            (red, green, blue) = hsl_to_rgb_f32(hue, sat, lum);
+    if needs_hsl {
+        let mut bc_lut = [0.0f32; 256];
+        for (i, slot) in bc_lut.iter_mut().enumerate() {
+            *slot = ((i as f32 / 255.0 + b_off - 0.5) * c_fac + 0.5).clamp(0.0, 1.0);
         }
-        px[0] = (red.clamp(0.0, 1.0) * 255.0).round() as u8;
-        px[1] = (green.clamp(0.0, 1.0) * 255.0).round() as u8;
-        px[2] = (blue.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let apply_hsl = |chunk: &mut [u8]| {
+            for px in chunk.chunks_exact_mut(4) {
+                let red = bc_lut[usize::from(px[0])];
+                let green = bc_lut[usize::from(px[1])];
+                let blue = bc_lut[usize::from(px[2])];
+                let (mut hue, mut sat, lum) = rgb_f32_to_hsl(red, green, blue);
+                hue = (hue + h_deg).rem_euclid(360.0);
+                sat = (sat * s_fac).clamp(0.0, 1.0);
+                let (nr, ng, nb) = hsl_to_rgb_f32(hue, sat, lum);
+                px[0] = (nr.clamp(0.0, 1.0) * 255.0).round() as u8;
+                px[1] = (ng.clamp(0.0, 1.0) * 255.0).round() as u8;
+                px[2] = (nb.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        };
+        let raw = img.as_mut();
+        #[cfg(feature = "native")]
+        if raw.len() >= 262_144 {
+            raw.par_chunks_mut(4 * 4096).for_each(apply_hsl);
+        } else {
+            apply_hsl(raw);
+        }
+        #[cfg(not(feature = "native"))]
+        apply_hsl(raw);
+    } else {
+        let mut lut = [0u8; 256];
+        for (i, slot) in lut.iter_mut().enumerate() {
+            let v = ((i as f32 / 255.0 + b_off - 0.5) * c_fac + 0.5).clamp(0.0, 1.0);
+            *slot = (v * 255.0).round() as u8;
+        }
+        for px in img.as_mut().chunks_exact_mut(4) {
+            px[0] = lut[usize::from(px[0])];
+            px[1] = lut[usize::from(px[1])];
+            px[2] = lut[usize::from(px[2])];
+        }
     }
 
     let radius = (blur_radius.clamp(0.0, 24.0).round()) as u32;
@@ -1886,9 +2094,7 @@ fn smart_saliency_crop(src: &RgbaImage, target_w: u32, target_h: u32) -> RgbaIma
         }
     }
 
-    DynamicImage::ImageRgba8(resized)
-        .view(best_left, best_top, target_w, target_h)
-        .to_image()
+    image::imageops::crop_imm(&resized, best_left, best_top, target_w, target_h).to_image()
 }
 
 struct ParsedCubeLut {
@@ -1966,65 +2172,103 @@ fn sample_cube_trilinear(lut: &ParsedCubeLut, red: f32, green: f32, blue: f32) -
     lerp3(c0, c1, fb)
 }
 
+#[derive(Clone, Copy)]
+enum BuiltinLut {
+    FujiVelvia,
+    BleachBypass,
+    WarmFilm,
+    Kodak2383,
+}
+
 fn apply_lut3d(img: &mut RgbaImage, preset: &str, cube_data: Option<&str>, intensity: f32) -> String {
     let blend = intensity.clamp(0.0, 1.0);
-    if let Some(raw) = cube_data.filter(|s| !s.trim().is_empty())
-        && let Some(lut) = parse_cube_lut(raw)
+    if let Some(raw_cube) = cube_data.filter(|s| !s.trim().is_empty())
+        && let Some(lut) = parse_cube_lut(raw_cube)
     {
-        for px in img.pixels_mut() {
-            let sr = f32::from(px[0]) / 255.0;
-            let sg = f32::from(px[1]) / 255.0;
-            let sb = f32::from(px[2]) / 255.0;
-            let mapped = sample_cube_trilinear(&lut, sr, sg, sb);
-            px[0] = ((sr + (mapped[0] - sr) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
-            px[1] = ((sg + (mapped[1] - sg) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
-            px[2] = ((sb + (mapped[2] - sb) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
+        let apply_cube = |chunk: &mut [u8]| {
+            for px in chunk.chunks_exact_mut(4) {
+                let sr = f32::from(px[0]) / 255.0;
+                let sg = f32::from(px[1]) / 255.0;
+                let sb = f32::from(px[2]) / 255.0;
+                let mapped = sample_cube_trilinear(&lut, sr, sg, sb);
+                px[0] = ((sr + (mapped[0] - sr) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
+                px[1] = ((sg + (mapped[1] - sg) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
+                px[2] = ((sb + (mapped[2] - sb) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        };
+        let raw = img.as_mut();
+        #[cfg(feature = "native")]
+        if raw.len() >= 262_144 {
+            raw.par_chunks_mut(4 * 4096).for_each(apply_cube);
+        } else {
+            apply_cube(raw);
         }
+        #[cfg(not(feature = "native"))]
+        apply_cube(raw);
         return format!("custom .cube ({}³)", lut.size);
     }
 
-    let key = preset.trim().to_ascii_lowercase();
-    for px in img.pixels_mut() {
-        let sr = f32::from(px[0]) / 255.0;
-        let sg = f32::from(px[1]) / 255.0;
-        let sb = f32::from(px[2]) / 255.0;
-        let lum = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
-        let (tr, tg, tb) = match key.as_str() {
-            "fuji-velvia" => {
-                // Punchy slide-film saturation + cool shadows + vibrant greens/blues.
-                let nr = ((sr - 0.5) * 1.18 + 0.5 + 0.02 * lum).clamp(0.0, 1.0);
-                let ng = ((sg - 0.5) * 1.22 + 0.5 + 0.03 * (1.0 - lum)).clamp(0.0, 1.0);
-                let nb = ((sb - 0.5) * 1.16 + 0.5 + 0.04 * (1.0 - lum)).clamp(0.0, 1.0);
-                (nr, ng, nb)
-            }
-            "bleach-bypass" => {
-                // Desaturated high-contrast silver-retention look.
-                let cr = ((sr * 0.55 + lum * 0.45) - 0.5) * 1.38 + 0.5;
-                let cg = ((sg * 0.55 + lum * 0.45) - 0.5) * 1.38 + 0.5;
-                let cb = ((sb * 0.55 + lum * 0.45) - 0.5) * 1.34 + 0.52;
-                (cr.clamp(0.0, 1.0), cg.clamp(0.0, 1.0), cb.clamp(0.0, 1.0))
-            }
-            "warm-film" => {
-                // Golden highlight rolloff + lifted warm blacks.
-                let nr = (0.04 + sr * 0.96 + 0.08 * lum).clamp(0.0, 1.0);
-                let ng = (0.03 + sg * 0.94 + 0.03 * lum).clamp(0.0, 1.0);
-                let nb = (0.02 + sb * 0.86).clamp(0.0, 1.0);
-                (nr, ng, nb)
-            }
-            _ => {
-                // Kodak 2383 cinema print: teal shadows, warm golden highlights, S-curve contrast.
-                let sc = |v: f32| (v * v * (3.0 - 2.0 * v)).clamp(0.0, 1.0);
-                let shadow_w = (1.0 - lum).powf(1.4);
-                let high_w = lum.powf(1.3);
-                let nr = (sc(sr) * 0.96 + 0.10 * high_w - 0.06 * shadow_w).clamp(0.0, 1.0);
-                let ng = (sc(sg) * 0.98 + 0.03 * high_w + 0.02 * shadow_w).clamp(0.0, 1.0);
-                let nb = (sc(sb) * 0.94 - 0.08 * high_w + 0.11 * shadow_w).clamp(0.0, 1.0);
-                (nr, ng, nb)
-            }
-        };
-        px[0] = ((sr + (tr - sr) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
-        px[1] = ((sg + (tg - sg) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
-        px[2] = ((sb + (tb - sb) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
+    let kind = match preset.trim().to_ascii_lowercase().as_str() {
+        "fuji-velvia" => BuiltinLut::FujiVelvia,
+        "bleach-bypass" => BuiltinLut::BleachBypass,
+        "warm-film" => BuiltinLut::WarmFilm,
+        _ => BuiltinLut::Kodak2383,
+    };
+    let mut sc_lut = [0.0f32; 256];
+    for (i, slot) in sc_lut.iter_mut().enumerate() {
+        let v = i as f32 / 255.0;
+        *slot = (v * v * (3.0 - 2.0 * v)).clamp(0.0, 1.0);
     }
+    let apply_builtin = |chunk: &mut [u8]| {
+        for px in chunk.chunks_exact_mut(4) {
+            let sr = f32::from(px[0]) / 255.0;
+            let sg = f32::from(px[1]) / 255.0;
+            let sb = f32::from(px[2]) / 255.0;
+            let lum = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+            let (tr, tg, tb) = match kind {
+                BuiltinLut::FujiVelvia => {
+                    let nr = ((sr - 0.5) * 1.18 + 0.5 + 0.02 * lum).clamp(0.0, 1.0);
+                    let ng = ((sg - 0.5) * 1.22 + 0.5 + 0.03 * (1.0 - lum)).clamp(0.0, 1.0);
+                    let nb = ((sb - 0.5) * 1.16 + 0.5 + 0.04 * (1.0 - lum)).clamp(0.0, 1.0);
+                    (nr, ng, nb)
+                }
+                BuiltinLut::BleachBypass => {
+                    let cr = ((sr * 0.55 + lum * 0.45) - 0.5) * 1.38 + 0.5;
+                    let cg = ((sg * 0.55 + lum * 0.45) - 0.5) * 1.38 + 0.5;
+                    let cb = ((sb * 0.55 + lum * 0.45) - 0.5) * 1.34 + 0.52;
+                    (cr.clamp(0.0, 1.0), cg.clamp(0.0, 1.0), cb.clamp(0.0, 1.0))
+                }
+                BuiltinLut::WarmFilm => {
+                    let nr = (0.04 + sr * 0.96 + 0.08 * lum).clamp(0.0, 1.0);
+                    let ng = (0.03 + sg * 0.94 + 0.03 * lum).clamp(0.0, 1.0);
+                    let nb = (0.02 + sb * 0.86).clamp(0.0, 1.0);
+                    (nr, ng, nb)
+                }
+                BuiltinLut::Kodak2383 => {
+                    let shadow_w = (1.0 - lum).powf(1.4);
+                    let high_w = lum.powf(1.3);
+                    let nr = (sc_lut[usize::from(px[0])] * 0.96 + 0.10 * high_w - 0.06 * shadow_w)
+                        .clamp(0.0, 1.0);
+                    let ng = (sc_lut[usize::from(px[1])] * 0.98 + 0.03 * high_w + 0.02 * shadow_w)
+                        .clamp(0.0, 1.0);
+                    let nb = (sc_lut[usize::from(px[2])] * 0.94 - 0.08 * high_w + 0.11 * shadow_w)
+                        .clamp(0.0, 1.0);
+                    (nr, ng, nb)
+                }
+            };
+            px[0] = ((sr + (tr - sr) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
+            px[1] = ((sg + (tg - sg) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
+            px[2] = ((sb + (tb - sb) * blend).clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    };
+    let raw = img.as_mut();
+    #[cfg(feature = "native")]
+    if raw.len() >= 262_144 {
+        raw.par_chunks_mut(4 * 4096).for_each(apply_builtin);
+    } else {
+        apply_builtin(raw);
+    }
+    #[cfg(not(feature = "native"))]
+    apply_builtin(raw);
     preset.to_owned()
 }

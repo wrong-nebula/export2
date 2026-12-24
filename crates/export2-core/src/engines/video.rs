@@ -12,13 +12,15 @@
     reason = "self-contained zero-dependency container parsers, muxers, and frame pipeline"
 )]
 
-use std::io::{Cursor, Write as _};
+use std::io::Write as _;
 
-use image::{Rgba as ImgRgba, RgbaImage};
+use image::{ExtendedColorType, ImageEncoder as _, Rgba as ImgRgba, RgbaImage};
+#[cfg(feature = "native")]
+use rayon::prelude::*;
 
 use crate::color::Rgba;
-use crate::combine::{CombineInput, assemble_apng_bytes, assemble_gif_bytes};
-use crate::engines::{raster, subtitle};
+use crate::combine::assemble_gif_from_rgba;
+use crate::engines::{raster, raster_pro, subtitle};
 use crate::error::{Error, Result};
 use crate::format::{Format, MediaKind};
 use crate::inspect::{AnimationInfo, AssetInspection, VideoInfo};
@@ -124,7 +126,7 @@ pub(crate) fn process(
     // 4. Pure-Rust multi-frame decode -> filter -> encode pipeline (works in WASM & FFmpeg-free hosts)
     let mut seq = decode_pure_frames(source, bytes)?;
     let mut log = Vec::new();
-    apply_pure_video_ops(&mut seq, ops, &mut log)?;
+    apply_pure_video_ops(&mut seq, ops, &mut log);
 
     // Special target: contact sheet op or ThumbnailSheet preset overrides image export
     let contact_grid = ops.iter().find_map(|op| match op {
@@ -164,29 +166,13 @@ pub(crate) fn process(
         }
         Format::Gif => {
             let fps_u32 = seq.fps.round().clamp(1.0, 60.0) as u32;
-            let pngs = frames_to_png_buffers(&seq.frames)?;
-            let inputs: Vec<CombineInput<'_>> = pngs
-                .iter()
-                .map(|(name, data)| CombineInput {
-                    name: name.as_str(),
-                    bytes: data.as_slice(),
-                })
-                .collect();
             log.push(format!("encode animated GIF ({} frames, {fps_u32} fps)", seq.frames.len()));
-            assemble_gif_bytes(&inputs, fps_u32)?.0
+            assemble_gif_from_rgba(&seq.frames, fps_u32)?
         }
         Format::Apng => {
             let fps_u32 = seq.fps.round().clamp(1.0, 60.0) as u32;
-            let pngs = frames_to_png_buffers(&seq.frames)?;
-            let inputs: Vec<CombineInput<'_>> = pngs
-                .iter()
-                .map(|(name, data)| CombineInput {
-                    name: name.as_str(),
-                    bytes: data.as_slice(),
-                })
-                .collect();
             log.push(format!("encode animated APNG ({} frames, {fps_u32} fps)", seq.frames.len()));
-            assemble_apng_bytes(&inputs, fps_u32)?.0
+            raster_pro::encode_apng_frames(&seq.frames, fps_u32)?
         }
         Format::M3u8 => {
             let dur = (seq.frames.len() as f64 / seq.fps.max(1.0)).max(0.1);
@@ -844,14 +830,16 @@ fn inspect_avi(bytes: &[u8]) -> (Option<u32>, Option<u32>, VideoInfo) {
     let mut video_codec = None;
     let mut has_audio = false;
 
-    if let Some(avih) = bytes.windows(4).position(|w| w == b"avih")
-        && avih + 48 <= bytes.len()
+    // AVI headers live in the leading RIFF hdrl list; bound scans to the first 64 KiB.
+    let head = &bytes[..bytes.len().min(65_536)];
+    if let Some(avih) = head.windows(4).position(|w| w == b"avih")
+        && avih + 48 <= head.len()
     {
         let base = avih + 8;
-        let usec = read_u32_le(bytes, base).unwrap_or(0);
-        let frames = read_u32_le(bytes, base + 16).unwrap_or(0);
-        let w = read_u32_le(bytes, base + 32).unwrap_or(0);
-        let h = read_u32_le(bytes, base + 36).unwrap_or(0);
+        let usec = read_u32_le(head, base).unwrap_or(0);
+        let frames = read_u32_le(head, base + 16).unwrap_or(0);
+        let w = read_u32_le(head, base + 32).unwrap_or(0);
+        let h = read_u32_le(head, base + 36).unwrap_or(0);
         if (1..=65_535).contains(&w) && (1..=65_535).contains(&h) {
             width = Some(w);
             height = Some(h);
@@ -863,12 +851,12 @@ fn inspect_avi(bytes: &[u8]) -> (Option<u32>, Option<u32>, VideoInfo) {
             frame_count = Some(u64::from(frames));
         }
     }
-    if bytes.windows(4).any(|w| w == b"MJPG") {
+    if head.windows(4).any(|w| w == b"MJPG") {
         video_codec = Some("mjpeg".to_owned());
-    } else if bytes.windows(4).any(|w| w == b"H264") {
+    } else if head.windows(4).any(|w| w == b"H264") {
         video_codec = Some("h264".to_owned());
     }
-    if bytes.windows(4).any(|w| w == b"auds") {
+    if head.windows(4).any(|w| w == b"auds") {
         has_audio = true;
     }
 
@@ -1042,12 +1030,60 @@ fn split_mjpeg_frames(bytes: &[u8]) -> Vec<&[u8]> {
     frames
 }
 
+fn parse_jpeg_sof_dims(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 4 <= bytes.len() {
+        while i < bytes.len() && bytes[i] != 0xFF {
+            i += 1;
+        }
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        if matches!(marker, 0xD0..=0xD8 | 0x01) {
+            continue;
+        }
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let seg_len = usize::from(u16::from_be_bytes([bytes[i], bytes[i + 1]]));
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            break;
+        }
+        if matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        ) && seg_len >= 7
+        {
+            let h = u32::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
+            let w = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+        i += seg_len;
+    }
+    None
+}
+
 fn inspect_mjpeg(bytes: &[u8]) -> (Option<u32>, Option<u32>, VideoInfo) {
     let frames = split_mjpeg_frames(bytes);
     let dims = frames.first().and_then(|f| {
-        image::load_from_memory_with_format(f, image::ImageFormat::Jpeg)
-            .ok()
-            .map(|img| (img.width(), img.height()))
+        parse_jpeg_sof_dims(f).or_else(|| {
+            image::ImageReader::with_format(std::io::Cursor::new(f), image::ImageFormat::Jpeg)
+                .into_dimensions()
+                .ok()
+        })
     });
     let fc = frames.len() as u64;
     let fps = 24.0;
@@ -1343,14 +1379,16 @@ fn decode_y4m(bytes: &[u8]) -> Result<VideoSequence> {
         return Err(Error::codec("y4m", "Y4M frame dimensions exceed 4096px limit"));
     }
     let frame_sz = y4m_frame_byte_size(w, h, &chroma);
-    let y_len = (w as usize) * (h as usize);
+    let wu = w as usize;
+    let hu = h as usize;
+    let y_len = wu * hu;
     let is_444 = chroma.starts_with("444");
     let is_mono = chroma.starts_with("mono");
-    let cw = (w as usize).div_ceil(2);
-    let ch = (h as usize).div_ceil(2);
+    let cw = wu.div_ceil(2);
+    let ch = hu.div_ceil(2);
 
-    let mut frames = Vec::new();
-    while pos < bytes.len() && bytes[pos..].starts_with(b"FRAME") && frames.len() < MAX_PURE_FRAMES {
+    let mut raw_slices: Vec<&[u8]> = Vec::new();
+    while pos < bytes.len() && bytes[pos..].starts_with(b"FRAME") && raw_slices.len() < MAX_PURE_FRAMES {
         let Some(rel_nl) = bytes[pos..].iter().position(|&b| b == b'\n') else {
             break;
         };
@@ -1361,41 +1399,63 @@ fn decode_y4m(bytes: &[u8]) -> Result<VideoSequence> {
         if next > bytes.len() {
             break;
         }
-        let fdata = &bytes[payload..next];
-        let y_plane = &fdata[..y_len];
-        let mut rgba = vec![0u8; y_len * 4];
-        for py in 0..h as usize {
-            for px in 0..w as usize {
-                let yi = py * w as usize + px;
-                let y = f32::from(y_plane[yi]);
-                let (u, v) = if is_mono {
-                    (128.0f32, 128.0f32)
-                } else if is_444 {
-                    (f32::from(fdata[y_len + yi]), f32::from(fdata[y_len * 2 + yi]))
-                } else {
-                    let ci = (py / 2) * cw + (px / 2);
-                    (
-                        f32::from(fdata[y_len + ci]),
-                        f32::from(fdata[y_len + cw * ch + ci]),
-                    )
-                };
-                let cb = u - 128.0;
-                let cr = v - 128.0;
-                let r = (y + 1.402 * cr).round().clamp(0.0, 255.0) as u8;
-                let g = (y - 0.344_136 * cb - 0.714_136 * cr).round().clamp(0.0, 255.0) as u8;
-                let b = (y + 1.772 * cb).round().clamp(0.0, 255.0) as u8;
-                let o = yi * 4;
-                rgba[o] = r;
-                rgba[o + 1] = g;
-                rgba[o + 2] = b;
-                rgba[o + 3] = 255;
-            }
-        }
-        if let Some(img) = RgbaImage::from_raw(w, h, rgba) {
-            frames.push(img);
-        }
+        raw_slices.push(&bytes[payload..next]);
         pos = next;
     }
+
+    let decode_one = |fdata: &[u8]| -> Option<RgbaImage> {
+        let y_plane = &fdata[..y_len];
+        let mut rgba = vec![0u8; y_len * 4];
+        if is_mono {
+            for (yi, &yv) in y_plane.iter().enumerate() {
+                let o = yi * 4;
+                rgba[o] = yv;
+                rgba[o + 1] = yv;
+                rgba[o + 2] = yv;
+                rgba[o + 3] = 255;
+            }
+        } else if is_444 {
+            let u_plane = &fdata[y_len..y_len * 2];
+            let v_plane = &fdata[y_len * 2..y_len * 3];
+            for yi in 0..y_len {
+                let y = f32::from(y_plane[yi]);
+                let cb = f32::from(u_plane[yi]) - 128.0;
+                let cr = f32::from(v_plane[yi]) - 128.0;
+                let o = yi * 4;
+                rgba[o] = (y + 1.402 * cr).round().clamp(0.0, 255.0) as u8;
+                rgba[o + 1] = (y - 0.344_136 * cb - 0.714_136 * cr).round().clamp(0.0, 255.0) as u8;
+                rgba[o + 2] = (y + 1.772 * cb).round().clamp(0.0, 255.0) as u8;
+                rgba[o + 3] = 255;
+            }
+        } else {
+            let u_plane = &fdata[y_len..y_len + cw * ch];
+            let v_plane = &fdata[y_len + cw * ch..y_len + cw * ch * 2];
+            for py in 0..hu {
+                let c_row = (py / 2) * cw;
+                let y_row = py * wu;
+                let o_row = y_row * 4;
+                for px in 0..wu {
+                    let y = f32::from(y_plane[y_row + px]);
+                    let ci = c_row + (px / 2);
+                    let cb = f32::from(u_plane[ci]) - 128.0;
+                    let cr = f32::from(v_plane[ci]) - 128.0;
+                    let o = o_row + px * 4;
+                    rgba[o] = (y + 1.402 * cr).round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 1] =
+                        (y - 0.344_136 * cb - 0.714_136 * cr).round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 2] = (y + 1.772 * cb).round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 3] = 255;
+                }
+            }
+        }
+        RgbaImage::from_raw(w, h, rgba)
+    };
+
+    #[cfg(feature = "native")]
+    let frames: Vec<RgbaImage> = raw_slices.par_iter().filter_map(|f| decode_one(f)).collect();
+    #[cfg(not(feature = "native"))]
+    let frames: Vec<RgbaImage> = raw_slices.iter().filter_map(|f| decode_one(f)).collect();
+
     if frames.is_empty() {
         return Err(Error::codec("y4m", "no valid Y4M frames found"));
     }
@@ -1404,12 +1464,24 @@ fn decode_y4m(bytes: &[u8]) -> Result<VideoSequence> {
 
 fn decode_mjpeg_frames(bytes: &[u8], fps: f64) -> Result<VideoSequence> {
     let raw_frames = split_mjpeg_frames(bytes);
-    let mut frames = Vec::with_capacity(raw_frames.len());
-    for raw in raw_frames {
-        if let Ok(img) = image::load_from_memory_with_format(raw, image::ImageFormat::Jpeg) {
-            frames.push(img.to_rgba8());
-        }
-    }
+    #[cfg(feature = "native")]
+    let frames: Vec<RgbaImage> = raw_frames
+        .par_iter()
+        .filter_map(|raw| {
+            image::load_from_memory_with_format(raw, image::ImageFormat::Jpeg)
+                .ok()
+                .map(|img| img.to_rgba8())
+        })
+        .collect();
+    #[cfg(not(feature = "native"))]
+    let frames: Vec<RgbaImage> = raw_frames
+        .iter()
+        .filter_map(|raw| {
+            image::load_from_memory_with_format(raw, image::ImageFormat::Jpeg)
+                .ok()
+                .map(|img| img.to_rgba8())
+        })
+        .collect();
     if frames.is_empty() {
         return Err(Error::codec("mjpeg", "no decodable JPEG frames found"));
     }
@@ -1420,11 +1492,7 @@ fn decode_mjpeg_frames(bytes: &[u8], fps: f64) -> Result<VideoSequence> {
 // Pure-Rust Multi-Frame Filters & Subtitle Burn-In
 // ============================================================================
 
-fn apply_pure_video_ops(
-    seq: &mut VideoSequence,
-    ops: &[Operation],
-    log: &mut Vec<String>,
-) -> Result<()> {
+fn apply_pure_video_ops(seq: &mut VideoSequence, ops: &[Operation], log: &mut Vec<String>) {
     let mut per_frame_raster_ops: Vec<Operation> = Vec::new();
     let mut autocrop = false;
     let mut deinterlace = false;
@@ -1526,6 +1594,9 @@ fn apply_pure_video_ops(
     }
 
     if deinterlace {
+        #[cfg(feature = "native")]
+        seq.frames.par_iter_mut().for_each(deinterlace_blend);
+        #[cfg(not(feature = "native"))]
         for frame in &mut seq.frames {
             deinterlace_blend(frame);
         }
@@ -1533,8 +1604,13 @@ fn apply_pure_video_ops(
     }
 
     if !per_frame_raster_ops.is_empty() {
+        #[cfg(feature = "native")]
+        seq.frames.par_iter_mut().for_each(|frame| {
+            let _ = raster::apply_ops_to_image(frame, &per_frame_raster_ops);
+        });
+        #[cfg(not(feature = "native"))]
         for frame in &mut seq.frames {
-            let _ = raster::process_rgba(frame, Format::Png, Format::Png, &per_frame_raster_ops, None)?;
+            let _ = raster::apply_ops_to_image(frame, &per_frame_raster_ops);
         }
         log.push(format!(
             "apply {} visual filter(s) across {} frames",
@@ -1556,8 +1632,6 @@ fn apply_pure_video_ops(
         }
         log.push(format!("burn {} subtitle cue(s) onto frames", doc.cues.len()));
     }
-
-    Ok(())
 }
 
 fn detect_black_bar_bounds(frames: &[RgbaImage]) -> Option<(u32, u32, u32, u32)> {
@@ -1593,19 +1667,27 @@ fn detect_black_bar_bounds(frames: &[RgbaImage]) -> Option<(u32, u32, u32, u32)>
 
 fn deinterlace_blend(frame: &mut RgbaImage) {
     let (w, h) = frame.dimensions();
-    if h < 3 {
+    if h < 3 || w == 0 {
         return;
     }
-    let orig = frame.clone();
-    for y in (1..h - 1).step_by(2) {
-        for x in 0..w {
-            let above = orig.get_pixel(x, y - 1);
-            let curr = orig.get_pixel(x, y);
-            let below = orig.get_pixel(x, y + 1);
-            let r = ((u16::from(above[0]) + u16::from(curr[0]) * 2 + u16::from(below[0])) / 4) as u8;
-            let g = ((u16::from(above[1]) + u16::from(curr[1]) * 2 + u16::from(below[1])) / 4) as u8;
-            let b = ((u16::from(above[2]) + u16::from(curr[2]) * 2 + u16::from(below[2])) / 4) as u8;
-            frame.put_pixel(x, y, ImgRgba([r, g, b, curr[3]]));
+    // Odd scanlines only read unmodified even scanlines (y-1 and y+1), so blending is zero-clone in-place.
+    let stride = (w as usize) * 4;
+    let raw = frame.as_mut();
+    for y in (1..h as usize - 1).step_by(2) {
+        let (head, rest) = raw.split_at_mut(y * stride);
+        let above = &head[(y - 1) * stride..y * stride];
+        let (curr, tail) = rest.split_at_mut(stride);
+        let below = &tail[..stride];
+        for i in (0..stride).step_by(4) {
+            curr[i] = ((u16::from(above[i]) + u16::from(curr[i]) * 2 + u16::from(below[i])) / 4) as u8;
+            curr[i + 1] = ((u16::from(above[i + 1])
+                + u16::from(curr[i + 1]) * 2
+                + u16::from(below[i + 1]))
+                / 4) as u8;
+            curr[i + 2] = ((u16::from(above[i + 2])
+                + u16::from(curr[i + 2]) * 2
+                + u16::from(below[i + 2]))
+                / 4) as u8;
         }
     }
 }
@@ -1779,6 +1861,54 @@ fn render_contact_sheet(seq: &VideoSequence, cols: u32, rows: u32) -> RgbaImage 
 // Pure-Rust Video Encoders (Y4M, MJPEG, RIFF AVI, ISOBMFF MP4/MOV)
 // ============================================================================
 
+fn encode_y4m_frame(frame: &RgbaImage, w: u32, h: u32, cw: usize, ch: usize) -> Vec<u8> {
+    let wu = w as usize;
+    let hu = h as usize;
+    let y_len = wu * hu;
+    let c_len = cw * ch;
+    let mut buf = vec![0u8; 6 + y_len + c_len * 2];
+    buf[..6].copy_from_slice(b"FRAME\n");
+    let (y_plane, uv_planes) = buf[6..].split_at_mut(y_len);
+    let (u_plane, v_plane) = uv_planes.split_at_mut(c_len);
+    let raw = frame.as_raw();
+    let row_bytes = wu * 4;
+
+    for py in 0..hu {
+        let src_row = &raw[py * row_bytes..(py + 1) * row_bytes];
+        let y_row = &mut y_plane[py * wu..(py + 1) * wu];
+        if py % 2 == 0 {
+            let c_row = (py / 2) * cw;
+            for (px, (y_dst, src_px)) in y_row
+                .iter_mut()
+                .zip(src_row.chunks_exact(4))
+                .enumerate()
+            {
+                let r = f32::from(src_px[0]);
+                let g = f32::from(src_px[1]);
+                let b = f32::from(src_px[2]);
+                *y_dst = (0.299 * r + 0.587 * g + 0.114 * b).round().clamp(0.0, 255.0) as u8;
+                if px % 2 == 0 {
+                    let ci = c_row + (px / 2);
+                    u_plane[ci] = (-0.168_736 * r - 0.331_264 * g + 0.5 * b + 128.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    v_plane[ci] = (0.5 * r - 0.418_688 * g - 0.081_312 * b + 128.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+            }
+        } else {
+            for (y_dst, src_px) in y_row.iter_mut().zip(src_row.chunks_exact(4)) {
+                let r = f32::from(src_px[0]);
+                let g = f32::from(src_px[1]);
+                let b = f32::from(src_px[2]);
+                *y_dst = (0.299 * r + 0.587 * g + 0.114 * b).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    buf
+}
+
 fn encode_y4m(seq: &VideoSequence) -> Vec<u8> {
     let Some(first) = seq.frames.first() else {
         return Vec::new();
@@ -1791,53 +1921,64 @@ fn encode_y4m(seq: &VideoSequence) -> Vec<u8> {
     let mut out = Vec::with_capacity(64 + seq.frames.len() * (frame_sz + 6));
     let _ = writeln!(out, "YUV4MPEG2 W{w} H{h} F{fps_num}:1000 Ip A1:1 C420jpeg");
 
-    for frame in &seq.frames {
-        out.extend_from_slice(b"FRAME\n");
-        let y_len = (w as usize) * (h as usize);
-        let mut y_plane = vec![0u8; y_len];
-        let mut u_plane = vec![128u8; cw * ch];
-        let mut v_plane = vec![128u8; cw * ch];
-        for py in 0..h as usize {
-            for px in 0..w as usize {
-                let p = frame.get_pixel(px as u32, py as u32);
-                let r = f32::from(p[0]);
-                let g = f32::from(p[1]);
-                let b = f32::from(p[2]);
-                let y = (0.299 * r + 0.587 * g + 0.114 * b).round().clamp(0.0, 255.0) as u8;
-                y_plane[py * w as usize + px] = y;
-                if py % 2 == 0 && px % 2 == 0 {
-                    let u = (-0.168_736 * r - 0.331_264 * g + 0.5 * b + 128.0)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    let v = (0.5 * r - 0.418_688 * g - 0.081_312 * b + 128.0)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    let ci = (py / 2) * cw + (px / 2);
-                    u_plane[ci] = u;
-                    v_plane[ci] = v;
-                }
-            }
-        }
-        out.extend_from_slice(&y_plane);
-        out.extend_from_slice(&u_plane);
-        out.extend_from_slice(&v_plane);
+    #[cfg(feature = "native")]
+    let encoded: Vec<Vec<u8>> = seq
+        .frames
+        .par_iter()
+        .map(|frame| encode_y4m_frame(frame, w, h, cw, ch))
+        .collect();
+    #[cfg(not(feature = "native"))]
+    let encoded: Vec<Vec<u8>> = seq
+        .frames
+        .iter()
+        .map(|frame| encode_y4m_frame(frame, w, h, cw, ch))
+        .collect();
+
+    for chunk in encoded {
+        out.extend_from_slice(&chunk);
     }
     out
 }
 
 fn encode_jpeg_frame(frame: &RgbaImage, quality: u8) -> Result<Vec<u8>> {
-    let rgb = image::DynamicImage::ImageRgba8(frame.clone()).to_rgb8();
-    let mut buf = Cursor::new(Vec::new());
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
-    enc.encode_image(&rgb)
+    let (w, h) = frame.dimensions();
+    let raw = frame.as_raw();
+    let mut rgb = Vec::with_capacity((raw.len() / 4) * 3);
+    for px in raw.chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    let mut buf = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality)
+        .write_image(&rgb, w, h, ExtendedColorType::Rgb8)
         .map_err(|e| Error::codec("mjpeg", e.to_string()))?;
-    Ok(buf.into_inner())
+    Ok(buf)
+}
+
+fn encode_all_jpeg_frames(frames: &[RgbaImage], quality: u8) -> Result<Vec<Vec<u8>>> {
+    #[cfg(feature = "native")]
+    {
+        frames
+            .par_iter()
+            .map(|frame| encode_jpeg_frame(frame, quality))
+            .collect()
+    }
+    #[cfg(not(feature = "native"))]
+    {
+        frames
+            .iter()
+            .map(|frame| encode_jpeg_frame(frame, quality))
+            .collect()
+    }
 }
 
 fn encode_mjpeg(seq: &VideoSequence, quality: u8) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    for frame in &seq.frames {
-        out.extend_from_slice(&encode_jpeg_frame(frame, quality)?);
+    let jpegs = encode_all_jpeg_frames(&seq.frames, quality)?;
+    let total: usize = jpegs.iter().map(Vec::len).sum();
+    let mut out = Vec::with_capacity(total);
+    for jpg in jpegs {
+        out.extend_from_slice(&jpg);
     }
     Ok(out)
 }
@@ -1847,10 +1988,7 @@ fn encode_mjpeg_avi(seq: &VideoSequence, quality: u8) -> Result<Vec<u8>> {
         return Err(Error::codec("avi", "no video frames to encode"));
     };
     let (w, h) = first.dimensions();
-    let mut jpegs = Vec::with_capacity(seq.frames.len());
-    for frame in &seq.frames {
-        jpegs.push(encode_jpeg_frame(frame, quality)?);
-    }
+    let jpegs = encode_all_jpeg_frames(&seq.frames, quality)?;
     let nframes = jpegs.len() as u32;
     let fps_scaled = (seq.fps.max(1.0) * 1000.0).round() as u32;
     let usec_per_frame = (1_000_000.0 / seq.fps.max(1.0)).round() as u32;
@@ -1961,10 +2099,7 @@ fn encode_mjpeg_mp4(seq: &VideoSequence, target: Format, quality: u8) -> Result<
         return Err(Error::codec("mp4", "no video frames to encode"));
     };
     let (w, h) = first.dimensions();
-    let mut jpegs = Vec::with_capacity(seq.frames.len());
-    for frame in &seq.frames {
-        jpegs.push(encode_jpeg_frame(frame, quality)?);
-    }
+    let jpegs = encode_all_jpeg_frames(&seq.frames, quality)?;
     let nframes = jpegs.len() as u32;
     let timescale = 90_000u32;
     let frame_delta = (f64::from(timescale) / seq.fps.max(1.0)).round().max(1.0) as u32;
@@ -2143,14 +2278,4 @@ fn build_mjpeg_moov(
     let mdia = mp4_box(*b"mdia", &[mdhd, hdlr, minf].concat());
     let trak = mp4_box(*b"trak", &[tkhd, mdia].concat());
     mp4_box(*b"moov", &[mvhd, trak].concat())
-}
-
-fn frames_to_png_buffers(frames: &[RgbaImage]) -> Result<Vec<(String, Vec<u8>)>> {
-    let mut out = Vec::with_capacity(frames.len());
-    for (i, frame) in frames.iter().enumerate() {
-        let mut copy = frame.clone();
-        let (png, _) = raster::process_rgba(&mut copy, Format::Png, Format::Png, &[], None)?;
-        out.push((format!("frame_{i:04}.png"), png));
-    }
-    Ok(out)
 }

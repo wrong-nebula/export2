@@ -190,65 +190,117 @@ impl Rgba {
     /// Shifts a matching raster pixel from `from` toward `to` while preserving shading and anti-aliasing.
     #[must_use]
     pub fn shift_toward(self, from: Self, to: Self, tolerance: f32) -> Self {
-        if self.a == 0 {
-            return self;
-        }
+        ColorShifter::new(from, to, tolerance).shift(self)
+    }
+}
+
+/// Precomputed per-operation color shifter that hoists `from`/`to` HSL conversions
+/// and tolerance bounds out of per-pixel raster loops.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ColorShifter {
+    from: Rgba,
+    to: Rgba,
+    tol: f32,
+    tol_sq_rgb: f32,
+    is_neutral: bool,
+    fh: f32,
+    th: f32,
+    ts: f32,
+    max_hue_deg: f32,
+    inner_hue: f32,
+    hue_feather_span: f32,
+    sat_scale: f32,
+    luma_shift: f32,
+}
+
+impl ColorShifter {
+    #[must_use]
+    pub(crate) fn new(from: Rgba, to: Rgba, tolerance: f32) -> Self {
         let tol = tolerance.clamp(0.0, 1.0);
         let (fh, fs, fl) = from.to_hsl();
         let (th, ts, tl) = to.to_hsl();
+        let max_hue_deg = 12.0 + tol * 60.0;
+        let inner_hue = max_hue_deg * 0.65;
+        Self {
+            from,
+            to,
+            tol,
+            tol_sq_rgb: tol * tol * 3.0,
+            is_neutral: fs < 0.15,
+            fh,
+            th,
+            ts,
+            max_hue_deg,
+            inner_hue,
+            hue_feather_span: max_hue_deg - inner_hue,
+            sat_scale: ts / fs.max(0.1),
+            luma_shift: (tl - fl) * 0.45,
+        }
+    }
 
-        if fs < 0.15 {
-            let dist = self.rgb_distance(from);
-            if dist > tol {
-                return self;
+    #[inline]
+    #[must_use]
+    pub(crate) fn shift(&self, px: Rgba) -> Rgba {
+        if px.a == 0 {
+            return px;
+        }
+        if self.is_neutral {
+            let dr = (f32::from(px.r) - f32::from(self.from.r)) / 255.0;
+            let dg = (f32::from(px.g) - f32::from(self.from.g)) / 255.0;
+            let db = (f32::from(px.b) - f32::from(self.from.b)) / 255.0;
+            let dist_sq_3 = dr * dr + dg * dg + db * db;
+            if dist_sq_3 > self.tol_sq_rgb {
+                return px;
             }
-            let weight = if tol <= 1e-4 {
+            let dist = (dist_sq_3 / 3.0).sqrt();
+            if dist > self.tol {
+                return px;
+            }
+            let weight = if self.tol <= 1e-4 {
                 1.0
             } else {
-                (1.0 - dist / tol).clamp(0.0, 1.0)
+                (1.0 - dist / self.tol).clamp(0.0, 1.0)
             };
-            return Self {
-                r: lerp_u8(self.r, to.r, weight),
-                g: lerp_u8(self.g, to.g, weight),
-                b: lerp_u8(self.b, to.b, weight),
-                a: self.a,
+            return Rgba {
+                r: lerp_u8(px.r, self.to.r, weight),
+                g: lerp_u8(px.g, self.to.g, weight),
+                b: lerp_u8(px.b, self.to.b, weight),
+                a: px.a,
             };
         }
 
-        let (sh, ss, sl) = self.to_hsl();
+        let (sh, ss, sl) = px.to_hsl();
         if ss < 0.12 {
-            return self;
+            return px;
         }
 
-        let hue_diff = circular_hue_distance(sh, fh);
-        let max_hue_deg = 12.0 + tol * 60.0;
-        if hue_diff > max_hue_deg {
-            return self;
+        let hue_diff = circular_hue_distance(sh, self.fh);
+        if hue_diff > self.max_hue_deg {
+            return px;
         }
 
         // Smooth feather across the outer 35% of the hue window for clean anti-aliased edges.
-        let inner = max_hue_deg * 0.65;
-        let weight = if hue_diff <= inner {
+        let weight = if hue_diff <= self.inner_hue {
             1.0
         } else {
-            1.0 - ((hue_diff - inner) / (max_hue_deg - inner)).clamp(0.0, 1.0)
+            1.0 - ((hue_diff - self.inner_hue) / self.hue_feather_span).clamp(0.0, 1.0)
         };
 
-        let signed_hue_delta = signed_hue_offset(fh, sh);
-        let target_h = (th + signed_hue_delta * 0.5).rem_euclid(360.0);
-        let target_s = if ts < 0.05 {
-            ts
+        let signed_hue_delta = signed_hue_offset(self.fh, sh);
+        let target_h = (self.th + signed_hue_delta * 0.5).rem_euclid(360.0);
+        let target_s = if self.ts < 0.05 {
+            self.ts
         } else {
-            (ss * (ts / fs.max(0.1))).clamp(0.0, 1.0)
+            (ss * self.sat_scale).clamp(0.0, 1.0)
         };
-        let target_l = (sl + (tl - fl) * 0.45).clamp(0.0, 1.0);
+        let target_l = (sl + self.luma_shift).clamp(0.0, 1.0);
 
-        let shifted = Self::from_hsl(target_h, target_s, target_l, self.a);
-        Self {
-            r: lerp_u8(self.r, shifted.r, weight),
-            g: lerp_u8(self.g, shifted.g, weight),
-            b: lerp_u8(self.b, shifted.b, weight),
-            a: self.a,
+        let shifted = Rgba::from_hsl(target_h, target_s, target_l, px.a);
+        Rgba {
+            r: lerp_u8(px.r, shifted.r, weight),
+            g: lerp_u8(px.g, shifted.g, weight),
+            b: lerp_u8(px.b, shifted.b, weight),
+            a: px.a,
         }
     }
 }
