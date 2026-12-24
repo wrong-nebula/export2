@@ -1,85 +1,91 @@
-# Export² (`export2`)
+# Export²
 
-**IFTTT for creative files**: deterministic format conversion, structural editing, and cross-domain pipelines across **90 creative file formats** (2D raster, PSD, vector, Lottie/SMIL animation, 3D meshes & scenes, audio DSP, typography, color palettes/LUTs, and design tokens), shipping as a pure-Rust CLI, MCP server, WebAssembly Web Worker engine, and Tauri v2 desktop studio app.
+Convert and edit creative files in one step.
 
-## Highlights
+Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 90 image, vector, animation, 3D, audio, font, and palette formats. Chain structural edits (strip layers, recolor, resize, decimate, normalize) with format conversion, or run YAML recipes on a folder.
 
-- **Pure-Rust Core (`#![forbid(unsafe_code)]`)**: Zero external image/audio/3D CLI dependencies required for core conversions, compiling to both native binaries and a zero-import `export2_wasm.wasm` module.
-- **90 Creative Formats**:
-  - **2D & VFX Raster**: `PNG`, `JPEG`, `WebP`, `GIF`, `APNG`, `BMP`, `TIFF`, `TGA`, `ICO`, `CUR`, `ICNS`, `QOI`, `PPM`, `PGM`, `PBM`, `XBM`, `XPM`, `Farbfeld`, `SGI`, `RAS`, `HDR`, `EXR`, `PCX`, `FITS`, `DDS`, `KTX2`, `HEIC`, `JP2`, `ASCII`, `ANSI`, `HTML`, `PDF`, `EPS`, `PS`
-  - **Design & Vector**: `PSD`, `SVG`, `SMIL`, `TSX`, `Vue`, `Svelte`, `Android VectorDrawable`, `SwiftUI Shape`, `HPGL`, `GeoJSON`, `G-code`
-  - **Animation**: `Lottie (.json)`, `dotLottie (.lottie)`, `GIF`, `APNG`, `SMIL`
-  - **3D & Spatial**: `GLB`, `glTF`, `OBJ`, `STL`, `PLY`, `OFF`, `XYZ`, `PCD`, `USDZ`, `FBX`, `DAE`, `X3D`, `WRL`, `MJCF`, `SCAD`, `Godot .tres`
-  - **Audio & MIDI**: `WAV`, `AIFF`, `AU`, `CAF`, `FLAC`, `MIDI`, `M4A` (with DSP ops + spectrogram/waveform/audio-reactive Lottie visualizers)
-  - **Fonts, Palettes & Codegen**: `TTF`, `OTF`, `WOFF`, `ASE`, `GPL`, `ACO`, `.cube` 3D LUT, W3C Design Tokens, CSS Variables, Apple `.plist`, Xcode `.xcassets`, GLSL shaders, inline Data URIs
-- **IFTTT Automation & Watch Mode**: Declarative YAML recipes with metadata triggers (`when`), 1-to-N fan-out exports, parallel folder batch processing, live watch folders, and natural-language recipe compilation.
-- **Asset QA & Combinators**: Pixel-diff heatmaps, policy budget auditing with one-click auto-fix (`check`), sprite atlas packing, contact sheets, animated GIF/APNG assembly, layer explosion (`explode`), and deterministic `.zip` bundles with SHA-256 receipts.
-- **macOS & Apple Silicon Integrations**: Optional native Apple Vision & Core ML (Neural Engine / ANE) sidecar (`export2-apple-ml`) for subject cutout, PII redaction, deskew, and custom `.mlmodelc`/`.mlpackage` inference, plus macOS Finder Quick Action, LaunchAgent, Shortcuts, and Folder Action generators.
+## Quickstart
 
-## CLI Quickstart
+### CLI
 
 ```bash
-# Inspect any supported file (layers, colors, 3D materials, animations, audio)
-cargo run -p export2-cli -- inspect asset.svg
+# Inspect layers, colors, dimensions, or 3D materials
+cargo run -p export2-cli -- inspect logo.svg
 
-# One-liner conversion: strip hidden & guide layers, recolor red -> blue, export PNG
+# Strip hidden layers, shift red to blue, resize, and export PNG
 cargo run -p export2-cli -- convert logo.svg -o logo.png \
   --strip-layers hidden \
-  --strip-layers "guide*" \
   --recolor red:#1d4ed8 \
   --width 512
 
-# Rebrand a 3D GLB and cap embedded textures at 1024px
-cargo run -p export2-cli -- convert model.glb -o model.web.glb \
-  --strip-animations \
-  --recolor red:#1d4ed8 \
-  --width 1024 --height 1024 \
-  --strip-metadata
-
-# Run a declarative YAML recipe across a folder in parallel
+# Run a recipe across a folder, or watch for incoming files
 cargo run -p export2-cli -- run examples/design-pipeline.yaml ./raw -o ./dist
-
-# IFTTT Watch Folder mode: auto-process files as they arrive
-cargo run -p export2-cli -- watch examples/design-pipeline.yaml ./drop-folder -o ./dist
+cargo run -p export2-cli -- watch examples/design-pipeline.yaml ./inbox -o ./dist
 ```
 
-## Desktop App & WebAssembly Studio
+### Desktop App
 
 ```bash
-# Build the size+speed hybrid WebAssembly engine (optional: prebuilt wasm is included)
-cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
-cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
-
-# Run the browser / Tauri v2 desktop app
 cd apps/desktop
 bun install
-bun run dev        # Browser studio (runs export2-wasm in a dedicated Web Worker)
-bun run tauri dev  # Full native desktop studio
+bun run dev        # Browser studio (runs export2-wasm in a Web Worker)
+bun run tauri dev  # Native Tauri v2 app
 ```
 
-## Testing
+## Capabilities
+
+| Domain | Formats | Operations |
+| :--- | :--- | :--- |
+| **Raster & VFX** | PNG, JPEG, WebP, GIF, APNG, TIFF, EXR, HDR, DDS, KTX2, HEIC, PDF | Recolor, resize, trim, pad, blur, dither, tonemap, normal map, target size |
+| **Design & Vector** | PSD, SVG, SMIL, TSX, Vue, Svelte, SwiftUI, VectorDrawable, G-code | Strip layers, flatten groups, recolor, optimize, rasterize, codegen |
+| **Animation** | Lottie, dotLottie, GIF, APNG, SMIL | Strip layers or animations, recolor keyframes, assemble frames |
+| **3D & Spatial** | GLB, glTF, OBJ, STL, PLY, OFF, USDZ, FBX, DAE, X3D, SCAD | Strip nodes, recolor PBR materials, decimate, scale, center, thumbnails |
+| **Audio & MIDI** | WAV, AIFF, AU, CAF, FLAC, MIDI, M4A | Normalize, trim, fade, gain, speed, waveform SVG, spectrogram PNG |
+| **Fonts & Palettes** | TTF, OTF, WOFF, ASE, GPL, ACO, `.cube` LUT, Design Tokens, CSS | Extract palettes, bake 3D LUTs, export W3C tokens, CSS variables, GLSL |
+
+Also included: sprite atlas packing, contact sheets, layer explosion (`explode`), visual diff heatmaps, policy auditing (`check --fix`), deterministic ZIP bundles with SHA-256 receipts, an MCP stdio server (`mcp`), and optional macOS Apple Vision / Core ML (ANE) ops.
+
+<details>
+<summary>All supported formats</summary>
+
+- **Raster & VFX:** `png`, `jpg`, `webp`, `gif`, `apng`, `bmp`, `tiff`, `tga`, `ico`, `cur`, `icns`, `qoi`, `ppm`, `pgm`, `pbm`, `xbm`, `xpm`, `ff`, `sgi`, `ras`, `hdr`, `exr`, `pcx`, `fits`, `dds`, `ktx2`, `heic`, `jp2`, `ascii`, `ansi`, `html`, `pdf`, `eps`, `ps`
+- **Design, Vector & Code:** `psd`, `svg`, `smil`, `tsx`, `vue`, `svelte`, `vectordrawable`, `swiftui`, `hpgl`, `geojson`, `gcode`, `tres`, `plist`, `xcassets`, `glsl`, `datauri`, `tokens`, `css`
+- **Animation:** `lottie`, `dotlottie`
+- **3D:** `glb`, `gltf`, `obj`, `stl`, `ply`, `off`, `xyz`, `pcd`, `usdz`, `fbx`, `dae`, `x3d`, `wrl`, `mjcf`, `scad`
+- **Audio:** `wav`, `aiff`, `au`, `caf`, `flac`, `midi`, `m4a`
+- **Fonts & Palettes:** `ttf`, `otf`, `woff`, `ase`, `gpl`, `aco`, `cube`
+
+</details>
+
+## Workspace
+
+| Path | Role |
+| :--- | :--- |
+| `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
+| `crates/export2-cli` | `export2` CLI and MCP server |
+| `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
+| `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision and Core ML |
+| `apps/desktop` | Tauri v2 and React studio app |
+| `packages/ui` | `@export2/ui` component library |
+| `examples` | Sample YAML pipelines |
+
+## Development
 
 ```bash
-# Rust unit & integration tests
+# Rust tests
 cargo test -p export2-core --test integration
 cargo test -p export2-wasm
 
-# Property-based & stateful model tests (Bun + @anomaly/tear)
+# Rebuild the WebAssembly engine
+cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
+cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
+
+# Property-based and stateful tests
 cd apps/desktop
 bun run test:pbt
 bun run test:tear
 ```
 
-## Workspace Layout
-
-- `crates/export2-core`: Pure-Rust (`#![forbid(unsafe_code)]`) format engines, recipe compiler, policy auditor, combinators, parallel batch runner, and folder watcher
-- `crates/export2-cli`: `export2` CLI (`inspect`, `convert`, `run`, `watch`, `init`, `mcp`)
-- `crates/export2-wasm`: Zero-import WebAssembly bridge with both JSON and zero-Base64 binary C-ABI entrypoints
-- `crates/export2-apple-ml`: Optional macOS Swift helper for Apple Vision and Core ML (ANE) operations
-- `apps/desktop`: Tauri v2 + React desktop studio with dedicated Web Worker WASM execution
-- `packages/ui`: Reusable `@export2/ui` studio design system
-- `examples/`: Sample YAML recipes for design/vector, Lottie, and 3D GLB pipelines
-
 ## License
 
-MIT License. See [LICENSE](./LICENSE) for details.
+MIT. See [LICENSE](./LICENSE).
