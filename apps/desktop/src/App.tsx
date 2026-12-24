@@ -2562,7 +2562,7 @@ export function App() {
                 ) : (
                   <>
                     <div className="dropzone-title">Drop any creative file</div>
-                    <div className="dropzone-hint">90 formats · macOS, Audio, MIDI, VFX, SVG, 3D, Fonts</div>
+                    <div className="dropzone-hint">116 formats · Video, Subtitles, Audio, SVG, 3D, VFX</div>
                   </>
                 )}
               </div>
@@ -3658,7 +3658,7 @@ export function App() {
                                   setMatrixOpen(true);
                                 }}
                               >
-                                Browse all 90 formats →
+                                Browse all 116 formats →
                               </button>
                             </div>
                           );
@@ -5586,9 +5586,12 @@ function OperationEditor({
       )}
 
       {op.op === "video-burn-subtitles" && (
-        <Input
+        <textarea
+          className="e2-input mono"
+          rows={3}
           aria-label="Subtitle text to burn onto video"
-          placeholder="1\n00:00:00,000 --> 00:00:03,000\nCaption text"
+          placeholder={"1\n00:00:00,000 --> 00:00:03,000\nCaption text"}
+          style={{ width: "100%", height: "auto", padding: "6px 8px", resize: "vertical", lineHeight: 1.45 }}
           value={op.subtitle_text}
           onChange={(e) => onChange({ ...op, subtitle_text: e.target.value })}
         />
@@ -5673,26 +5676,42 @@ function OperationEditor({
       )}
 
       {op.op === "sub-style" && (
-        <div className="op-row">
-          <label className="op-mini-field">
-            <span>Font</span>
-            <Input
-              value={op.font ?? "Inter"}
-              onChange={(e) => onChange({ ...op, font: e.target.value })}
+        <>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Font</span>
+              <Input
+                value={op.font ?? "Inter"}
+                onChange={(e) => onChange({ ...op, font: e.target.value })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Size</span>
+              <Input
+                type="number"
+                min={10}
+                max={96}
+                numeric
+                value={op.font_size ?? 22}
+                onChange={(e) => onChange({ ...op, font_size: Math.max(10, Number(e.target.value) || 22) })}
+              />
+            </label>
+          </div>
+          <div className="op-row">
+            <ColorPicker
+              label="Text"
+              value={op.color ?? "#ffffff"}
+              assetColors={assetColors}
+              onChange={(hex) => onChange({ ...op, color: hex })}
             />
-          </label>
-          <label className="op-mini-field">
-            <span>Size</span>
-            <Input
-              type="number"
-              min={10}
-              max={96}
-              numeric
-              value={op.font_size ?? 22}
-              onChange={(e) => onChange({ ...op, font_size: Math.max(10, Number(e.target.value) || 22) })}
+            <ColorPicker
+              label="Outline"
+              value={op.outline_color ?? "#0c0c10"}
+              assetColors={assetColors}
+              onChange={(hex) => onChange({ ...op, outline_color: hex })}
             />
-          </label>
-        </div>
+          </div>
+        </>
       )}
 
       {op.op === "audio-fade" && (

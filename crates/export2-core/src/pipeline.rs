@@ -121,9 +121,13 @@ pub struct FileFailure {
 /// # Errors
 ///
 /// Returns [`Error::UnsupportedFormat`] or [`Error::Codec`] if the asset cannot be decoded.
-#[expect(clippy::too_many_lines, reason = "dispatches inspection across all 109 core formats")]
 pub fn inspect_bytes(bytes: &[u8], path_hint: Option<&Path>) -> Result<AssetInspection> {
     let format = Format::detect(path_hint, bytes)?;
+    inspect_bytes_as(format, bytes)
+}
+
+#[expect(clippy::too_many_lines, reason = "dispatches inspection across all 109 core formats")]
+fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
     match format {
         Format::Png
         | Format::Jpeg
@@ -644,6 +648,9 @@ pub fn process_bytes_with_options(
         && let Some(ref img) = post_raster
     {
         raster::inspect_rgba(img, output_format, out_bytes.len())
+    } else if exec_ops.is_empty() {
+        inspect_bytes_as(output_format, &out_bytes)
+            .unwrap_or_else(|_| AssetInspection::new(output_format, out_bytes.len()))
     } else {
         let hint_name = format!("output.{}", output_format.extension());
         inspect_bytes(&out_bytes, Some(Path::new(&hint_name)))

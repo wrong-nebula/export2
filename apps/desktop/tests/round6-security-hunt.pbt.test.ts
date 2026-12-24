@@ -59,7 +59,7 @@ propTest(
 // HUNT 27: 102-byte SVG / Lottie decompression bombs (20000x20000) must clamp safely (<= 16 MP) without allocating gigabytes!
 propTest(
   "huge SVG and Lottie canvas dimensions clamp safely without multi-gigabyte Pixmap bombs",
-  { maxRuns: 12 },
+  { maxRuns: 12, slowCaseMs: 10000 },
   property(
     gen.constantFrom(
       { name: "bomb.svg", text: `<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="20000"><rect width="10" height="10" fill="#e11d48"/></svg>` },

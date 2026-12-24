@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Input } from "@export2/ui";
 import type { Format } from "../types";
 import { CloseIcon, SparklesIcon } from "./Icons";
@@ -202,6 +202,15 @@ export function FormatMatrixModal({
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState<(typeof CATEGORIES)[number]>("All");
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return FORMAT_MATRIX.filter((item) => {
@@ -220,7 +229,7 @@ export function FormatMatrixModal({
       className="cmdk-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Export² 90-Format Compatibility Matrix"
+      aria-label={`Export² ${FORMAT_MATRIX.length}-Format Compatibility Matrix`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -233,7 +242,7 @@ export function FormatMatrixModal({
               Any-to-Any Format Matrix
             </span>
             <Badge tone="accent">{FORMAT_MATRIX.length} formats</Badge>
-            <Badge tone="ok">4 WASM + macOS Native</Badge>
+            <Badge tone="ok">4 WASM + Native HW</Badge>
           </div>
           <Button variant="ghost" size="icon" aria-label="Close matrix" onClick={onClose}>
             <CloseIcon size={14} />
@@ -242,8 +251,9 @@ export function FormatMatrixModal({
 
         <div className="fmatrix-toolbar">
           <Input
+            autoFocus
             value={query}
-            placeholder="Filter 90 formats (e.g. heic, caf, midi, vue, svelte, plist, xcassets, hpgl)…"
+            placeholder={`Filter ${FORMAT_MATRIX.length} formats (e.g. mp4, srt, heic, glb, lottie, wav)…`}
             onChange={(e) => setQuery(e.target.value)}
             style={{ width: 290, height: 28, fontSize: 12 }}
           />
@@ -264,39 +274,65 @@ export function FormatMatrixModal({
         </div>
 
         <div className="fmatrix-grid">
-          {filtered.map((item) => (
-            <div key={item.format} className="fmatrix-card">
-              <div className="fmatrix-card-top">
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <span className="mono" style={{ fontWeight: 700, fontSize: 12.5 }}>
-                    {item.format.toUpperCase()}
-                  </span>
-                  <span className="mono" style={{ fontSize: 11, color: "var(--e2-ink-muted)" }}>
-                    {item.ext}
-                  </span>
-                </div>
-                <Badge tone={item.io === "Read / Write" ? "ok" : "neutral"}>{item.io}</Badge>
-              </div>
-              <p className="fmatrix-desc">{item.summary}</p>
-              <div className="fmatrix-card-foot">
-                <Badge tone={item.engine === "export2-wasm" ? "accent" : "neutral"}>
-                  {item.engine}
-                </Badge>
-                {item.sampleId && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      onTryFormat(item);
-                      onClose();
-                    }}
-                  >
-                    Try
-                  </Button>
-                )}
-              </div>
+          {filtered.length === 0 ? (
+            <div
+              style={{
+                gridColumn: "1 / -1",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                padding: "36px 16px",
+                color: "var(--e2-ink-muted)",
+              }}
+            >
+              <span>No formats match &ldquo;{query}&rdquo; in {cat}.</span>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setQuery("");
+                  setCat("All");
+                }}
+              >
+                Reset filter
+              </Button>
             </div>
-          ))}
+          ) : (
+            filtered.map((item) => (
+              <div key={item.format} className="fmatrix-card">
+                <div className="fmatrix-card-top">
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <span className="mono" style={{ fontWeight: 700, fontSize: 12.5 }}>
+                      {item.format.toUpperCase()}
+                    </span>
+                    <span className="mono" style={{ fontSize: 11, color: "var(--e2-ink-muted)" }}>
+                      {item.ext}
+                    </span>
+                  </div>
+                  <Badge tone={item.io === "Read / Write" ? "ok" : "neutral"}>{item.io}</Badge>
+                </div>
+                <p className="fmatrix-desc">{item.summary}</p>
+                <div className="fmatrix-card-foot">
+                  <Badge tone={item.engine === "export2-wasm" ? "accent" : "neutral"}>
+                    {item.engine}
+                  </Badge>
+                  {item.sampleId && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        onTryFormat(item);
+                        onClose();
+                      }}
+                    >
+                      Try
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

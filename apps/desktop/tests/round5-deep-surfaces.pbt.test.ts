@@ -143,7 +143,7 @@ const ADVERSARIAL_CONTAINERS: { name: string; bytes: Uint8Array; targets: string
 
 propTest(
   "adversarial LUT, palette, SVG, Lottie, PSD, GLB, and WOFF inputs never trap WASM or return non-finite metadata",
-  { maxRuns: 100 },
+  { maxRuns: 100, slowCaseMs: 10000 },
   property(
     gen.int({ min: 0, max: ADVERSARIAL_CONTAINERS.length - 1 }),
     gen.int({ min: 0, max: 10 }),

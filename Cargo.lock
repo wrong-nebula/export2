@@ -837,7 +837,7 @@ dependencies = [
 
 [[package]]
 name = "export2-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "export2-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "export2-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "export2-core",
@@ -880,7 +880,7 @@ dependencies = [
 
 [[package]]
 name = "export2-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "export2-core",

@@ -1530,14 +1530,19 @@ fn looks_like_lrc(s: &str) -> bool {
     s.lines().take(12).any(|line| {
         let l = line.trim();
         let bytes = l.as_bytes();
-        bytes.len() >= 8
+        // Standard LRC timestamps are `[mm:ss.xx]` or `[mm:ss.xxx]` (never `[hh:mm:ss.xxx]`).
+        bytes.len() >= 10
             && bytes[0] == b'['
             && bytes[1].is_ascii_digit()
             && bytes[2].is_ascii_digit()
             && bytes[3] == b':'
             && bytes[4].is_ascii_digit()
             && bytes[5].is_ascii_digit()
-            && (bytes[6] == b'.' || bytes[6] == b':')
+            && bytes[6] == b'.'
+            && bytes[7].is_ascii_digit()
+            && bytes[8].is_ascii_digit()
+            && (bytes[9] == b']'
+                || (bytes.len() >= 11 && bytes[9].is_ascii_digit() && bytes[10] == b']'))
     })
 }
 
