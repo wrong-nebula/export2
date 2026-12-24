@@ -575,6 +575,62 @@ static unsigned char cursor_bits[] = {
 };
 `;
 
+function buildSampleY4mBase64(): string {
+  const w = 160;
+  const h = 96;
+  const cw = w / 2;
+  const ch = h / 2;
+  const frames = 10;
+  const header = new TextEncoder().encode(`YUV4MPEG2 W${w} H${h} F12:1 Ip A1:1 C420jpeg\n`);
+  const frameTag = new TextEncoder().encode("FRAME\n");
+  const frameSize = w * h + cw * ch * 2;
+  const out = new Uint8Array(header.length + frames * (frameTag.length + frameSize));
+  out.set(header, 0);
+  let off = header.length;
+  for (let f = 0; f < frames; f++) {
+    out.set(frameTag, off);
+    off += frameTag.length;
+    const t = f / frames;
+    const cx = Math.round(32 + t * 96);
+    const cy = Math.round(48 + Math.sin(t * Math.PI * 2) * 20);
+    const yStart = off;
+    const uStart = yStart + w * h;
+    const vStart = uStart + cw * ch;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        const inOrb = dx * dx + dy * dy < 22 * 22;
+        const r = inOrb ? 249 : Math.round(14 + (x / w) * 32);
+        const g = inOrb ? 115 : Math.round(18 + (y / h) * 44);
+        const b = inOrb ? 22 : Math.round(34 + ((x + y) / (w + h)) * 78);
+        const yv = Math.max(0, Math.min(255, Math.round(0.299 * r + 0.587 * g + 0.114 * b)));
+        out[yStart + y * w + x] = yv;
+        if ((y & 1) === 0 && (x & 1) === 0) {
+          const ci = (y >> 1) * cw + (x >> 1);
+          out[uStart + ci] = Math.max(0, Math.min(255, Math.round(-0.1687 * r - 0.3313 * g + 0.5 * b + 128)));
+          out[vStart + ci] = Math.max(0, Math.min(255, Math.round(0.5 * r - 0.4187 * g - 0.0813 * b + 128)));
+        }
+      }
+    }
+    off += frameSize;
+  }
+  return bytesToBase64(out);
+}
+
+const SAMPLE_SRT = `1
+00:00:00,400 --> 00:00:02,600
+[upbeat synth] Export once. Ship every format.
+
+2
+00:00:02,400 --> 00:00:05,200
+<i>Pure Rust video, audio, 3D, vector, and broadcast subtitles with zero boilerplate.</i>
+
+3
+00:00:05,500 --> 00:00:08,100
+Convert SRT, WebVTT, ASS, TTML, and CEA-608 SCC in milliseconds.
+`;
+
 let cachedSamples: SampleAsset[] | null = null;
 
 export function getSampleAssets(): SampleAsset[] {
@@ -682,6 +738,20 @@ export function getSampleAssets(): SampleAsset[] {
       name: "export2-display.ttf",
       kindLabel: "TTF · 128 glyphs",
       bytesBase64: buildSampleTtfBase64(),
+    },
+    {
+      id: "sample-y4m",
+      label: "Video Y4M",
+      name: "motion-reel.y4m",
+      kindLabel: "Y4M · 10 frames",
+      bytesBase64: buildSampleY4mBase64(),
+    },
+    {
+      id: "sample-srt",
+      label: "Subtitles SRT",
+      name: "launch-captions.srt",
+      kindLabel: "SRT · 3 cues",
+      bytesBase64: utf8ToBase64(SAMPLE_SRT),
     },
   ];
   return cachedSamples;

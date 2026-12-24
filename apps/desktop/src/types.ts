@@ -88,7 +88,33 @@ export type Format =
   | "urdf"
   | "ttf"
   | "otf"
-  | "woff";
+  | "woff"
+  | "mp3"
+  | "ogg"
+  | "opus"
+  | "mp4"
+  | "mov"
+  | "mkv"
+  | "webm"
+  | "avi"
+  | "m4v"
+  | "3gp"
+  | "flv"
+  | "ts"
+  | "ogv"
+  | "y4m"
+  | "mjpeg"
+  | "m3u8"
+  | "srt"
+  | "vtt"
+  | "ass"
+  | "ssa"
+  | "sbv"
+  | "sub"
+  | "lrc"
+  | "ttml"
+  | "scc"
+  | "subjson";
 
 export type MediaKind =
   | "raster"
@@ -98,7 +124,9 @@ export type MediaKind =
   | "model3d"
   | "font"
   | "audio"
-  | "palette";
+  | "palette"
+  | "video"
+  | "subtitle";
 
 export interface LayerInfo {
   name: string;
@@ -129,6 +157,37 @@ export interface Scene3dInfo {
   animation_count: number;
 }
 
+export interface VideoInfo {
+  container: string;
+  video_codec: string | null;
+  audio_codec: string | null;
+  fps: number | null;
+  frame_count: number | null;
+  duration_secs: number | null;
+  bitrate_kbps: number | null;
+  has_audio: boolean;
+  subtitle_tracks: string[];
+  faststart: boolean | null;
+  pixel_format: string | null;
+}
+
+export interface SubtitleCuePreview {
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
+export interface SubtitleInfo {
+  cue_count: number;
+  duration_secs: number;
+  line_count: number;
+  max_line_chars: number;
+  overlapping_cues: number;
+  has_styling: boolean;
+  styles: string[];
+  preview_cues: SubtitleCuePreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -139,6 +198,8 @@ export interface AssetInspection {
   colors: string[];
   animation: AnimationInfo | null;
   scene3d: Scene3dInfo | null;
+  video?: VideoInfo | null;
+  subtitle?: SubtitleInfo | null;
   export_targets: Format[];
 }
 
@@ -153,6 +214,19 @@ export type Anchor = "top-left" | "top-right" | "bottom-left" | "bottom-right" |
 export type TonemapMode = "aces" | "agx" | "reinhard";
 export type ChannelPackMode = "orm" | "mask-hdrp" | "gray-alpha";
 export type DitherMode = "floyd-steinberg" | "bayer4" | "gameboy" | "mono";
+export type VideoPreset =
+  | "web-1080p"
+  | "web-720p"
+  | "social-vertical"
+  | "x-twitter"
+  | "discord-8mb"
+  | "apple-hevc"
+  | "prores-422"
+  | "archive-av1"
+  | "remux-fast"
+  | "gif-hq"
+  | "thumbnail-sheet";
+export type VideoCodec = "auto" | "h264" | "h265" | "av1" | "vp9" | "prores" | "mjpeg" | "copy";
 
 export interface ColorSwap {
   from: string;
@@ -239,6 +313,23 @@ export type Operation =
   | { op: "vision-redact"; faces: boolean; text: boolean; blur_radius: number }
   | { op: "vision-deskew" }
   | { op: "coreml"; model: string; compute: "ane" | "all" | "gpu" | "cpu" }
+  | { op: "video-preset"; preset: VideoPreset }
+  | { op: "video-codec"; codec: VideoCodec; crf?: number | null; bitrate_kbps?: number | null; hw_accel: boolean }
+  | { op: "video-trim"; start_secs: number; end_secs?: number | null; duration_secs?: number | null }
+  | { op: "video-fps"; fps: number }
+  | { op: "video-speed"; factor: number }
+  | { op: "video-mute" }
+  | { op: "video-faststart" }
+  | { op: "video-deinterlace" }
+  | { op: "video-autocrop" }
+  | { op: "video-extract-frame"; at_secs: number }
+  | { op: "video-contact-sheet"; cols: number; rows: number }
+  | { op: "video-burn-subtitles"; subtitle_text: string; font_size?: number | null; color?: string | null }
+  | { op: "sub-shift"; offset_ms: number }
+  | { op: "sub-speed"; factor: number }
+  | { op: "sub-clean"; strip_sdh: boolean; fix_overlaps: boolean; strip_formatting: boolean }
+  | { op: "sub-wrap"; max_chars: number }
+  | { op: "sub-style"; font?: string | null; font_size?: number | null; color?: string | null; outline_color?: string | null }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {

@@ -11,10 +11,10 @@ use clap::{Parser, Subcommand};
 use export2_core::{
     Anchor, AspectFrameMode, AssetPolicy, BundleEntry, ColorSwap, DEFAULT_COLOR_TOLERANCE,
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
-    Recipe, ResizeMode, Rgba, WatchEvent, assemble_gif, check_path,
+    Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, pack_atlas, process_bytes_with_options, process_file, run_recipe_with_options,
-    watch_folder, watch_multiple,
+    inspect_file, pack_atlas, probe_video_accel, process_bytes_with_options, process_file,
+    run_recipe_with_options, watch_folder, watch_multiple,
 };
 
 mod mcp;
@@ -608,7 +608,79 @@ struct ConvertArgs {
     /// Optimize output (strip comments, round Lottie floats, compact output).
     #[arg(long)]
     optimize: bool,
-    /// JPEG/WebP quality (1..=100).
+    /// Video transcode preset (`web-1080p`, `web-720p`, `social-vertical`, `x-twitter`, `discord-8mb`, `apple-hevc`, `prores-422`, `archive-av1`, `remux-fast`, `gif-hq`, `thumbnail-sheet`).
+    #[arg(long)]
+    video_preset: Option<String>,
+    /// Video codec (`auto`, `h264`, `h265`, `av1`, `vp9`, `prores`, `mjpeg`, `copy`).
+    #[arg(long)]
+    video_codec: Option<String>,
+    /// Video CRF quality (`0..=51`, lower = higher quality).
+    #[arg(long)]
+    crf: Option<u8>,
+    /// Target video bitrate in kbps.
+    #[arg(long)]
+    bitrate: Option<u32>,
+    /// Disable GPU/Media Engine hardware encoding (use CPU software encoders).
+    #[arg(long)]
+    no_hw_accel: bool,
+    /// Video trim start timestamp in seconds.
+    #[arg(long)]
+    trim_start: Option<f64>,
+    /// Video trim end timestamp in seconds.
+    #[arg(long)]
+    trim_end: Option<f64>,
+    /// Video trim duration in seconds.
+    #[arg(long)]
+    trim_duration: Option<f64>,
+    /// Target video frame rate (fps).
+    #[arg(long)]
+    fps: Option<f32>,
+    /// Video playback speed multiplier (e.g. `2.0` timelapse, `0.5` slow-mo).
+    #[arg(long)]
+    speed: Option<f32>,
+    /// Strip audio tracks from video.
+    #[arg(long)]
+    mute: bool,
+    /// Relocate MP4/MOV `moov` atom before `mdat` for instant web streaming.
+    #[arg(long)]
+    faststart: bool,
+    /// Deinterlace broadcast video (`bwdif`).
+    #[arg(long)]
+    deinterlace: bool,
+    /// Auto-detect and crop black letterbox/pillarbox bars.
+    #[arg(long)]
+    autocrop: bool,
+    /// Extract a single video frame at the given timestamp in seconds.
+    #[arg(long)]
+    extract_frame: Option<f64>,
+    /// Render a `COLSxROWS` video storyboard contact sheet (e.g. `4x3`).
+    #[arg(long)]
+    contact_sheet: Option<String>,
+    /// Burn subtitles (SRT/VTT/ASS file path or inline text) onto video frames.
+    #[arg(long)]
+    burn_subtitles: Option<String>,
+    /// Shift subtitle timestamps by signed milliseconds (e.g. `1500` or `-500`).
+    #[arg(long, allow_hyphen_values = true)]
+    sub_shift: Option<i64>,
+    /// Scale subtitle speed factor (e.g. `1.0427` for 23.976->25fps sync).
+    #[arg(long)]
+    sub_speed: Option<f32>,
+    /// Clean subtitles (strip SDH brackets, inline tags, and repair overlapping cues).
+    #[arg(long)]
+    sub_clean: bool,
+    /// Wrap subtitle lines to broadcast width (e.g. `42` chars).
+    #[arg(long)]
+    sub_wrap: Option<usize>,
+    /// Subtitle font family for styled exports (ASS/VTT/TTML).
+    #[arg(long)]
+    sub_font: Option<String>,
+    /// Subtitle font size in px/pt.
+    #[arg(long)]
+    sub_size: Option<u32>,
+    /// Subtitle primary hex color (e.g. `#ffffff`).
+    #[arg(long)]
+    sub_color: Option<String>,
+    /// JPEG/WebP/Video quality (1..=100).
     #[arg(long)]
     quality: Option<u8>,
 }
@@ -1302,6 +1374,125 @@ fn cmd_convert(args: ConvertArgs) -> Result<()> {
     if args.optimize {
         ops.push(Operation::Optimize);
     }
+    if let Some(p) = &args.video_preset {
+        let preset = match p.to_ascii_lowercase().as_str() {
+            "web-1080p" | "1080p" => VideoPreset::Web1080p,
+            "web-720p" | "720p" => VideoPreset::Web720p,
+            "social-vertical" | "vertical" | "reels" | "shorts" => VideoPreset::SocialVertical,
+            "x-twitter" | "x" | "twitter" => VideoPreset::XTwitter,
+            "discord-8mb" | "discord" => VideoPreset::Discord8mb,
+            "apple-hevc" | "hevc" => VideoPreset::AppleHevc,
+            "prores-422" | "prores" => VideoPreset::Prores422,
+            "archive-av1" | "av1" => VideoPreset::ArchiveAv1,
+            "remux-fast" | "remux" => VideoPreset::RemuxFast,
+            "gif-hq" | "gif" => VideoPreset::GifHq,
+            "thumbnail-sheet" | "sheet" => VideoPreset::ThumbnailSheet,
+            other => bail!("unknown --video-preset `{other}`"),
+        };
+        ops.push(Operation::VideoPreset { preset });
+    }
+    if args.video_codec.is_some() || args.crf.is_some() || args.bitrate.is_some() || args.no_hw_accel {
+        let codec = match args
+            .video_codec
+            .as_deref()
+            .unwrap_or("auto")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "auto" => VideoCodec::Auto,
+            "h264" | "avc" => VideoCodec::H264,
+            "h265" | "hevc" => VideoCodec::H265,
+            "av1" => VideoCodec::Av1,
+            "vp9" => VideoCodec::Vp9,
+            "prores" => VideoCodec::Prores,
+            "mjpeg" => VideoCodec::Mjpeg,
+            "copy" => VideoCodec::Copy,
+            other => bail!("unknown --video-codec `{other}`"),
+        };
+        ops.push(Operation::VideoCodec {
+            codec,
+            crf: args.crf,
+            bitrate_kbps: args.bitrate,
+            hw_accel: !args.no_hw_accel,
+        });
+    }
+    if args.trim_start.is_some() || args.trim_end.is_some() || args.trim_duration.is_some() {
+        ops.push(Operation::VideoTrim {
+            start_secs: args.trim_start.unwrap_or(0.0),
+            end_secs: args.trim_end,
+            duration_secs: args.trim_duration,
+        });
+    }
+    if let Some(fps) = args.fps {
+        ops.push(Operation::VideoFps { fps });
+    }
+    if let Some(factor) = args.speed {
+        ops.push(Operation::VideoSpeed { factor });
+    }
+    if args.mute {
+        ops.push(Operation::VideoMute);
+    }
+    if args.faststart {
+        ops.push(Operation::VideoFaststart);
+    }
+    if args.deinterlace {
+        ops.push(Operation::VideoDeinterlace);
+    }
+    if args.autocrop {
+        ops.push(Operation::VideoAutocrop);
+    }
+    if let Some(at_secs) = args.extract_frame {
+        ops.push(Operation::VideoExtractFrame { at_secs });
+    }
+    if let Some(grid) = &args.contact_sheet {
+        let (cols, rows) = parse_dimensions(grid)?;
+        ops.push(Operation::VideoContactSheet { cols, rows });
+    }
+    if let Some(sub_spec) = &args.burn_subtitles {
+        let subtitle_text = if Path::new(sub_spec).is_file() {
+            fs::read_to_string(sub_spec)
+                .with_context(|| format!("reading subtitles {sub_spec}"))?
+        } else {
+            sub_spec.clone()
+        };
+        ops.push(Operation::VideoBurnSubtitles {
+            subtitle_text,
+            font_size: args.sub_size,
+            color: args
+                .sub_color
+                .as_deref()
+                .map(str::parse::<Rgba>)
+                .transpose()?,
+        });
+    }
+    if let Some(offset_ms) = args.sub_shift {
+        ops.push(Operation::SubShift { offset_ms });
+    }
+    if let Some(factor) = args.sub_speed {
+        ops.push(Operation::SubSpeed { factor });
+    }
+    if args.sub_clean {
+        ops.push(Operation::SubClean {
+            strip_sdh: true,
+            fix_overlaps: true,
+            strip_formatting: true,
+        });
+    }
+    if let Some(max_chars) = args.sub_wrap {
+        ops.push(Operation::SubWrap { max_chars });
+    }
+    if args.sub_font.is_some() || args.sub_size.is_some() || args.sub_color.is_some() {
+        ops.push(Operation::SubStyle {
+            font: args.sub_font.clone(),
+            font_size: args.sub_size,
+            color: args
+                .sub_color
+                .as_deref()
+                .map(str::parse::<Rgba>)
+                .transpose()?,
+            outline_color: None,
+        });
+    }
 
     let read_stdin = args.input == Path::new("-");
     let write_stdout = args.output == Path::new("-");
@@ -1640,6 +1831,53 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
             println!(
                 "  material #{}: {} ({})",
                 mat.index, mat.name, mat.base_color
+            );
+        }
+    }
+    if let Some(v) = &info.video {
+        println!(
+            "  video: {} container | video={} | audio={}",
+            v.container,
+            v.video_codec.as_deref().unwrap_or("unknown"),
+            v.audio_codec.as_deref().unwrap_or(if v.has_audio { "yes" } else { "none" }),
+        );
+        if let Some(dur) = v.duration_secs {
+            print!("  duration: {dur:.2}s");
+            if let Some(fps) = v.fps {
+                print!(" | {fps:.2} fps");
+            }
+            if let Some(kbps) = v.bitrate_kbps {
+                print!(" | {kbps} kbps");
+            }
+            println!();
+        }
+        if let Some(fs_ok) = v.faststart {
+            println!("  web faststart: {fs_ok}");
+        }
+        if !v.subtitle_tracks.is_empty() {
+            println!("  subtitle tracks: {}", v.subtitle_tracks.join(", "));
+        }
+        let accel = probe_video_accel();
+        println!(
+            "  host video accel: {} (h264={})",
+            accel.backend,
+            accel.h264_encoder.as_deref().unwrap_or("pure-rust")
+        );
+    }
+    if let Some(sub) = &info.subtitle {
+        println!(
+            "  subtitles: {} cues | {:.2}s | {} lines | max {} chars/line | {} overlaps",
+            sub.cue_count, sub.duration_secs, sub.line_count, sub.max_line_chars, sub.overlapping_cues
+        );
+        if !sub.styles.is_empty() {
+            println!("  styles: {}", sub.styles.join(", "));
+        }
+        for cue in sub.preview_cues.iter().take(4) {
+            println!(
+                "    [{:.2}s -> {:.2}s] {}",
+                cue.start_ms as f64 / 1000.0,
+                cue.end_ms as f64 / 1000.0,
+                cue.text.replace('\n', " / ")
             );
         }
     }

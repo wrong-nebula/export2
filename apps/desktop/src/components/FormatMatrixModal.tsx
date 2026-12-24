@@ -7,6 +7,8 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Video & Streaming"
+    | "Subtitles & Lyrics"
     | "Raster & HDR"
     | "Apple & macOS"
     | "GPU & VFX"
@@ -18,7 +20,14 @@ export interface FormatMatrixEntry {
     | "3D & CNC"
     | "Fonts";
   io: "Read / Write" | "Read Only" | "Write Only";
-  engine: "export2-wasm" | "macOS sips / WASM" | "macOS afconvert / WASM" | "Clipen WASM" | "Sculta WASM" | "Hullyeah WASM";
+  engine:
+    | "export2-wasm"
+    | "VideoToolbox / FFmpeg / WASM"
+    | "macOS sips / WASM"
+    | "macOS afconvert / WASM"
+    | "Clipen WASM"
+    | "Sculta WASM"
+    | "Hullyeah WASM";
   summary: string;
   sampleId?: string;
 }
@@ -71,6 +80,36 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
   { format: "au", ext: ".au", category: "Audio & MIDI", io: "Read / Write", engine: "export2-wasm", summary: "Sun/Unix NeXT .au uncompressed studio audio container", sampleId: "sample-wav" },
   { format: "flac", ext: ".flac", category: "Audio & MIDI", io: "Read / Write", engine: "macOS afconvert / WASM", summary: "FLAC lossless audio (STREAMINFO + afconvert on macOS)", sampleId: "sample-wav" },
   { format: "midi", ext: ".mid", category: "Audio & MIDI", io: "Read / Write", engine: "export2-wasm", summary: "Standard MIDI synth -> WAV/CAF/SVG Waveform/Spectrogram", sampleId: "sample-midi" },
+  { format: "mp3", ext: ".mp3", category: "Audio & MIDI", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "MPEG Layer III audio (pure-Rust header inspect + native transcode)", sampleId: "sample-wav" },
+  { format: "ogg", ext: ".ogg", category: "Audio & MIDI", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Ogg Vorbis audio (pure-Rust header inspect + native transcode)", sampleId: "sample-wav" },
+  { format: "opus", ext: ".opus", category: "Audio & MIDI", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Ogg Opus ultra-efficient voice & web audio", sampleId: "sample-wav" },
+
+  // Video & Streaming (13)
+  { format: "mp4", ext: ".mp4", category: "Video & Streaming", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "ISOBMFF MP4: pure-Rust inspect + faststart remux + HW H.264/HEVC/AV1", sampleId: "sample-y4m" },
+  { format: "mov", ext: ".mov", category: "Video & Streaming", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Apple QuickTime MOV: ProRes 422 / HEVC / lossless zero-copy remux", sampleId: "sample-y4m" },
+  { format: "mkv", ext: ".mkv", category: "Video & Streaming", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Matroska EBML multi-track video/audio/subtitle + instant MKV->MP4 copy", sampleId: "sample-y4m" },
+  { format: "webm", ext: ".webm", category: "Video & Streaming", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Open web VP9/AV1 + Opus video container", sampleId: "sample-y4m" },
+  { format: "avi", ext: ".avi", category: "Video & Streaming", io: "Read / Write", engine: "export2-wasm", summary: "RIFF AVI pure-Rust MJPEG muxer/demuxer + container inspect", sampleId: "sample-y4m" },
+  { format: "m4v", ext: ".m4v", category: "Video & Streaming", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Apple M4V ISOBMFF container with pure-Rust faststart", sampleId: "sample-y4m" },
+  { format: "3gp", ext: ".3gp", category: "Video & Streaming", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "3GPP mobile video container", sampleId: "sample-y4m" },
+  { format: "flv", ext: ".flv", category: "Video & Streaming", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Flash Video tag-stream inspection & instant remux to MP4", sampleId: "sample-y4m" },
+  { format: "ts", ext: ".ts", category: "Video & Streaming", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Broadcast MPEG-TS 188-byte packet inspect & zero-copy remux", sampleId: "sample-y4m" },
+  { format: "ogv", ext: ".ogv", category: "Video & Streaming", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Ogg Theora open video inspection & transcode", sampleId: "sample-y4m" },
+  { format: "y4m", ext: ".y4m", category: "Video & Streaming", io: "Read / Write", engine: "export2-wasm", summary: "YUV4MPEG2 raw video stream (100% pure-Rust encode/decode + filters)", sampleId: "sample-y4m" },
+  { format: "mjpeg", ext: ".mjpeg", category: "Video & Streaming", io: "Read / Write", engine: "export2-wasm", summary: "Motion JPEG frame stream (100% pure-Rust encode/decode + contact sheets)", sampleId: "sample-y4m" },
+  { format: "m3u8", ext: ".m3u8", category: "Video & Streaming", io: "Read / Write", engine: "export2-wasm", summary: "HLS / VLC M3U8 adaptive playlist inspector & generator", sampleId: "sample-y4m" },
+
+  // Subtitles & Lyrics (10)
+  { format: "srt", ext: ".srt", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "SubRip captions: shift, speed sync, SDH clean, 42-char wrap & convert", sampleId: "sample-srt" },
+  { format: "vtt", ext: ".vtt", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "HTML5 WebVTT video text tracks with speaker voice tags", sampleId: "sample-srt" },
+  { format: "ass", ext: ".ass", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "Advanced SubStation Alpha styled captions (fonts, colors, outlines)", sampleId: "sample-srt" },
+  { format: "ssa", ext: ".ssa", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "SubStation Alpha v4 timed dialogue script", sampleId: "sample-srt" },
+  { format: "sbv", ext: ".sbv", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "YouTube SubViewer captions import & export", sampleId: "sample-srt" },
+  { format: "sub", ext: ".sub", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "MicroDVD frame-based subtitles with FPS conversion", sampleId: "sample-srt" },
+  { format: "lrc", ext: ".lrc", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "Synchronized LRC song lyrics for VLC & music players", sampleId: "sample-srt" },
+  { format: "ttml", ext: ".ttml", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "W3C / Netflix DFXP TTML XML broadcast timed text", sampleId: "sample-srt" },
+  { format: "scc", ext: ".scc", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "Broadcast CEA-608 Scenarist Closed Captions with odd-parity hex", sampleId: "sample-srt" },
+  { format: "subjson", ext: ".sub.json", category: "Subtitles & Lyrics", io: "Read / Write", engine: "export2-wasm", summary: "Structured JSON timed cues + HTML transcript & SVG timeline", sampleId: "sample-srt" },
 
   // Palettes & LUTs (4)
   { format: "ase", ext: ".ase", category: "Palettes & LUTs", io: "Read / Write", engine: "export2-wasm", summary: "Adobe Swatch Exchange binary palette (extract or convert)", sampleId: "sample-ase" },
@@ -137,6 +176,8 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Video & Streaming",
+  "Subtitles & Lyrics",
   "Apple & macOS",
   "Raster & HDR",
   "GPU & VFX",

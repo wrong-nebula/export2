@@ -7,7 +7,7 @@ use crate::color::Rgba;
 use crate::format::Format;
 use crate::recipe::{
     Anchor, AspectFrameMode, ChannelPackMode, DitherMode, FanoutTarget, LayerTarget, MatchFilter,
-    Operation, OutputSpec, Recipe, ResizeMode, Rule, TonemapMode,
+    Operation, OutputSpec, Recipe, ResizeMode, Rule, TonemapMode, VideoPreset,
 };
 
 /// Result of compiling a plain-English automation goal into an Export² recipe.
@@ -47,6 +47,17 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
         ("gltf", Format::Gltf),
         ("tiff", Format::Tiff),
         ("tga", Format::Tga),
+        ("mp4", Format::Mp4),
+        ("mov", Format::Mov),
+        ("mkv", Format::Mkv),
+        ("webm", Format::Webm),
+        ("avi", Format::Avi),
+        ("y4m", Format::Y4m),
+        ("srt", Format::Srt),
+        ("vtt", Format::Vtt),
+        ("ass", Format::Ass),
+        ("mp3", Format::Mp3),
+        ("opus", Format::Opus),
     ] {
         if has_source_hint(&lower, kw) && !when.formats.contains(&fmt) {
             when.formats.push(fmt);
@@ -288,16 +299,75 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
         });
     }
 
-    // 10. Metadata, optimize, & target KB size
+    // 10. Metadata, optimize, video & subtitle ops, & target KB/MB size
     if lower.contains("strip metadata") || lower.contains("exif") {
         ops.push(Operation::StripMetadata);
     }
     if lower.contains("optimize") || lower.contains("compact") || lower.contains("minify") {
         ops.push(Operation::Optimize);
     }
+    if lower.contains("discord") || lower.contains("8mb") || lower.contains("8 mb") {
+        ops.push(Operation::VideoPreset {
+            preset: VideoPreset::Discord8mb,
+        });
+    } else if lower.contains("prores") {
+        ops.push(Operation::VideoPreset {
+            preset: VideoPreset::Prores422,
+        });
+    } else if lower.contains("hevc") || lower.contains("h265") || lower.contains("h.265") {
+        ops.push(Operation::VideoPreset {
+            preset: VideoPreset::AppleHevc,
+        });
+    } else if lower.contains("av1") {
+        ops.push(Operation::VideoPreset {
+            preset: VideoPreset::ArchiveAv1,
+        });
+    } else if lower.contains("remux") || lower.contains("stream copy") {
+        ops.push(Operation::VideoPreset {
+            preset: VideoPreset::RemuxFast,
+        });
+    } else if lower.contains("1080p") {
+        ops.push(Operation::VideoPreset {
+            preset: VideoPreset::Web1080p,
+        });
+    } else if lower.contains("720p") {
+        ops.push(Operation::VideoPreset {
+            preset: VideoPreset::Web720p,
+        });
+    }
+    if lower.contains("mute") || lower.contains("no audio") || lower.contains("remove audio") {
+        ops.push(Operation::VideoMute);
+    }
+    if lower.contains("faststart") || lower.contains("web stream") {
+        ops.push(Operation::VideoFaststart);
+    }
+    if lower.contains("deinterlace") {
+        ops.push(Operation::VideoDeinterlace);
+    }
+    if lower.contains("autocrop") || lower.contains("black bar") || lower.contains("letterbox") {
+        ops.push(Operation::VideoAutocrop);
+    }
+    if lower.contains("contact sheet") || lower.contains("storyboard") {
+        ops.push(Operation::VideoContactSheet { cols: 4, rows: 3 });
+    }
+    if lower.contains("clean sub") || lower.contains("strip sdh") || lower.contains("fix overlap") {
+        ops.push(Operation::SubClean {
+            strip_sdh: true,
+            fix_overlaps: true,
+            strip_formatting: true,
+        });
+    }
+    if lower.contains("wrap sub") || lower.contains("42 char") {
+        ops.push(Operation::SubWrap { max_chars: 42 });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
+            min_quality: 35,
+        });
+    } else if let Some(mb) = extract_number_with_suffix(&lower, "mb") {
+        ops.push(Operation::TargetSize {
+            max_kb: mb.saturating_mul(1024).max(1),
             min_quality: 35,
         });
     }
@@ -448,6 +518,34 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("flac", Format::Flac),
         ("midi", Format::Midi),
         ("m4a", Format::M4a),
+        ("mp3", Format::Mp3),
+        ("opus", Format::Opus),
+        ("ogg", Format::Ogg),
+        ("mp4", Format::Mp4),
+        ("mov", Format::Mov),
+        ("mkv", Format::Mkv),
+        ("webm", Format::Webm),
+        ("avi", Format::Avi),
+        ("m4v", Format::M4v),
+        ("3gp", Format::ThreeGp),
+        ("flv", Format::Flv),
+        ("mpegts", Format::Ts),
+        ("ogv", Format::Ogv),
+        ("y4m", Format::Y4m),
+        ("mjpeg", Format::Mjpeg),
+        ("m3u8", Format::M3u8),
+        ("hls", Format::M3u8),
+        ("srt", Format::Srt),
+        ("subrip", Format::Srt),
+        ("webvtt", Format::Vtt),
+        ("vtt", Format::Vtt),
+        ("ass", Format::Ass),
+        ("ssa", Format::Ssa),
+        ("sbv", Format::Sbv),
+        ("lrc", Format::Lrc),
+        ("ttml", Format::Ttml),
+        ("scc", Format::Scc),
+        ("subjson", Format::SubJson),
         ("woff", Format::Woff),
         ("vue", Format::Vue),
         ("svelte", Format::Svelte),

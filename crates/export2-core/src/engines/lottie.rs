@@ -67,6 +67,8 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
             clips: Vec::new(),
         }),
         scene3d: None,
+        video: None,
+        subtitle: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -241,6 +243,23 @@ pub(crate) fn process(
             | Operation::VisionRedact { .. }
             | Operation::VisionDeskew
             | Operation::CoreMl { .. }
+            | Operation::VideoPreset { .. }
+            | Operation::VideoCodec { .. }
+            | Operation::VideoTrim { .. }
+            | Operation::VideoFps { .. }
+            | Operation::VideoSpeed { .. }
+            | Operation::VideoMute
+            | Operation::VideoFaststart
+            | Operation::VideoDeinterlace
+            | Operation::VideoAutocrop
+            | Operation::VideoExtractFrame { .. }
+            | Operation::VideoContactSheet { .. }
+            | Operation::VideoBurnSubtitles { .. }
+            | Operation::SubShift { .. }
+            | Operation::SubSpeed { .. }
+            | Operation::SubClean { .. }
+            | Operation::SubWrap { .. }
+            | Operation::SubStyle { .. }
             | Operation::Exec { .. } => {}
         }
     }

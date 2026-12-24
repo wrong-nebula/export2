@@ -46,7 +46,10 @@ pub use crate::diff::diff_files;
 pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};
 pub use crate::format::{Format, MediaKind};
-pub use crate::inspect::{AnimationInfo, AssetInspection, LayerInfo, MaterialInfo, Scene3dInfo};
+pub use crate::inspect::{
+    AnimationInfo, AssetInspection, LayerInfo, MaterialInfo, Scene3dInfo, SubtitleCuePreview,
+    SubtitleInfo, VideoInfo,
+};
 pub use crate::macos::{
     AneInferResult, AppleMlProbe, MacOsCapabilities, VisionClassifyResult, VisionLabel,
     VisionOcrBlock, VisionOcrResult, generate_folder_action_applescript,
@@ -65,8 +68,10 @@ pub use crate::pipeline::{
 pub use crate::recipe::{
     Anchor, AspectFrameMode, ChannelPackMode, ColorSwap, DEFAULT_COLOR_TOLERANCE, DitherMode,
     FanoutTarget, LayerTarget, MatchFilter, Operation, OutputSpec, Recipe, ResizeMode, Rule,
-    TonemapMode,
+    TonemapMode, VideoCodec, VideoPreset,
 };
+#[cfg(feature = "native")]
+pub use crate::engines::video_native::{VideoAccelInfo, probe_video_accel};
 #[cfg(feature = "native")]
 pub use crate::watch::{
     MultiWatchConfig, MultiWatchEntry, WatchEvent, watch_folder, watch_multiple,

@@ -125,6 +125,8 @@ import type {
   Recipe,
   SavedRecipePreset,
   TonemapMode,
+  VideoCodec,
+  VideoPreset,
   WatchLogEntry,
   WatchRuleBinding,
   WatchStatus,
@@ -139,7 +141,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -439,6 +441,130 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "audio-mono" }),
   },
   {
+    key: "video-preset",
+    label: "Video Preset",
+    desc: "HandBrake/broadcast preset (1080p, HEVC, Discord 8MB, ProRes, Remux)",
+    group: "Video",
+    create: () => ({ op: "video-preset", preset: "web-1080p" }),
+  },
+  {
+    key: "video-codec",
+    label: "Video Codec & HW Accel",
+    desc: "Choose H.264/HEVC/AV1/VP9/ProRes/Copy with GPU acceleration",
+    group: "Video",
+    create: () => ({ op: "video-codec", codec: "h264", crf: 22, bitrate_kbps: null, hw_accel: true }),
+  },
+  {
+    key: "video-trim",
+    label: "Video Trim",
+    desc: "Slice clip start/end or duration in seconds",
+    group: "Video",
+    create: () => ({ op: "video-trim", start_secs: 0, end_secs: null, duration_secs: 5 }),
+  },
+  {
+    key: "video-fps",
+    label: "Video Frame Rate",
+    desc: "Convert frame rate (15, 24, 30, 60 fps)",
+    group: "Video",
+    create: () => ({ op: "video-fps", fps: 24 }),
+  },
+  {
+    key: "video-speed",
+    label: "Video Speed",
+    desc: "Timelapse or slow-motion with pitch-preserving audio",
+    group: "Video",
+    create: () => ({ op: "video-speed", factor: 2 }),
+  },
+  {
+    key: "video-autocrop",
+    label: "Autocrop Black Bars",
+    desc: "Detect and remove letterbox / pillarbox bars automatically",
+    group: "Video",
+    create: () => ({ op: "video-autocrop" }),
+  },
+  {
+    key: "video-faststart",
+    label: "Web Fast-Start (moov)",
+    desc: "Move MP4/MOV moov atom before mdat for instant streaming",
+    group: "Video",
+    create: () => ({ op: "video-faststart" }),
+  },
+  {
+    key: "video-deinterlace",
+    label: "Deinterlace (bwdif)",
+    desc: "Remove broadcast interlacing comb artifacts",
+    group: "Video",
+    create: () => ({ op: "video-deinterlace" }),
+  },
+  {
+    key: "video-mute",
+    label: "Mute Audio Track",
+    desc: "Strip audio cleanly from video container",
+    group: "Video",
+    create: () => ({ op: "video-mute" }),
+  },
+  {
+    key: "video-contact-sheet",
+    label: "Video Contact Sheet",
+    desc: "Render a timestamped NxM storyboard PNG grid",
+    group: "Video",
+    create: () => ({ op: "video-contact-sheet", cols: 4, rows: 3 }),
+  },
+  {
+    key: "video-extract-frame",
+    label: "Extract Frame",
+    desc: "Capture a crisp full-resolution frame at a timestamp",
+    group: "Video",
+    create: () => ({ op: "video-extract-frame", at_secs: 0 }),
+  },
+  {
+    key: "video-burn-subtitles",
+    label: "Burn-In Subtitles",
+    desc: "Render SRT/VTT/ASS captions directly onto video frames",
+    group: "Video",
+    create: () => ({
+      op: "video-burn-subtitles",
+      subtitle_text: "1\n00:00:00,000 --> 00:00:05,000\nExport2 Video Studio\n",
+      font_size: 2,
+      color: "#ffffff",
+    }),
+  },
+  {
+    key: "sub-clean",
+    label: "Clean Subtitles",
+    desc: "Strip SDH brackets, inline tags, and repair overlapping cues",
+    group: "Subtitles",
+    create: () => ({ op: "sub-clean", strip_sdh: true, fix_overlaps: true, strip_formatting: true }),
+  },
+  {
+    key: "sub-shift",
+    label: "Shift Timing (ms)",
+    desc: "Resync subtitle timestamps forward or backward",
+    group: "Subtitles",
+    create: () => ({ op: "sub-shift", offset_ms: 500 }),
+  },
+  {
+    key: "sub-speed",
+    label: "Subtitle Speed Sync",
+    desc: "Fix PAL/NTSC framerate drift (e.g. 23.976 -> 25 fps)",
+    group: "Subtitles",
+    create: () => ({ op: "sub-speed", factor: 1.0427 }),
+  },
+  {
+    key: "sub-wrap",
+    label: "Broadcast Wrap (42ch)",
+    desc: "Reflow long subtitle lines cleanly at word boundaries",
+    group: "Subtitles",
+    create: () => ({ op: "sub-wrap", max_chars: 42 }),
+  },
+  {
+    key: "sub-style",
+    label: "Style Subtitles",
+    desc: "Set font, size, and color for ASS/VTT/TTML exports",
+    group: "Subtitles",
+    create: () => ({ op: "sub-style", font: "Inter", font_size: 22, color: "#ffffff", outline_color: "#0c0c10" }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -642,6 +768,8 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   font: ["recolor", "invert", "grayscale", "scale-3d"],
   audio: ["audio-normalize", "audio-fade", "audio-speed", "audio-reverse"],
   palette: ["recolor", "invert", "grayscale", "optimize"],
+  video: ["video-preset", "video-contact-sheet", "video-autocrop", "video-faststart"],
+  subtitle: ["sub-clean", "sub-wrap", "sub-shift", "sub-style"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -1986,6 +2114,8 @@ export function App() {
       font: ["svg", "png", "tsx", "gcode", "usdz"],
       audio: ["svg", "png", "lottie", "wav", "aiff"],
       palette: ["tokens", "css", "gpl", "svg", "png"],
+      video: ["mp4", "gif", "png", "avi", "y4m"],
+      subtitle: ["vtt", "ass", "srt", "html", "ttml"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -3038,7 +3168,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -5189,6 +5319,154 @@ function OperationEditor({
           />
           <span className="num" style={{ minWidth: 42, textAlign: "right" }}>
             {op.factor.toFixed(2)}x
+          </span>
+        </div>
+      )}
+
+      {op.op === "video-preset" && (
+        <Select
+          ariaLabel="Video preset"
+          value={op.preset}
+          onChange={(preset) => onChange({ ...op, preset: preset as VideoPreset })}
+          options={[
+            { value: "web-1080p", label: "Web 1080p (H.264 +faststart)" },
+            { value: "web-720p", label: "Web 720p Compact" },
+            { value: "social-vertical", label: "Social Vertical 9:16" },
+            { value: "x-twitter", label: "X / Twitter 1080p60" },
+            { value: "discord-8mb", label: "Discord Auto < 8 MB" },
+            { value: "apple-hevc", label: "Apple HEVC (hvc1 HW)" },
+            { value: "prores-422", label: "Apple ProRes 422 MOV" },
+            { value: "archive-av1", label: "Archive AV1 + Opus" },
+            { value: "remux-fast", label: "Fast Stream Copy Remux" },
+            { value: "gif-hq", label: "2-Pass Palette GIF HQ" },
+            { value: "thumbnail-sheet", label: "4x4 Storyboard Sheet" },
+          ]}
+        />
+      )}
+
+      {op.op === "video-codec" && (
+        <div className="op-row">
+          <Select
+            ariaLabel="Video codec"
+            value={op.codec}
+            onChange={(codec) => onChange({ ...op, codec: codec as VideoCodec })}
+            options={[
+              { value: "auto", label: "Auto (HW-First)" },
+              { value: "h264", label: "H.264 / AVC" },
+              { value: "h265", label: "H.265 / HEVC" },
+              { value: "av1", label: "AV1" },
+              { value: "vp9", label: "VP9 (WebM)" },
+              { value: "prores", label: "ProRes 422" },
+              { value: "mjpeg", label: "MJPEG" },
+              { value: "copy", label: "Stream Copy" },
+            ]}
+          />
+          <label className="op-mini-field">
+            <span>CRF</span>
+            <Input
+              type="number"
+              min={0}
+              max={51}
+              numeric
+              value={op.crf ?? 22}
+              onChange={(e) => onChange({ ...op, crf: Number(e.target.value) || 22 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "video-fps" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>FPS</span>
+          <Slider
+            ariaLabel="Video frame rate"
+            min={5}
+            max={60}
+            step={1}
+            value={Math.round(op.fps)}
+            onChange={(fps) => onChange({ ...op, fps })}
+          />
+          <span className="num" style={{ minWidth: 48, textAlign: "right" }}>
+            {op.fps} fps
+          </span>
+        </div>
+      )}
+
+      {op.op === "video-speed" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Speed</span>
+          <Slider
+            ariaLabel="Video speed multiplier"
+            min={25}
+            max={400}
+            step={25}
+            value={Math.round(op.factor * 100)}
+            onChange={(pct) => onChange({ ...op, factor: pct / 100 })}
+          />
+          <span className="num" style={{ minWidth: 42, textAlign: "right" }}>
+            {op.factor.toFixed(2)}x
+          </span>
+        </div>
+      )}
+
+      {op.op === "video-contact-sheet" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Cols</span>
+            <Input
+              type="number"
+              min={1}
+              max={12}
+              numeric
+              value={op.cols}
+              onChange={(e) => onChange({ ...op, cols: Math.max(1, Math.min(12, Number(e.target.value) || 4)) })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Rows</span>
+            <Input
+              type="number"
+              min={1}
+              max={12}
+              numeric
+              value={op.rows}
+              onChange={(e) => onChange({ ...op, rows: Math.max(1, Math.min(12, Number(e.target.value) || 3)) })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "sub-shift" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Offset</span>
+          <Slider
+            ariaLabel="Subtitle shift milliseconds"
+            min={-5000}
+            max={5000}
+            step={100}
+            value={op.offset_ms}
+            onChange={(offset_ms) => onChange({ ...op, offset_ms })}
+          />
+          <span className="num" style={{ minWidth: 58, textAlign: "right" }}>
+            {op.offset_ms >= 0 ? "+" : ""}
+            {op.offset_ms}ms
+          </span>
+        </div>
+      )}
+
+      {op.op === "sub-wrap" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Width</span>
+          <Slider
+            ariaLabel="Subtitle wrap width"
+            min={20}
+            max={80}
+            step={2}
+            value={op.max_chars}
+            onChange={(max_chars) => onChange({ ...op, max_chars })}
+          />
+          <span className="num" style={{ minWidth: 48, textAlign: "right" }}>
+            {op.max_chars} ch
           </span>
         </div>
       )}

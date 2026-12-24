@@ -383,7 +383,10 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
         | Format::Ase
         | Format::Gpl
         | Format::Aco
-        | Format::Cube => process_bytes(bytes, hint, &[], Some(Format::Png), None)
+        | Format::Cube
+        | Format::Y4m
+        | Format::Mjpeg
+        | Format::Avi => process_bytes(bytes, hint, &[], Some(Format::Png), None)
             .ok()
             .map(|p| p.bytes),
         _ => None,
@@ -423,7 +426,10 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::M4a
         | Format::Ase
         | Format::Gpl
-        | Format::Aco => process_bytes(bytes, None, &[], Some(Format::Png), None)
+        | Format::Aco
+        | Format::Y4m
+        | Format::Mjpeg
+        | Format::Avi => process_bytes(bytes, None, &[], Some(Format::Png), None)
             .ok()
             .map(|p| p.bytes),
         _ => None,

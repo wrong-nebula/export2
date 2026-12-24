@@ -313,6 +313,7 @@ impl Rule {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "validates all operation parameter bounds in one match")]
 fn validate_ops(ops: &[Operation]) -> Result<()> {
     for op in ops {
         match op {
@@ -379,6 +380,50 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
             {
                 return Err(Error::InvalidRecipe {
                     detail: format!("lut-3d intensity must be in 0.0..=1.0, got {intensity}"),
+                });
+            }
+            Operation::VideoFps { fps } if !fps.is_finite() || *fps <= 0.0 || *fps > 240.0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("video-fps must be in (0.0, 240.0], got {fps}"),
+                });
+            }
+            Operation::VideoSpeed { factor }
+                if !factor.is_finite() || *factor < 0.1 || *factor > 16.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("video-speed factor must be in 0.1..=16.0, got {factor}"),
+                });
+            }
+            Operation::VideoTrim {
+                start_secs,
+                end_secs,
+                duration_secs,
+            } if !start_secs.is_finite()
+                || *start_secs < 0.0
+                || end_secs.is_some_and(|e| !e.is_finite() || e <= *start_secs)
+                || duration_secs.is_some_and(|d| !d.is_finite() || d <= 0.0) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "video-trim requires non-negative start_secs and positive duration/end > start".to_owned(),
+                });
+            }
+            Operation::VideoContactSheet { cols, rows }
+                if *cols == 0 || *rows == 0 || *cols > 16 || *rows > 16 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "video-contact-sheet cols and rows must be in 1..=16".to_owned(),
+                });
+            }
+            Operation::SubSpeed { factor }
+                if !factor.is_finite() || *factor < 0.1 || *factor > 10.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("sub-speed factor must be in 0.1..=10.0, got {factor}"),
+                });
+            }
+            Operation::SubWrap { max_chars } if *max_chars < 12 || *max_chars > 200 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("sub-wrap max_chars must be in 12..=200, got {max_chars}"),
                 });
             }
             _ => {}
@@ -604,6 +649,60 @@ pub struct ColorSwap {
     pub from: Rgba,
     /// Destination color.
     pub to: Rgba,
+}
+
+/// Curated `HandBrake` / broadcast / social video transcoding preset.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum VideoPreset {
+    /// Fast web-ready 1080p H.264 MP4 with `+faststart` and AAC 160k.
+    #[default]
+    Web1080p,
+    /// Compact web-ready 720p H.264 MP4 with `+faststart` and AAC 128k.
+    Web720p,
+    /// Vertical 1080x1920 9:16 social cut (Reels / Shorts / `TikTok`).
+    SocialVertical,
+    /// High-compatibility 1080p60 H.264 MP4 tuned for X / Twitter.
+    XTwitter,
+    /// Automatically bitrate-budgeted H.264 MP4 guaranteed under 8 MB.
+    Discord8mb,
+    /// Hardware-accelerated Apple H.265/HEVC (`hvc1` tag) MP4/MOV.
+    AppleHevc,
+    /// Studio editing intermediate Apple `ProRes` 422 MOV.
+    Prores422,
+    /// High-efficiency archival AV1 + Opus video.
+    ArchiveAv1,
+    /// Zero-reencode lossless stream-copy container remux + `+faststart`.
+    RemuxFast,
+    /// 2-pass palette-optimized high-quality animated GIF.
+    GifHq,
+    /// 4x4 timestamped visual storyboard contact sheet PNG.
+    ThumbnailSheet,
+}
+
+/// Video codec selection for [`Operation::VideoCodec`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum VideoCodec {
+    /// Automatically choose the best codec for the target container (hardware-first).
+    #[default]
+    Auto,
+    /// H.264 / AVC (`h264_videotoolbox` / `h264_nvenc` / `libx264`).
+    H264,
+    /// H.265 / HEVC (`hevc_videotoolbox` / `hevc_nvenc` / `libx265`).
+    H265,
+    /// AV1 (`av1_nvenc` / `libsvtav1`).
+    Av1,
+    /// VP9 (`libvpx-vp9`) for `WebM`.
+    Vp9,
+    /// Apple `ProRes` 422 (`prores_videotoolbox` / `prores_ks`).
+    Prores,
+    /// Motion JPEG (`mjpeg`, pure-Rust compatible).
+    Mjpeg,
+    /// Lossless zero-reencode stream copy (`-c copy`).
+    Copy,
 }
 
 /// A deterministic transformation step in an Export² pipeline.
@@ -947,6 +1046,128 @@ pub enum Operation {
         #[serde(default = "default_coreml_compute")]
         compute: String,
     },
+    /// Apply a curated HandBrake/broadcast video preset (`web-1080p`, `apple-hevc`, `discord-8mb`, `remux-fast`, etc.).
+    VideoPreset {
+        /// Preset profile name.
+        #[serde(default)]
+        preset: VideoPreset,
+    },
+    /// Configure explicit video codec, quality (CRF), bitrate, and hardware acceleration.
+    VideoCodec {
+        /// Target video codec (`auto`, `h264`, `h265`, `av1`, `vp9`, `prores`, `mjpeg`, `copy`).
+        #[serde(default)]
+        codec: VideoCodec,
+        /// Constant rate factor (`0..=51`, lower is higher quality).
+        #[serde(default)]
+        crf: Option<u8>,
+        /// Target video bitrate in kbps (overrides CRF when set).
+        #[serde(default)]
+        bitrate_kbps: Option<u32>,
+        /// Prefer GPU/Media Engine hardware encoders (`VideoToolbox`, `NVENC`, `QSV`, `VAAPI`).
+        #[serde(default = "default_true")]
+        hw_accel: bool,
+    },
+    /// Trim a video clip starting at `start_secs` until `end_secs` or for `duration_secs`.
+    VideoTrim {
+        /// Start offset in seconds.
+        #[serde(default)]
+        start_secs: f64,
+        /// Optional end timestamp in seconds.
+        #[serde(default)]
+        end_secs: Option<f64>,
+        /// Optional output duration in seconds.
+        #[serde(default)]
+        duration_secs: Option<f64>,
+    },
+    /// Change video frame rate (e.g. `24`, `30`, `60`, `15`).
+    VideoFps {
+        /// Target frames per second (`0.5..=240.0`).
+        fps: f32,
+    },
+    /// Speed up or slow down video (and audio pitch-preservingly) by `factor` (`0.25..=8.0`).
+    VideoSpeed {
+        /// Playback speed multiplier (`2.0` = 2x timelapse, `0.5` = half-speed slow-mo).
+        #[serde(default = "default_speed_factor")]
+        factor: f32,
+    },
+    /// Strip all audio tracks from a video cleanly.
+    VideoMute,
+    /// Relocate MP4/MOV `moov` atom before `mdat` for instant progressive web streaming.
+    VideoFaststart,
+    /// Deinterlace broadcast interlaced video (`bwdif` / scanline blend).
+    VideoDeinterlace,
+    /// Automatically detect and crop black letterbox/pillarbox bars (`HandBrake` autocrop).
+    VideoAutocrop,
+    /// Extract a single full-resolution video frame at `at_secs`.
+    VideoExtractFrame {
+        /// Timestamp in seconds (`0.0` for first frame).
+        #[serde(default)]
+        at_secs: f64,
+    },
+    /// Render a `cols x rows` timestamped storyboard contact sheet from video frames.
+    VideoContactSheet {
+        /// Grid columns (`1..=16`, defaults to `4`).
+        #[serde(default = "default_contact_grid")]
+        cols: u32,
+        /// Grid rows (`1..=16`, defaults to `3`).
+        #[serde(default = "default_contact_rows")]
+        rows: u32,
+    },
+    /// Burn SRT/VTT/ASS subtitle text directly onto video frames.
+    VideoBurnSubtitles {
+        /// Raw SRT/VTT/ASS subtitle content (or path on native CLI).
+        subtitle_text: String,
+        /// Optional font size in pixels.
+        #[serde(default)]
+        font_size: Option<u32>,
+        /// Optional caption text color.
+        #[serde(default)]
+        color: Option<Rgba>,
+    },
+    /// Shift all subtitle cue timestamps by `offset_ms` milliseconds (clamped at 0).
+    SubShift {
+        /// Signed offset in milliseconds (e.g. `1500` or `-500`).
+        offset_ms: i64,
+    },
+    /// Scale subtitle timing speed by `factor` (e.g. `25.0 / 23.976` for PAL/NTSC sync).
+    SubSpeed {
+        /// Timing multiplier (`1.0` = unchanged).
+        #[serde(default = "default_sub_speed")]
+        factor: f32,
+    },
+    /// Clean subtitles: remove SDH annotations (`[music]`), strip inline tags, and repair overlapping cues.
+    SubClean {
+        /// Strip `[music]` / `(laughs)` hearing-impaired cues.
+        #[serde(default = "default_true")]
+        strip_sdh: bool,
+        /// Clamp overlapping cue end times to the next cue's start time.
+        #[serde(default = "default_true")]
+        fix_overlaps: bool,
+        /// Strip inline HTML/ASS override tags (`<i>`, `{\an8}`).
+        #[serde(default = "default_true")]
+        strip_formatting: bool,
+    },
+    /// Reflow subtitle lines cleanly to broadcast width (default `42` characters per line).
+    SubWrap {
+        /// Maximum characters per line (`12..=200`, defaults to `42`).
+        #[serde(default = "default_sub_wrap")]
+        max_chars: usize,
+    },
+    /// Apply typography and color styling to subtitle exports (ASS/SSA/VTT/TTML/HTML).
+    SubStyle {
+        /// Font family name (e.g. `"Inter"`, `"Arial"`).
+        #[serde(default)]
+        font: Option<String>,
+        /// Font size in points/pixels.
+        #[serde(default)]
+        font_size: Option<u32>,
+        /// Primary caption color.
+        #[serde(default)]
+        color: Option<Rgba>,
+        /// Outline/stroke color.
+        #[serde(default)]
+        outline_color: Option<Rgba>,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1055,6 +1276,22 @@ fn default_coreml_compute() -> String {
     "ane".to_owned()
 }
 
+const fn default_contact_grid() -> u32 {
+    4
+}
+
+const fn default_contact_rows() -> u32 {
+    3
+}
+
+const fn default_sub_speed() -> f32 {
+    1.0
+}
+
+const fn default_sub_wrap() -> usize {
+    42
+}
+
 fn extract_yaml_vars(yaml: &str) -> BTreeMap<String, String> {
     let mut vars = BTreeMap::new();
     let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(yaml) else {
@@ -1122,6 +1359,23 @@ impl Operation {
             Self::VisionRedact { .. } => "vision-redact",
             Self::VisionDeskew => "vision-deskew",
             Self::CoreMl { .. } => "coreml",
+            Self::VideoPreset { .. } => "video-preset",
+            Self::VideoCodec { .. } => "video-codec",
+            Self::VideoTrim { .. } => "video-trim",
+            Self::VideoFps { .. } => "video-fps",
+            Self::VideoSpeed { .. } => "video-speed",
+            Self::VideoMute => "video-mute",
+            Self::VideoFaststart => "video-faststart",
+            Self::VideoDeinterlace => "video-deinterlace",
+            Self::VideoAutocrop => "video-autocrop",
+            Self::VideoExtractFrame { .. } => "video-extract-frame",
+            Self::VideoContactSheet { .. } => "video-contact-sheet",
+            Self::VideoBurnSubtitles { .. } => "video-burn-subtitles",
+            Self::SubShift { .. } => "sub-shift",
+            Self::SubSpeed { .. } => "sub-speed",
+            Self::SubClean { .. } => "sub-clean",
+            Self::SubWrap { .. } => "sub-wrap",
+            Self::SubStyle { .. } => "sub-style",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

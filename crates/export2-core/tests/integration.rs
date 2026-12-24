@@ -1452,3 +1452,154 @@ fn tear_round6_security_regressions() {
         .expect("20k SVG clamps safely");
     assert!(qoi.after.width.unwrap() * qoi.after.height.unwrap() <= 16_777_216);
 }
+
+#[test]
+fn wave5_video_subtitles_and_hw_transcode() {
+    use std::path::Path;
+    // 1. Subtitles: all 10 formats round-trip + clean/shift/speed/wrap/style + HTML/ASCII/SVG/PNG
+    let srt = b"1\n00:00:01,000 --> 00:00:04,500\n[music] <i>Export once and ship every single format across desktop, CLI, and WASM effortlessly.</i>\n\n2\n00:00:03,800 --> 00:00:07,000\nSecond overlapping cue.\n";
+    let sub_info = inspect_bytes(srt, Some(Path::new("demo.srt"))).expect("inspect srt");
+    assert_eq!(sub_info.format, Format::Srt);
+    let sm = sub_info.subtitle.as_ref().expect("subtitle metadata");
+    assert_eq!(sm.cue_count, 2);
+    assert_eq!(sm.overlapping_cues, 1);
+    assert!(sm.has_styling);
+
+    let sub_ops = [
+        Operation::SubClean {
+            strip_sdh: true,
+            fix_overlaps: true,
+            strip_formatting: true,
+        },
+        Operation::SubShift { offset_ms: 500 },
+        Operation::SubWrap { max_chars: 42 },
+        Operation::SubStyle {
+            font: Some("Inter".to_owned()),
+            font_size: Some(24),
+            color: Some(Rgba::rgb(255, 255, 255)),
+            outline_color: Some(Rgba::rgb(12, 12, 16)),
+        },
+    ];
+    for target in [
+        Format::Srt,
+        Format::Vtt,
+        Format::Ass,
+        Format::Ssa,
+        Format::Sbv,
+        Format::Sub,
+        Format::Lrc,
+        Format::Ttml,
+        Format::Scc,
+        Format::SubJson,
+        Format::Html,
+        Format::Ascii,
+        Format::Svg,
+        Format::Png,
+    ] {
+        let out = process_bytes(srt, Some(Path::new("demo.srt")), &sub_ops, Some(target), None)
+            .unwrap_or_else(|e| panic!("subtitle -> {target} failed: {e}"));
+        assert!(!out.bytes.is_empty(), "empty output for subtitle -> {target}");
+        if target.is_subtitle() {
+            let reinsp = inspect_bytes(&out.bytes, None).expect("re-inspect subtitle target");
+            assert_eq!(reinsp.format, target);
+            let rmeta = reinsp.subtitle.expect("re-inspected subtitle info");
+            assert_eq!(rmeta.cue_count, 2);
+            if matches!(target, Format::Srt | Format::Vtt | Format::Ass | Format::Ttml | Format::SubJson) {
+                assert_eq!(rmeta.overlapping_cues, 0, "overlaps repaired in {target}");
+                assert!(rmeta.max_line_chars <= 42, "wrapped <= 42 chars in {target}");
+            }
+        }
+    }
+
+    // 2. Pure-Rust multi-frame Y4M video creation -> inspect -> AVI / MJPEG / MP4 / GIF / APNG / Contact Sheet / HTML / M3U8
+    let (w, h, frames) = (64usize, 48usize, 6usize);
+    let mut y4m = format!("YUV4MPEG2 W{w} H{h} F12:1 Ip A1:1 C420jpeg\n").into_bytes();
+    for f in 0..frames {
+        y4m.extend_from_slice(b"FRAME\n");
+        let y_val = (40 + f * 30) as u8;
+        y4m.extend(std::iter::repeat_n(y_val, w * h));
+        y4m.extend(std::iter::repeat_n(128u8, (w / 2) * (h / 2) * 2));
+    }
+    let vinfo = inspect_bytes(&y4m, Some(Path::new("clip.y4m"))).expect("inspect y4m");
+    assert_eq!(vinfo.format, Format::Y4m);
+    assert_eq!(vinfo.width, Some(64));
+    assert_eq!(vinfo.height, Some(48));
+    let vm = vinfo.video.as_ref().expect("video info");
+    assert_eq!(vm.frame_count, Some(6));
+    assert!((vm.fps.unwrap_or(0.0) - 12.0).abs() < 0.1);
+
+    let video_ops = [
+        Operation::VideoBurnSubtitles {
+            subtitle_text: "1\n00:00:00,000 --> 00:00:05,000\nEXPORT2\n".to_owned(),
+            font_size: Some(1),
+            color: None,
+        },
+        Operation::VideoDeinterlace,
+    ];
+    for target in [Format::Y4m, Format::Mjpeg, Format::Avi, Format::Gif, Format::Apng, Format::M3u8, Format::Html] {
+        let out = process_bytes(&y4m, Some(Path::new("clip.y4m")), &video_ops, Some(target), Some(80))
+            .unwrap_or_else(|e| panic!("y4m -> {target} failed: {e}"));
+        assert!(!out.bytes.is_empty());
+    }
+
+    let sheet = process_bytes(
+        &y4m,
+        Some(Path::new("clip.y4m")),
+        &[Operation::VideoContactSheet { cols: 3, rows: 2 }],
+        Some(Format::Png),
+        None,
+    )
+    .expect("video contact sheet");
+    assert_eq!(sheet.after.format, Format::Png);
+    assert!(sheet.after.width.unwrap_or(0) > 200);
+
+    // 3. Hardware-accelerated native transcode + zero-copy stream remux (MP4 -> MKV -> MP4 faststart)
+    let accel = export2_core::probe_video_accel();
+    if accel.ffmpeg_available {
+        let mp4 = process_bytes(
+            &y4m,
+            Some(Path::new("clip.y4m")),
+            &[Operation::VideoPreset {
+                preset: export2_core::VideoPreset::Web720p,
+            }],
+            Some(Format::Mp4),
+            None,
+        )
+        .expect("y4m -> hw mp4");
+        assert_eq!(mp4.after.format, Format::Mp4);
+        let mp4_v = mp4.after.video.as_ref().expect("mp4 video info");
+        assert_eq!(mp4_v.faststart, Some(true));
+        assert_eq!(mp4_v.video_codec.as_deref(), Some("h264"));
+
+        // Zero-copy instant stream remux MP4 -> MKV
+        let mkv = process_bytes(
+            &mp4.bytes,
+            Some(Path::new("clip.mp4")),
+            &[Operation::VideoPreset {
+                preset: export2_core::VideoPreset::RemuxFast,
+            }],
+            Some(Format::Mkv),
+            None,
+        )
+        .expect("mp4 -> mkv stream remux");
+        assert_eq!(mkv.after.format, Format::Mkv);
+        assert!(mkv.applied_ops.iter().any(|s| s.contains("zero-copy stream remux")));
+        let mkv_v = mkv.after.video.as_ref().expect("mkv video info");
+        assert_eq!(mkv_v.video_codec.as_deref(), Some("h264"));
+    }
+
+    // 4. Natural-language compiler for video & subtitle goals
+    let nl_vid = export2_core::compile_natural_language_recipe(
+        "remux all mkvs to mp4 faststart mute under 8mb",
+    );
+    assert_eq!(nl_vid.recipe.rules[0].export.format, Some(Format::Mp4));
+    assert!(nl_vid.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::VideoMute)));
+    assert!(nl_vid.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::VideoFaststart)));
+
+    let nl_sub = export2_core::compile_natural_language_recipe(
+        "clean subtitles and wrap to 42 chars to vtt",
+    );
+    assert_eq!(nl_sub.recipe.rules[0].export.format, Some(Format::Vtt));
+    assert!(nl_sub.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SubClean { .. })));
+    assert!(nl_sub.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SubWrap { max_chars: 42 })));
+}

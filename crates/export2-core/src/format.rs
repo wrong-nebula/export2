@@ -26,10 +26,14 @@ pub enum MediaKind {
     Model3d,
     /// OpenType / TrueType vector font file.
     Font,
-    /// Uncompressed PCM audio file (WAV, AIFF, AU).
+    /// Uncompressed or compressed audio file (WAV, AIFF, AU, CAF, FLAC, M4A, MP3, OGG, OPUS, MIDI).
     Audio,
     /// Color swatch palette or 3D color-grading LUT (ASE, GPL, ACO, CUBE).
     Palette,
+    /// Digital video container, raw video stream, or adaptive playlist (MP4, MOV, MKV, `WebM`, AVI, Y4M, etc.).
+    Video,
+    /// Subtitles, closed captions, and synchronized lyrics (SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC).
+    Subtitle,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -203,6 +207,59 @@ pub enum Format {
     Glsl,
     /// Inline Base64 Data URI string (`.uri.txt`).
     DataUri,
+    /// MPEG-1/2 Layer III Audio (`.mp3`).
+    Mp3,
+    /// Ogg Vorbis Audio (`.ogg`).
+    Ogg,
+    /// Ogg Opus Audio (`.opus`).
+    Opus,
+    /// MPEG-4 Part 14 Video (`.mp4`).
+    Mp4,
+    /// Apple `QuickTime` Movie (`.mov`).
+    Mov,
+    /// Matroska Multimedia Container (`.mkv`).
+    Mkv,
+    /// `WebM` Open Web Video (`.webm`).
+    Webm,
+    /// Audio Video Interleave (`.avi`).
+    Avi,
+    /// Apple iTunes MPEG-4 Video (`.m4v`).
+    M4v,
+    /// 3GPP Mobile Video (`.3gp`).
+    #[serde(rename = "3gp")]
+    ThreeGp,
+    /// Flash Video Container (`.flv`).
+    Flv,
+    /// MPEG Transport Stream (`.ts`, `.m2ts`).
+    Ts,
+    /// Ogg Theora Video (`.ogv`).
+    Ogv,
+    /// Raw YUV4MPEG2 Uncompressed Video Stream (`.y4m`).
+    Y4m,
+    /// Motion JPEG Video Stream (`.mjpeg`, `.mjpg`).
+    Mjpeg,
+    /// HLS / VLC M3U8 Media Playlist (`.m3u8`).
+    M3u8,
+    /// `SubRip` Subtitles (`.srt`).
+    Srt,
+    /// `WebVTT` HTML5 Video Text Tracks (`.vtt`).
+    Vtt,
+    /// Advanced `SubStation` Alpha Styled Subtitles (`.ass`).
+    Ass,
+    /// `SubStation` Alpha v4 Subtitles (`.ssa`).
+    Ssa,
+    /// `YouTube` `SubViewer` Subtitles (`.sbv`).
+    Sbv,
+    /// `MicroDVD` Frame-Based Subtitles (`.sub`).
+    Sub,
+    /// Synchronized Song Lyrics (`.lrc`).
+    Lrc,
+    /// W3C Timed Text Markup Language / Netflix DFXP (`.ttml`).
+    Ttml,
+    /// Scenarist Closed Captions CEA-608 Broadcast (`.scc`).
+    Scc,
+    /// Structured JSON Timed-Text Cues (`.sub.json`).
+    SubJson,
 }
 
 const RASTER_EXPORT_TARGETS: &[Format] = &[
@@ -322,6 +379,34 @@ const MODEL3D_EXPORT_TARGETS: &[Format] = &[
     Format::DataUri,
 ];
 
+#[cfg(feature = "native")]
+const AUDIO_EXPORT_TARGETS: &[Format] = &[
+    Format::Wav,
+    Format::Aiff,
+    Format::Au,
+    Format::Caf,
+    Format::Flac,
+    Format::M4a,
+    Format::Mp3,
+    Format::Ogg,
+    Format::Opus,
+    Format::Midi,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Lottie,
+    Format::DotLottie,
+    Format::Tsx,
+    Format::Vue,
+    Format::Svelte,
+    Format::Html,
+    Format::Ascii,
+    Format::Ansi,
+    Format::Plist,
+    Format::DataUri,
+];
+
+#[cfg(not(feature = "native"))]
 const AUDIO_EXPORT_TARGETS: &[Format] = &[
     Format::Wav,
     Format::Aiff,
@@ -345,6 +430,79 @@ const AUDIO_EXPORT_TARGETS: &[Format] = &[
     Format::DataUri,
 ];
 
+#[cfg(feature = "native")]
+const VIDEO_EXPORT_TARGETS: &[Format] = &[
+    Format::Mp4,
+    Format::Mov,
+    Format::Mkv,
+    Format::Webm,
+    Format::Avi,
+    Format::M4v,
+    Format::ThreeGp,
+    Format::Flv,
+    Format::Ts,
+    Format::Ogv,
+    Format::Y4m,
+    Format::Mjpeg,
+    Format::M3u8,
+    Format::Gif,
+    Format::Apng,
+    Format::Webp,
+    Format::Png,
+    Format::Jpeg,
+    Format::Wav,
+    Format::Mp3,
+    Format::Opus,
+    Format::M4a,
+    Format::Flac,
+    Format::Html,
+    Format::Ascii,
+    Format::Ansi,
+    Format::Plist,
+    Format::DataUri,
+];
+
+#[cfg(not(feature = "native"))]
+const VIDEO_EXPORT_TARGETS: &[Format] = &[
+    Format::Mp4,
+    Format::Mov,
+    Format::Avi,
+    Format::M4v,
+    Format::ThreeGp,
+    Format::Y4m,
+    Format::Mjpeg,
+    Format::M3u8,
+    Format::Gif,
+    Format::Apng,
+    Format::Webp,
+    Format::Png,
+    Format::Jpeg,
+    Format::Html,
+    Format::Ascii,
+    Format::Ansi,
+    Format::Plist,
+    Format::DataUri,
+];
+
+const SUBTITLE_EXPORT_TARGETS: &[Format] = &[
+    Format::Srt,
+    Format::Vtt,
+    Format::Ass,
+    Format::Ssa,
+    Format::Sbv,
+    Format::Sub,
+    Format::Lrc,
+    Format::Ttml,
+    Format::Scc,
+    Format::SubJson,
+    Format::Html,
+    Format::Ascii,
+    Format::Svg,
+    Format::Png,
+    Format::Plist,
+    Format::DataUri,
+];
+
 const PALETTE_EXPORT_TARGETS: &[Format] = &[
     Format::Ase,
     Format::Gpl,
@@ -364,6 +522,7 @@ const PALETTE_EXPORT_TARGETS: &[Format] = &[
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to extensions")]
     pub const fn extension(self) -> &'static str {
         match self {
             Self::Png => "png",
@@ -449,11 +608,38 @@ impl Format {
             Self::Geojson => "geojson",
             Self::Glsl => "glsl",
             Self::DataUri => "uri.txt",
+            Self::Mp3 => "mp3",
+            Self::Ogg => "ogg",
+            Self::Opus => "opus",
+            Self::Mp4 => "mp4",
+            Self::Mov => "mov",
+            Self::Mkv => "mkv",
+            Self::Webm => "webm",
+            Self::Avi => "avi",
+            Self::M4v => "m4v",
+            Self::ThreeGp => "3gp",
+            Self::Flv => "flv",
+            Self::Ts => "ts",
+            Self::Ogv => "ogv",
+            Self::Y4m => "y4m",
+            Self::Mjpeg => "mjpeg",
+            Self::M3u8 => "m3u8",
+            Self::Srt => "srt",
+            Self::Vtt => "vtt",
+            Self::Ass => "ass",
+            Self::Ssa => "ssa",
+            Self::Sbv => "sbv",
+            Self::Sub => "sub",
+            Self::Lrc => "lrc",
+            Self::Ttml => "ttml",
+            Self::Scc => "scc",
+            Self::SubJson => "sub.json",
         }
     }
 
     /// Returns the media category for this format.
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to media kinds")]
     pub const fn kind(self) -> MediaKind {
         match self {
             Self::Png
@@ -530,8 +716,34 @@ impl Format {
             | Self::Caf
             | Self::Flac
             | Self::Midi
-            | Self::M4a => MediaKind::Audio,
+            | Self::M4a
+            | Self::Mp3
+            | Self::Ogg
+            | Self::Opus => MediaKind::Audio,
             Self::Ase | Self::Gpl | Self::Aco | Self::Cube => MediaKind::Palette,
+            Self::Mp4
+            | Self::Mov
+            | Self::Mkv
+            | Self::Webm
+            | Self::Avi
+            | Self::M4v
+            | Self::ThreeGp
+            | Self::Flv
+            | Self::Ts
+            | Self::Ogv
+            | Self::Y4m
+            | Self::Mjpeg
+            | Self::M3u8 => MediaKind::Video,
+            Self::Srt
+            | Self::Vtt
+            | Self::Ass
+            | Self::Ssa
+            | Self::Sbv
+            | Self::Sub
+            | Self::Lrc
+            | Self::Ttml
+            | Self::Scc
+            | Self::SubJson => MediaKind::Subtitle,
         }
     }
 
@@ -547,8 +759,21 @@ impl Format {
         matches!(self.kind(), MediaKind::Audio)
     }
 
+    /// Returns `true` when this format is a digital video container or stream.
+    #[must_use]
+    pub const fn is_video(self) -> bool {
+        matches!(self.kind(), MediaKind::Video)
+    }
+
+    /// Returns `true` when this format is a subtitle or timed-text format.
+    #[must_use]
+    pub const fn is_subtitle(self) -> bool {
+        matches!(self.kind(), MediaKind::Subtitle)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
     pub const fn mime_type(self) -> &'static str {
         match self {
             Self::Png => "image/png",
@@ -577,7 +802,9 @@ impl Format {
             Self::SwiftUi => "text/x-swift",
             Self::Html => "text/html",
             Self::Psd => "image/vnd.adobe.photoshop",
-            Self::Tokens | Self::Lottie | Self::Xcassets | Self::Geojson => "application/json",
+            Self::Tokens | Self::Lottie | Self::Xcassets | Self::Geojson | Self::SubJson => {
+                "application/json"
+            }
             Self::Css => "text/css",
             Self::DotLottie => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -600,7 +827,11 @@ impl Format {
             | Self::Svelte
             | Self::Hpgl
             | Self::Glsl
-            | Self::DataUri => "text/plain",
+            | Self::DataUri
+            | Self::Sbv
+            | Self::Sub
+            | Self::Lrc
+            | Self::Scc => "text/plain",
             Self::Stl => "model/stl",
             Self::Usdz => "model/vnd.usdz+zip",
             Self::Ase | Self::Aco => "application/octet-stream",
@@ -625,6 +856,26 @@ impl Format {
             Self::Heic => "image/heic",
             Self::Jp2 => "image/jp2",
             Self::Plist => "application/x-plist",
+            Self::Mp3 => "audio/mpeg",
+            Self::Ogg => "audio/ogg",
+            Self::Opus => "audio/opus",
+            Self::Mp4 => "video/mp4",
+            Self::Mov => "video/quicktime",
+            Self::Mkv => "video/x-matroska",
+            Self::Webm => "video/webm",
+            Self::Avi => "video/x-msvideo",
+            Self::M4v => "video/x-m4v",
+            Self::ThreeGp => "video/3gpp",
+            Self::Flv => "video/x-flv",
+            Self::Ts => "video/mp2t",
+            Self::Ogv => "video/ogg",
+            Self::Y4m => "video/x-yuv4mpeg",
+            Self::Mjpeg => "video/x-motion-jpeg",
+            Self::M3u8 => "application/vnd.apple.mpegurl",
+            Self::Srt => "application/x-subrip",
+            Self::Vtt => "text/vtt",
+            Self::Ass | Self::Ssa => "text/x-ssa",
+            Self::Ttml => "application/ttml+xml",
         }
     }
 
@@ -743,7 +994,33 @@ impl Format {
             | Self::Caf
             | Self::Flac
             | Self::Midi
-            | Self::M4a => AUDIO_EXPORT_TARGETS,
+            | Self::M4a
+            | Self::Mp3
+            | Self::Ogg
+            | Self::Opus => AUDIO_EXPORT_TARGETS,
+            Self::Mp4
+            | Self::Mov
+            | Self::Mkv
+            | Self::Webm
+            | Self::Avi
+            | Self::M4v
+            | Self::ThreeGp
+            | Self::Flv
+            | Self::Ts
+            | Self::Ogv
+            | Self::Y4m
+            | Self::Mjpeg
+            | Self::M3u8 => VIDEO_EXPORT_TARGETS,
+            Self::Srt
+            | Self::Vtt
+            | Self::Ass
+            | Self::Ssa
+            | Self::Sbv
+            | Self::Sub
+            | Self::Lrc
+            | Self::Ttml
+            | Self::Scc
+            | Self::SubJson => SUBTITLE_EXPORT_TARGETS,
         }
     }
 
@@ -753,6 +1030,13 @@ impl Format {
     ///
     /// Returns [`Error::UnsupportedFormat`] when neither bytes nor filename match a supported format.
     pub fn detect(path: Option<&Path>, bytes: &[u8]) -> Result<Self> {
+        // Motion JPEG streams begin with a standard JPEG SOI (`FFD8FF`), so honour explicit `.mjpeg`/`.mjpg` hints first.
+        if let Some(p) = path
+            && let Some(ext) = p.extension().and_then(|e| e.to_str())
+            && (ext.eq_ignore_ascii_case("mjpeg") || ext.eq_ignore_ascii_case("mjpg"))
+        {
+            return Ok(Self::Mjpeg);
+        }
         if let Some(detected) = Self::sniff_bytes(bytes) {
             return Ok(detected);
         }
@@ -791,6 +1075,9 @@ impl Format {
         if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
             return Some(Self::Wav);
         }
+        if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"AVI " {
+            return Some(Self::Avi);
+        }
         if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && &bytes[8..12] == b"AIFF" {
             return Some(Self::Aiff);
         }
@@ -806,6 +1093,39 @@ impl Format {
         if bytes.len() >= 14 && bytes.starts_with(b"MThd") {
             return Some(Self::Midi);
         }
+        if bytes.len() >= 10 && bytes.starts_with(b"YUV4MPEG2 ") {
+            return Some(Self::Y4m);
+        }
+        if bytes.len() >= 9 && bytes.starts_with(b"FLV\x01") {
+            return Some(Self::Flv);
+        }
+        // EBML / Matroska / WebM container
+        if bytes.len() >= 16 && bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+            let head = &bytes[..bytes.len().min(64)];
+            if head.windows(4).any(|w| w == b"webm") {
+                return Some(Self::Webm);
+            }
+            return Some(Self::Mkv);
+        }
+        // Ogg container (Theora video, Opus audio, Vorbis audio)
+        if bytes.len() >= 28 && bytes.starts_with(b"OggS") {
+            let head = &bytes[..bytes.len().min(128)];
+            if head.windows(7).any(|w| w == b"\x80theora") || head.windows(7).any(|w| w == b"fishead") {
+                return Some(Self::Ogv);
+            }
+            if head.windows(8).any(|w| w == b"OpusHead") {
+                return Some(Self::Opus);
+            }
+            return Some(Self::Ogg);
+        }
+        // MPEG Transport Stream (188-byte packets starting with 0x47 sync byte)
+        if bytes.len() >= 564 && bytes[0] == 0x47 && bytes[188] == 0x47 && bytes[376] == 0x47 {
+            return Some(Self::Ts);
+        }
+        // MP3 (ID3v2 header or valid MPEG-1/2 Layer III sync frame)
+        if bytes.len() >= 10 && bytes.starts_with(b"ID3") && bytes[3] <= 4 && bytes[4] == 0 {
+            return Some(Self::Mp3);
+        }
         if bytes.len() >= 16 && bytes.starts_with(b"farbfeld") {
             return Some(Self::Ff);
         }
@@ -817,8 +1137,31 @@ impl Format {
             if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc") {
                 return Some(Self::Heic);
             }
-            if matches!(brand, b"M4A " | b"M4B " | b"mp42") {
+            if matches!(brand, b"M4A " | b"M4B ") {
                 return Some(Self::M4a);
+            }
+            if matches!(brand, b"qt  ") {
+                return Some(Self::Mov);
+            }
+            if matches!(brand, b"M4V " | b"M4VP") {
+                return Some(Self::M4v);
+            }
+            if brand.starts_with(b"3gp") || brand.starts_with(b"3g2") {
+                return Some(Self::ThreeGp);
+            }
+            if matches!(
+                brand,
+                b"isom" | b"iso2" | b"iso5" | b"iso6" | b"mp41" | b"mp42" | b"avc1" | b"av01"
+                    | b"dash" | b"f4v " | b"MSNV"
+            ) {
+                return Some(Self::Mp4);
+            }
+        }
+        // Classic QuickTime MOV without leading ftyp atom
+        if bytes.len() >= 16 && matches!(&bytes[4..8], b"wide" | b"moov") {
+            let box_size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+            if box_size >= 8 && box_size <= bytes.len() {
+                return Some(Self::Mov);
             }
         }
         if bytes.len() >= 12
@@ -976,9 +1319,41 @@ impl Format {
             }
         }
 
-        // Text-based XML / JSON / 3D / Palette / G-Code detection.
+        // Text-based XML / JSON / 3D / Palette / Subtitle / Playlist / G-Code detection.
         let prefix = std::str::from_utf8(&bytes[..bytes.len().min(4096)]).ok()?;
         let trimmed = prefix.trim_start_matches('\u{feff}').trim_start();
+        if trimmed.starts_with("#EXTM3U") {
+            return Some(Self::M3u8);
+        }
+        if trimmed.starts_with("WEBVTT") {
+            return Some(Self::Vtt);
+        }
+        if trimmed.starts_with("Scenarist_SCC") {
+            return Some(Self::Scc);
+        }
+        if trimmed.starts_with("[Script Info]") {
+            if trimmed.contains("[V4+ Styles]") || trimmed.contains("v4.00+") {
+                return Some(Self::Ass);
+            }
+            return Some(Self::Ssa);
+        }
+        if (trimmed.starts_with("<tt ") || trimmed.starts_with("<tt>") || trimmed.starts_with("<?xml"))
+            && (trimmed.contains("http://www.w3.org/ns/ttml") || trimmed.contains("<tt "))
+        {
+            return Some(Self::Ttml);
+        }
+        if looks_like_srt(trimmed) {
+            return Some(Self::Srt);
+        }
+        if looks_like_sbv(trimmed) {
+            return Some(Self::Sbv);
+        }
+        if looks_like_microdvd(trimmed) {
+            return Some(Self::Sub);
+        }
+        if looks_like_lrc(trimmed) {
+            return Some(Self::Lrc);
+        }
         if trimmed.starts_with("/* XPM */") {
             return Some(Self::Xpm);
         }
@@ -1055,10 +1430,88 @@ impl Format {
                 if val.get("color").is_some() && val.get("$schema").is_some() {
                     return Some(Self::Tokens);
                 }
+                if val.get("cues").and_then(|c| c.as_array()).is_some() {
+                    return Some(Self::SubJson);
+                }
             }
         }
         None
     }
+}
+
+fn is_srt_timing_line(line: &str) -> bool {
+    if line.contains("<!--") {
+        return false;
+    }
+    let Some((left, right)) = line.split_once("-->") else {
+        return false;
+    };
+    let l = left.trim();
+    let r = right.split_whitespace().next().unwrap_or_default();
+    l.contains(':')
+        && r.contains(':')
+        && l.chars().all(|c| c.is_ascii_digit() || matches!(c, ':' | ',' | '.'))
+        && r.chars().all(|c| c.is_ascii_digit() || matches!(c, ':' | ',' | '.'))
+}
+
+fn looks_like_srt(s: &str) -> bool {
+    let mut lines = s.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    if is_srt_timing_line(first) {
+        return true;
+    }
+    let Some(second) = lines.next() else {
+        return false;
+    };
+    !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) && is_srt_timing_line(second)
+}
+
+fn looks_like_sbv(s: &str) -> bool {
+    let Some(first) = s.lines().map(str::trim).find(|l| !l.is_empty()) else {
+        return false;
+    };
+    let Some((a, b)) = first.split_once(',') else {
+        return false;
+    };
+    a.contains(':') && a.contains('.') && b.contains(':') && b.contains('.')
+        && a.chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.')
+        && b.chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.')
+}
+
+fn looks_like_microdvd(s: &str) -> bool {
+    let Some(first) = s.lines().map(str::trim).find(|l| !l.is_empty()) else {
+        return false;
+    };
+    let Some(rest) = first.strip_prefix('{') else {
+        return false;
+    };
+    let Some((a, after_a)) = rest.split_once("}{") else {
+        return false;
+    };
+    let Some((b, _)) = after_a.split_once('}') else {
+        return false;
+    };
+    !a.is_empty()
+        && !b.is_empty()
+        && a.chars().all(|c| c.is_ascii_digit())
+        && b.chars().all(|c| c.is_ascii_digit())
+}
+
+fn looks_like_lrc(s: &str) -> bool {
+    s.lines().take(12).any(|line| {
+        let l = line.trim();
+        let bytes = l.as_bytes();
+        bytes.len() >= 8
+            && bytes[0] == b'['
+            && bytes[1].is_ascii_digit()
+            && bytes[2].is_ascii_digit()
+            && bytes[3] == b':'
+            && bytes[4].is_ascii_digit()
+            && bytes[5].is_ascii_digit()
+            && (bytes[6] == b'.' || bytes[6] == b':')
+    })
 }
 
 fn png_has_actl_chunk(bytes: &[u8]) -> bool {
@@ -1082,6 +1535,7 @@ fn png_has_actl_chunk(bytes: &[u8]) -> bool {
 }
 
 impl fmt::Display for Format {
+    #[expect(clippy::too_many_lines, reason = "formats all 109 core format names")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Png => "png",
@@ -1167,6 +1621,32 @@ impl fmt::Display for Format {
             Self::Geojson => "geojson",
             Self::Glsl => "glsl",
             Self::DataUri => "datauri",
+            Self::Mp3 => "mp3",
+            Self::Ogg => "ogg",
+            Self::Opus => "opus",
+            Self::Mp4 => "mp4",
+            Self::Mov => "mov",
+            Self::Mkv => "mkv",
+            Self::Webm => "webm",
+            Self::Avi => "avi",
+            Self::M4v => "m4v",
+            Self::ThreeGp => "3gp",
+            Self::Flv => "flv",
+            Self::Ts => "ts",
+            Self::Ogv => "ogv",
+            Self::Y4m => "y4m",
+            Self::Mjpeg => "mjpeg",
+            Self::M3u8 => "m3u8",
+            Self::Srt => "srt",
+            Self::Vtt => "vtt",
+            Self::Ass => "ass",
+            Self::Ssa => "ssa",
+            Self::Sbv => "sbv",
+            Self::Sub => "sub",
+            Self::Lrc => "lrc",
+            Self::Ttml => "ttml",
+            Self::Scc => "scc",
+            Self::SubJson => "subjson",
         })
     }
 }
@@ -1174,6 +1654,7 @@ impl fmt::Display for Format {
 impl FromStr for Format {
     type Err = Error;
 
+    #[expect(clippy::too_many_lines, reason = "parses all 109 core format aliases")]
     fn from_str(s: &str) -> Result<Self> {
         match s
             .trim()
@@ -1264,6 +1745,32 @@ impl FromStr for Format {
             "geojson" => Ok(Self::Geojson),
             "glsl" | "frag" => Ok(Self::Glsl),
             "datauri" | "uri" => Ok(Self::DataUri),
+            "mp3" => Ok(Self::Mp3),
+            "ogg" | "oga" => Ok(Self::Ogg),
+            "opus" => Ok(Self::Opus),
+            "mp4" => Ok(Self::Mp4),
+            "mov" | "qt" => Ok(Self::Mov),
+            "mkv" | "matroska" => Ok(Self::Mkv),
+            "webm" => Ok(Self::Webm),
+            "avi" => Ok(Self::Avi),
+            "m4v" => Ok(Self::M4v),
+            "3gp" | "3g2" | "threegp" => Ok(Self::ThreeGp),
+            "flv" => Ok(Self::Flv),
+            "ts" | "m2ts" | "mts" | "mpegts" => Ok(Self::Ts),
+            "ogv" => Ok(Self::Ogv),
+            "y4m" | "yuv4mpeg" => Ok(Self::Y4m),
+            "mjpeg" | "mjpg" => Ok(Self::Mjpeg),
+            "m3u8" | "hls" | "m3u" => Ok(Self::M3u8),
+            "srt" | "subrip" => Ok(Self::Srt),
+            "vtt" | "webvtt" => Ok(Self::Vtt),
+            "ass" => Ok(Self::Ass),
+            "ssa" => Ok(Self::Ssa),
+            "sbv" => Ok(Self::Sbv),
+            "sub" | "microdvd" => Ok(Self::Sub),
+            "lrc" | "lyrics" => Ok(Self::Lrc),
+            "ttml" | "dfxp" => Ok(Self::Ttml),
+            "scc" => Ok(Self::Scc),
+            "subjson" | "sub.json" | "cues" => Ok(Self::SubJson),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

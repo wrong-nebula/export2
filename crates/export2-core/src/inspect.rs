@@ -25,6 +25,12 @@ pub struct AssetInspection {
     pub animation: Option<AnimationInfo>,
     /// 3D scene metadata (GLB / glTF).
     pub scene3d: Option<Scene3dInfo>,
+    /// Video container & stream metadata (MP4, MOV, MKV, `WebM`, AVI, Y4M, etc.).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoInfo>,
+    /// Subtitle / timed-text metadata (SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<SubtitleInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -43,6 +49,8 @@ impl AssetInspection {
             colors: Vec::new(),
             animation: None,
             scene3d: None,
+            video: None,
+            subtitle: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -100,4 +108,63 @@ pub struct MaterialInfo {
     pub base_color: String,
     /// Whether the material references a base color texture.
     pub has_texture: bool,
+}
+
+/// Container and stream summary for video assets (zero-spawn pure-Rust inspection).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VideoInfo {
+    /// Container format name (e.g. `"mp4"`, `"mkv"`, `"webm"`, `"mov"`, `"y4m"`).
+    pub container: String,
+    /// Primary video codec identifier when present (e.g. `"h264"`, `"hevc"`, `"av1"`, `"vp9"`, `"mjpeg"`).
+    pub video_codec: Option<String>,
+    /// Primary audio codec identifier when present (e.g. `"aac"`, `"opus"`, `"mp3"`, `"pcm"`).
+    pub audio_codec: Option<String>,
+    /// Video frame rate in frames per second.
+    pub fps: Option<f64>,
+    /// Total video frames when known.
+    pub frame_count: Option<u64>,
+    /// Total duration in seconds when known.
+    pub duration_secs: Option<f64>,
+    /// Overall bitrate in kilobits per second.
+    pub bitrate_kbps: Option<u32>,
+    /// Whether the container includes an audio track.
+    pub has_audio: bool,
+    /// Embedded subtitle track descriptions (e.g. `"S_TEXT/UTF8"`, `"tx3g"`).
+    pub subtitle_tracks: Vec<String>,
+    /// Whether `moov` appears before `mdat` for instant web streaming (MP4/MOV/M4V).
+    pub faststart: Option<bool>,
+    /// Pixel format / chroma subsampling when known (e.g. `"yuv420p"`, `"yuv444p"`).
+    pub pixel_format: Option<String>,
+}
+
+/// Preview record for a single timed subtitle cue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubtitleCuePreview {
+    /// Start timestamp in milliseconds.
+    pub start_ms: u64,
+    /// End timestamp in milliseconds.
+    pub end_ms: u64,
+    /// Rendered cue text.
+    pub text: String,
+}
+
+/// Structural summary of a subtitle or timed-text file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubtitleInfo {
+    /// Total number of timed cues.
+    pub cue_count: usize,
+    /// Total span from `0` to the final cue end time in seconds.
+    pub duration_secs: f64,
+    /// Total text lines across all cues.
+    pub line_count: usize,
+    /// Longest single line in characters (broadcast standard is `<= 42`).
+    pub max_line_chars: usize,
+    /// Number of cues whose start time overlaps the previous cue's end time.
+    pub overlapping_cues: usize,
+    /// Whether cues contain inline formatting or ASS/VTT styling tags.
+    pub has_styling: bool,
+    /// Named style definitions found in the document (e.g. ASS styles).
+    pub styles: Vec<String>,
+    /// First few cues for fast inspection and UI preview.
+    pub preview_cues: Vec<SubtitleCuePreview>,
 }

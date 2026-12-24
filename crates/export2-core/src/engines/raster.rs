@@ -539,6 +539,8 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         colors,
         animation: None,
         scene3d: None,
+        video: None,
+        subtitle: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -939,6 +941,23 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::AudioReverse
             | Operation::AudioMono
             | Operation::AudioSpeed { .. }
+            | Operation::VideoPreset { .. }
+            | Operation::VideoCodec { .. }
+            | Operation::VideoTrim { .. }
+            | Operation::VideoFps { .. }
+            | Operation::VideoSpeed { .. }
+            | Operation::VideoMute
+            | Operation::VideoFaststart
+            | Operation::VideoDeinterlace
+            | Operation::VideoAutocrop
+            | Operation::VideoExtractFrame { .. }
+            | Operation::VideoContactSheet { .. }
+            | Operation::VideoBurnSubtitles { .. }
+            | Operation::SubShift { .. }
+            | Operation::SubSpeed { .. }
+            | Operation::SubClean { .. }
+            | Operation::SubWrap { .. }
+            | Operation::SubStyle { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

@@ -92,6 +92,40 @@ function summarizeOp(op: Operation): string {
       return "document perspective";
     case "coreml":
       return `${op.model || "model.mlpackage"} (${op.compute.toUpperCase()})`;
+    case "video-preset":
+      return op.preset;
+    case "video-codec":
+      return `${op.codec}${op.crf != null ? ` crf ${op.crf}` : ""}${op.hw_accel ? " HW" : " CPU"}`;
+    case "video-trim":
+      return `${op.start_secs.toFixed(1)}s${op.duration_secs != null ? ` (${op.duration_secs.toFixed(1)}s)` : "+"}`;
+    case "video-fps":
+      return `${op.fps} fps`;
+    case "video-speed":
+      return `${op.factor.toFixed(2)}x`;
+    case "video-mute":
+      return "strip audio";
+    case "video-faststart":
+      return "moov before mdat";
+    case "video-deinterlace":
+      return "bwdif deinterlace";
+    case "video-autocrop":
+      return "remove black bars";
+    case "video-extract-frame":
+      return `frame @ ${op.at_secs.toFixed(2)}s`;
+    case "video-contact-sheet":
+      return `${op.cols}x${op.rows} storyboard`;
+    case "video-burn-subtitles":
+      return "burn captions";
+    case "sub-shift":
+      return `${op.offset_ms >= 0 ? "+" : ""}${op.offset_ms} ms`;
+    case "sub-speed":
+      return `${op.factor.toFixed(3)}x timing`;
+    case "sub-clean":
+      return "SDH + overlaps + tags";
+    case "sub-wrap":
+      return `${op.max_chars} chars/line`;
+    case "sub-style":
+      return `${op.font ?? "Inter"} ${op.font_size ?? 22}px`;
     case "optimize":
       return "compact output";
   }

@@ -82,6 +82,8 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
             texture_count,
             animation_count,
         }),
+        video: None,
+        subtitle: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -404,6 +406,23 @@ fn apply_3d_op(
         | Operation::VisionRedact { .. }
         | Operation::VisionDeskew
         | Operation::CoreMl { .. }
+        | Operation::VideoPreset { .. }
+        | Operation::VideoCodec { .. }
+        | Operation::VideoTrim { .. }
+        | Operation::VideoFps { .. }
+        | Operation::VideoSpeed { .. }
+        | Operation::VideoMute
+        | Operation::VideoFaststart
+        | Operation::VideoDeinterlace
+        | Operation::VideoAutocrop
+        | Operation::VideoExtractFrame { .. }
+        | Operation::VideoContactSheet { .. }
+        | Operation::VideoBurnSubtitles { .. }
+        | Operation::SubShift { .. }
+        | Operation::SubSpeed { .. }
+        | Operation::SubClean { .. }
+        | Operation::SubWrap { .. }
+        | Operation::SubStyle { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1064,6 +1083,8 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
             texture_count: 0,
             animation_count: 0,
         }),
+        video: None,
+        subtitle: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1090,6 +1111,8 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
             texture_count: 0,
             animation_count: 0,
         }),
+        video: None,
+        subtitle: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

@@ -190,10 +190,20 @@ impl PcmAudio {
     }
 }
 
-/// Inspects a `WAV`, `AIFF`, or `AU` audio asset.
+/// Inspects an audio asset (PCM WAV/AIFF/AU/CAF/FLAC/M4A plus pure-Rust MP3/OGG/OPUS headers).
 pub(crate) fn inspect(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
+    if matches!(format, Format::Mp3 | Format::Ogg | Format::Opus) {
+        if let Ok(audio) = decode_audio(format, bytes) {
+            return Ok(build_audio_inspection(format, bytes.len(), &audio));
+        }
+        return Ok(inspect_compressed_audio_headers(format, bytes));
+    }
     let audio = decode_audio(format, bytes)?;
-    let mut info = AssetInspection::new(format, bytes.len());
+    Ok(build_audio_inspection(format, bytes.len(), &audio))
+}
+
+fn build_audio_inspection(format: Format, byte_size: usize, audio: &PcmAudio) -> AssetInspection {
+    let mut info = AssetInspection::new(format, byte_size);
     info.width = Some(audio.sample_rate);
     info.height = Some(u32::from(audio.channels));
     info.colors = vec!["#2563eb".to_owned(), "#38bdf8".to_owned(), "#f59e0b".to_owned()];
@@ -220,7 +230,46 @@ pub(crate) fn inspect(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
             layer_type: "audio-loudness".to_owned(),
         },
     ];
-    Ok(info)
+    info
+}
+
+fn inspect_compressed_audio_headers(format: Format, bytes: &[u8]) -> AssetInspection {
+    let mut info = AssetInspection::new(format, bytes.len());
+    let (sample_rate, channels) = match format {
+        Format::Opus => {
+            let ch = bytes
+                .windows(10)
+                .find(|w| &w[..8] == b"OpusHead")
+                .map_or(2u32, |w| u32::from(w[9]).max(1));
+            (48_000u32, ch)
+        }
+        Format::Ogg => {
+            if let Some(pos) = bytes.windows(7).position(|w| w == b"\x01vorbis")
+                && pos + 16 <= bytes.len()
+            {
+                let ch = u32::from(bytes[pos + 11]).max(1);
+                let sr = u32::from_le_bytes([
+                    bytes[pos + 12],
+                    bytes[pos + 13],
+                    bytes[pos + 14],
+                    bytes[pos + 15],
+                ]);
+                (if sr > 0 { sr } else { 44_100 }, ch)
+            } else {
+                (44_100, 2)
+            }
+        }
+        _ => (44_100, 2),
+    };
+    info.width = Some(sample_rate);
+    info.height = Some(channels);
+    info.colors = vec!["#2563eb".to_owned(), "#38bdf8".to_owned(), "#f59e0b".to_owned()];
+    info.layers = vec![LayerInfo {
+        name: format!("Compressed {format}: {sample_rate} Hz · {channels} ch"),
+        visible: true,
+        layer_type: "audio-format".to_owned(),
+    }];
+    info
 }
 
 /// Processes PCM audio through DSP ops and exports to WAV, AIFF, AU, SVG Waveform, PNG/WebP Spectrogram, or Lottie EQ.
@@ -258,6 +307,23 @@ pub(crate) fn process(
         Format::M4a => {
             log.push(format!("encode apple m4a ({} Hz, {} ch)", audio.sample_rate, audio.channels));
             Ok((crate::engines::formats_ext::encode_m4a(&audio), log))
+        }
+        Format::Mp3 | Format::Ogg | Format::Opus => {
+            #[cfg(feature = "native")]
+            {
+                let wav = encode_wav(&audio);
+                let encoded =
+                    crate::engines::video_native::encode_audio_from_wav_native(&wav, target, quality)?;
+                log.push(format!("encode {target} ({} Hz, {} ch)", audio.sample_rate, audio.channels));
+                Ok((encoded, log))
+            }
+            #[cfg(not(feature = "native"))]
+            {
+                Err(Error::codec(
+                    target.extension(),
+                    format!("encoding compressed `{target}` requires native FFmpeg (use wav, aiff, au, caf, flac, or m4a in WASM)"),
+                ))
+            }
         }
         Format::Midi => {
             log.push("extract melodic midi sequence from audio".to_owned());
@@ -309,6 +375,21 @@ pub(crate) fn decode_audio(format: Format, bytes: &[u8]) -> Result<PcmAudio> {
         Format::Caf => crate::engines::formats_ext::decode_caf(bytes),
         Format::Flac => crate::engines::formats_ext::decode_flac(bytes),
         Format::M4a => crate::engines::formats_ext::decode_m4a(bytes),
+        Format::Mp3 | Format::Ogg | Format::Opus => {
+            #[cfg(feature = "native")]
+            {
+                if let Ok(wav) = crate::engines::video_native::decode_audio_to_wav_native(
+                    bytes,
+                    format.extension(),
+                ) {
+                    return decode_wav(&wav);
+                }
+            }
+            Err(Error::codec(
+                format.extension(),
+                format!("decoding compressed `{format}` requires native FFmpeg"),
+            ))
+        }
         Format::Midi => crate::engines::formats_ext::decode_midi_to_pcm(bytes),
         other => Err(Error::codec(other.extension(), format!("not an audio format: {other}"))),
     }

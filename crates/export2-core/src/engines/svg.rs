@@ -79,6 +79,8 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         colors: colors.into_iter().take(24).collect(),
         animation: None,
         scene3d: None,
+        video: None,
+        subtitle: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -411,6 +413,23 @@ fn apply_single_svg_op(
         | Operation::VisionRedact { .. }
         | Operation::VisionDeskew
         | Operation::CoreMl { .. }
+        | Operation::VideoPreset { .. }
+        | Operation::VideoCodec { .. }
+        | Operation::VideoTrim { .. }
+        | Operation::VideoFps { .. }
+        | Operation::VideoSpeed { .. }
+        | Operation::VideoMute
+        | Operation::VideoFaststart
+        | Operation::VideoDeinterlace
+        | Operation::VideoAutocrop
+        | Operation::VideoExtractFrame { .. }
+        | Operation::VideoContactSheet { .. }
+        | Operation::VideoBurnSubtitles { .. }
+        | Operation::SubShift { .. }
+        | Operation::SubSpeed { .. }
+        | Operation::SubClean { .. }
+        | Operation::SubWrap { .. }
+        | Operation::SubStyle { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

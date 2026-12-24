@@ -13,4 +13,8 @@ pub(crate) mod raster;
 pub(crate) mod raster_pro;
 pub(crate) mod raster_vfx;
 pub(crate) mod spatial_fab;
+pub(crate) mod subtitle;
 pub(crate) mod svg;
+pub(crate) mod video;
+#[cfg(feature = "native")]
+pub(crate) mod video_native;

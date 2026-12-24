@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    audio, codegen, font, formats_ext, glb, lottie, mesh_pro, palette, psd, raster, svg,
+    audio, codegen, font, formats_ext, glb, lottie, mesh_pro, palette, psd, raster, subtitle, svg,
+    video,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -120,6 +121,7 @@ pub struct FileFailure {
 /// # Errors
 ///
 /// Returns [`Error::UnsupportedFormat`] or [`Error::Codec`] if the asset cannot be decoded.
+#[expect(clippy::too_many_lines, reason = "dispatches inspection across all 109 core formats")]
 pub fn inspect_bytes(bytes: &[u8], path_hint: Option<&Path>) -> Result<AssetInspection> {
     let format = Format::detect(path_hint, bytes)?;
     match format {
@@ -203,11 +205,40 @@ pub fn inspect_bytes(bytes: &[u8], path_hint: Option<&Path>) -> Result<AssetInsp
             Ok(mesh.inspect(format, bytes.len()))
         }
         Format::Ttf | Format::Otf | Format::Woff => font::inspect_font(format, bytes),
-        Format::Wav | Format::Aiff | Format::Au | Format::Caf | Format::Flac | Format::M4a => {
-            audio::inspect(format, bytes)
-        }
+        Format::Wav
+        | Format::Aiff
+        | Format::Au
+        | Format::Caf
+        | Format::Flac
+        | Format::M4a
+        | Format::Mp3
+        | Format::Ogg
+        | Format::Opus => audio::inspect(format, bytes),
         Format::Midi => formats_ext::inspect_midi(bytes),
         Format::Ase | Format::Gpl | Format::Aco | Format::Cube => palette::inspect(format, bytes),
+        Format::Mp4
+        | Format::Mov
+        | Format::Mkv
+        | Format::Webm
+        | Format::Avi
+        | Format::M4v
+        | Format::ThreeGp
+        | Format::Flv
+        | Format::Ts
+        | Format::Ogv
+        | Format::Y4m
+        | Format::Mjpeg
+        | Format::M3u8 => Ok(video::inspect(format, bytes)),
+        Format::Srt
+        | Format::Vtt
+        | Format::Ass
+        | Format::Ssa
+        | Format::Sbv
+        | Format::Sub
+        | Format::Lrc
+        | Format::Ttml
+        | Format::Scc
+        | Format::SubJson => subtitle::inspect(format, bytes),
     }
 }
 
@@ -515,7 +546,10 @@ pub fn process_bytes_with_options(
         | Format::Caf
         | Format::Flac
         | Format::Midi
-        | Format::M4a => {
+        | Format::M4a
+        | Format::Mp3
+        | Format::Ogg
+        | Format::Opus => {
             // Multi-hop cross-domain chains: Audio/MIDI -> SVG Waveform -> TSX/Vue/Svelte/SwiftUI/VectorDrawable/GCode, or Audio -> Spectrogram -> HTML/ASCII/ANSI!
             if matches!(
                 output_format,
@@ -549,6 +583,31 @@ pub fn process_bytes_with_options(
             } else {
                 palette::process(source_format, bytes, output_format, ops, quality)?
             }
+        }
+        Format::Mp4
+        | Format::Mov
+        | Format::Mkv
+        | Format::Webm
+        | Format::Avi
+        | Format::M4v
+        | Format::ThreeGp
+        | Format::Flv
+        | Format::Ts
+        | Format::Ogv
+        | Format::Y4m
+        | Format::Mjpeg
+        | Format::M3u8 => video::process(source_format, bytes, output_format, ops, quality)?,
+        Format::Srt
+        | Format::Vtt
+        | Format::Ass
+        | Format::Ssa
+        | Format::Sbv
+        | Format::Sub
+        | Format::Lrc
+        | Format::Ttml
+        | Format::Scc
+        | Format::SubJson => {
+            subtitle::process(source_format, bytes, output_format, ops, quality)?
         }
     };
 

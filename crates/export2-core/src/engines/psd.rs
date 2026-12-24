@@ -41,6 +41,8 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         colors,
         animation: None,
         scene3d: None,
+        video: None,
+        subtitle: None,
         export_targets: Format::Psd.export_targets().to_vec(),
     })
 }

@@ -85,7 +85,7 @@ export interface PickedFolderResult {
 }
 
 const SUPPORTED_EXT_RX =
-  /\.(png|jpe?g|webp|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
+  /\.(png|jpe?g|webp|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
 
 const FORMAT_MIME: Record<Format, string> = {
   png: "image/png",
@@ -178,6 +178,32 @@ const FORMAT_MIME: Record<Format, string> = {
   ttf: "font/ttf",
   otf: "font/otf",
   woff: "font/woff",
+  mp3: "audio/mpeg",
+  ogg: "audio/ogg",
+  opus: "audio/opus",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  mkv: "video/x-matroska",
+  webm: "video/webm",
+  avi: "video/x-msvideo",
+  m4v: "video/x-m4v",
+  "3gp": "video/3gpp",
+  flv: "video/x-flv",
+  ts: "video/mp2t",
+  ogv: "video/ogg",
+  y4m: "video/x-yuv4mpeg",
+  mjpeg: "video/x-motion-jpeg",
+  m3u8: "application/vnd.apple.mpegurl",
+  srt: "application/x-subrip",
+  vtt: "text/vtt",
+  ass: "text/x-ssa",
+  ssa: "text/x-ssa",
+  sbv: "text/plain",
+  sub: "text/plain",
+  lrc: "text/plain",
+  ttml: "application/ttml+xml",
+  scc: "text/plain",
+  subjson: "application/json",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -218,9 +244,24 @@ function enrichExportTargets(info: AssetInspection): AssetInspection {
     }
   } else if (info.kind === "audio") {
     for (const f of [
-      "wav", "aiff", "au", "caf", "flac", "m4a", "midi", "svg", "smil", "png", "webp", "lottie",
-      "dotlottie", "tsx", "vue", "svelte", "swiftui", "html", "gcode", "ascii", "ansi", "tokens",
-      "css", "plist", "datauri",
+      "wav", "aiff", "au", "caf", "flac", "m4a", "mp3", "ogg", "opus", "midi", "svg", "smil",
+      "png", "webp", "lottie", "dotlottie", "tsx", "vue", "svelte", "swiftui", "html", "gcode",
+      "ascii", "ansi", "tokens", "css", "plist", "datauri",
+    ] as Format[]) {
+      existing.add(f);
+    }
+  } else if (info.kind === "video") {
+    for (const f of [
+      "mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "flv", "ts", "ogv", "y4m", "mjpeg",
+      "m3u8", "gif", "apng", "webp", "png", "jpeg", "wav", "mp3", "opus", "m4a", "flac",
+      "html", "ascii", "ansi", "plist", "datauri",
+    ] as Format[]) {
+      existing.add(f);
+    }
+  } else if (info.kind === "subtitle") {
+    for (const f of [
+      "srt", "vtt", "ass", "ssa", "sbv", "sub", "lrc", "ttml", "scc", "subjson",
+      "html", "ascii", "svg", "png", "plist", "datauri",
     ] as Format[]) {
       existing.add(f);
     }
@@ -712,6 +753,17 @@ export async function previewPipeline(params: {
         "fbx",
         "mjcf",
         "scad",
+        "m3u8",
+        "srt",
+        "vtt",
+        "ass",
+        "ssa",
+        "sbv",
+        "sub",
+        "lrc",
+        "ttml",
+        "scc",
+        "subjson",
       ]);
       const snippet = textFormats.has(w.outputFormat)
         ? new TextDecoder().decode(base64ToUint8Array(w.outputBase64)).slice(0, 1800)
@@ -955,6 +1007,7 @@ export function triggerBrowserDownload(
     midi: "mid",
     xcassets: "xcassets.json",
     datauri: "uri.txt",
+    subjson: "sub.json",
   };
   const ext =
     targetFormat === "yaml" || targetFormat === "json" || targetFormat === "zip"
@@ -1100,6 +1153,7 @@ export function buildCliCommand(
     midi: "mid",
     xcassets: "xcassets.json",
     datauri: "uri.txt",
+    subjson: "sub.json",
   };
   const ext = extMap[targetFormat] ?? targetFormat;
   const parts = [`export2 convert ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
@@ -1358,6 +1412,42 @@ export function buildYamlRecipe(
       } else if (op.op === "coreml") {
         lines.push(`        model: ${JSON.stringify(op.model)}`);
         lines.push(`        compute: ${op.compute}`);
+      } else if (op.op === "video-preset") {
+        lines.push(`        preset: ${op.preset}`);
+      } else if (op.op === "video-codec") {
+        lines.push(`        codec: ${op.codec}`);
+        if (op.crf != null) lines.push(`        crf: ${op.crf}`);
+        if (op.bitrate_kbps != null) lines.push(`        bitrate_kbps: ${op.bitrate_kbps}`);
+        lines.push(`        hw_accel: ${op.hw_accel}`);
+      } else if (op.op === "video-trim") {
+        lines.push(`        start_secs: ${op.start_secs}`);
+        if (op.end_secs != null) lines.push(`        end_secs: ${op.end_secs}`);
+        if (op.duration_secs != null) lines.push(`        duration_secs: ${op.duration_secs}`);
+      } else if (op.op === "video-fps") {
+        lines.push(`        fps: ${op.fps}`);
+      } else if (op.op === "video-speed") {
+        lines.push(`        factor: ${op.factor}`);
+      } else if (op.op === "video-extract-frame") {
+        lines.push(`        at_secs: ${op.at_secs}`);
+      } else if (op.op === "video-contact-sheet") {
+        lines.push(`        cols: ${op.cols}`);
+        lines.push(`        rows: ${op.rows}`);
+      } else if (op.op === "video-burn-subtitles") {
+        lines.push(`        subtitle_text: ${JSON.stringify(op.subtitle_text)}`);
+      } else if (op.op === "sub-shift") {
+        lines.push(`        offset_ms: ${op.offset_ms}`);
+      } else if (op.op === "sub-speed") {
+        lines.push(`        factor: ${op.factor}`);
+      } else if (op.op === "sub-clean") {
+        lines.push(`        strip_sdh: ${op.strip_sdh}`);
+        lines.push(`        fix_overlaps: ${op.fix_overlaps}`);
+        lines.push(`        strip_formatting: ${op.strip_formatting}`);
+      } else if (op.op === "sub-wrap") {
+        lines.push(`        max_chars: ${op.max_chars}`);
+      } else if (op.op === "sub-style") {
+        if (op.font) lines.push(`        font: ${JSON.stringify(op.font)}`);
+        if (op.font_size != null) lines.push(`        font_size: ${op.font_size}`);
+        if (op.color) lines.push(`        color: ${JSON.stringify(op.color)}`);
       }
     }
   }
