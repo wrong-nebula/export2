@@ -149,15 +149,15 @@ pub(crate) fn process(
     let encoded = match target_format {
         Format::Glb => {
             let out = encode_glb(&mut doc)?;
-            let _ = gltf::Gltf::from_slice(&out).map_err(|err| {
-                Error::codec("glb", format!("output failed glTF validation: {err}"))
+            let _ = gltf::Gltf::from_slice_without_validation(&out).map_err(|err| {
+                Error::codec("glb", format!("output failed glTF parse: {err}"))
             })?;
             out
         }
         Format::Gltf => {
             let out = encode_gltf(&mut doc)?;
-            let _ = gltf::Gltf::from_slice(&out).map_err(|err| {
-                Error::codec("gltf", format!("output failed glTF validation: {err}"))
+            let _ = gltf::Gltf::from_slice_without_validation(&out).map_err(|err| {
+                Error::codec("gltf", format!("output failed glTF parse: {err}"))
             })?;
             out
         }
@@ -416,8 +416,9 @@ fn apply_3d_op(
 }
 
 fn parse_gltf(bytes: &[u8], format: Format) -> Result<GltfDoc> {
-    // Use `gltf` crate first for structural validation.
-    let _ = gltf::Gltf::from_slice(bytes)
+    // Parse structure with `from_slice_without_validation` to avoid an upstream panic
+    // in `gltf 1.4`'s validator when meshes reference missing/truncated accessor arrays.
+    let _ = gltf::Gltf::from_slice_without_validation(bytes)
         .map_err(|err| Error::codec("glb", format!("invalid glTF/GLB: {err}")))?;
 
     if format == Format::Glb || bytes.starts_with(GLB_MAGIC) {

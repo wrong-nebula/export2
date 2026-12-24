@@ -112,6 +112,7 @@ jobs:
           echo "ASSET=${NAME}.${{ matrix.ext }}" >> "$GITHUB_ENV"
 
       - name: Upload CLI artifact
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ needs.prepare.outputs.tag }}" "$ASSET" --clobber --repo "${{ github.repository }}"

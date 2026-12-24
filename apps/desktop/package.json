@@ -14,8 +14,8 @@
     "test:tear": "tear test tests/pipeline.tear.ts tests/engine-hunt.tear.ts --runs 100"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.2.0",
-    "@tauri-apps/plugin-dialog": "^2.2.0",
+    "@tauri-apps/api": "~2.11.0",
+    "@tauri-apps/plugin-dialog": "~2.7.0",
     "hullyeah-3d": "^0.4.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

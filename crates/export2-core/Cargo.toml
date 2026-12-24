@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Core media pipeline engine for Export² (2D raster, PSD, SVG, Lottie, and GLB/glTF)"
 
 [lints]
