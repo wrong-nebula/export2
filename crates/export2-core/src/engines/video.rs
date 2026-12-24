@@ -521,7 +521,8 @@ pub(crate) fn relocate_moov_faststart(bytes: &[u8]) -> (Vec<u8>, bool) {
 fn patch_moov_chunk_offsets(buf: &mut [u8], shift: u64) -> bool {
     let mut pos = 0usize;
     while pos + 8 <= buf.len() {
-        let size = u32::from_be_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]) as usize;
+        let raw_size = u32::from_be_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]) as usize;
+        let size = if raw_size == 0 { buf.len() - pos } else { raw_size };
         let kind = [buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]];
         if size < 8 || pos + size > buf.len() {
             break;
@@ -711,7 +712,10 @@ fn inspect_ebml(format: Format, bytes: &[u8]) -> (Option<u32>, Option<u32>, Vide
         pos = data_end;
     }
 
-    let duration_secs = raw_duration.map(|d| (d * (timecode_scale as f64)) / 1_000_000_000.0);
+    let duration_secs = raw_duration
+        .map(|d| (d * (timecode_scale as f64)) / 1_000_000_000.0)
+        .filter(|d| d.is_finite() && *d >= 0.0 && *d < 1e8);
+    let fps = fps.filter(|f| f.is_finite() && *f > 0.0 && *f <= 1000.0);
     let bitrate_kbps = duration_secs.and_then(|d| {
         if d > 0.01 {
             Some((((bytes.len() as f64) * 8.0 / d) / 1000.0).round() as u32)
@@ -848,7 +852,7 @@ fn inspect_avi(bytes: &[u8]) -> (Option<u32>, Option<u32>, VideoInfo) {
         let frames = read_u32_le(bytes, base + 16).unwrap_or(0);
         let w = read_u32_le(bytes, base + 32).unwrap_or(0);
         let h = read_u32_le(bytes, base + 36).unwrap_or(0);
-        if w > 0 && h > 0 {
+        if (1..=65_535).contains(&w) && (1..=65_535).contains(&h) {
             width = Some(w);
             height = Some(h);
         }
@@ -1839,10 +1843,10 @@ fn encode_mjpeg(seq: &VideoSequence, quality: u8) -> Result<Vec<u8>> {
 }
 
 fn encode_mjpeg_avi(seq: &VideoSequence, quality: u8) -> Result<Vec<u8>> {
-    let (w, h) = seq
-        .frames
-        .first()
-        .map_or((320, 180), RgbaImage::dimensions);
+    let Some(first) = seq.frames.first() else {
+        return Err(Error::codec("avi", "no video frames to encode"));
+    };
+    let (w, h) = first.dimensions();
     let mut jpegs = Vec::with_capacity(seq.frames.len());
     for frame in &seq.frames {
         jpegs.push(encode_jpeg_frame(frame, quality)?);
@@ -1953,10 +1957,10 @@ fn riff_list(fourcc: [u8; 4], body: &[u8]) -> Vec<u8> {
 
 /// Pure-Rust fast-start ISOBMFF MP4/MOV muxer packing MJPEG frames (`mp4v`/`jpeg`).
 fn encode_mjpeg_mp4(seq: &VideoSequence, target: Format, quality: u8) -> Result<Vec<u8>> {
-    let (w, h) = seq
-        .frames
-        .first()
-        .map_or((320, 180), RgbaImage::dimensions);
+    let Some(first) = seq.frames.first() else {
+        return Err(Error::codec("mp4", "no video frames to encode"));
+    };
+    let (w, h) = first.dimensions();
     let mut jpegs = Vec::with_capacity(seq.frames.len());
     for frame in &seq.frames {
         jpegs.push(encode_jpeg_frame(frame, quality)?);

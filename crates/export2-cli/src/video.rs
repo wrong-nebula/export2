@@ -1,15 +1,15 @@
-//! Optional `ffmpeg` video bridge (`export2 video`) for MP4/MOV/WebM -> GIF/WebP/PNG/MP4.
+//! Hardware-accelerated video bridge (`export2 video`) powered by `export2-core`.
 
 use std::path::Path;
-use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
+use export2_core::{Operation, ResizeMode, process_file};
 
 /// Parameters for [`convert_video`].
 pub struct VideoOptions<'a> {
-    /// Input video file path (`.mp4`, `.mov`, `.webm`, `.mkv`).
+    /// Input video file path (`.mp4`, `.mov`, `.webm`, `.mkv`, `.avi`, `.y4m`, `.mjpeg`, etc.).
     pub input: &'a Path,
-    /// Output destination path (`.gif`, `.webp`, `.mp4`, `.webm`, `.png`).
+    /// Output destination path (`.mp4`, `.mov`, `.mkv`, `.webm`, `.gif`, `.webp`, `.png`, `.mp3`, etc.).
     pub output: &'a Path,
     /// Target framerate for GIF/WebP/video output.
     pub fps: Option<u32>,
@@ -21,77 +21,27 @@ pub struct VideoOptions<'a> {
     pub duration_secs: Option<f32>,
 }
 
-/// Converts a video file using auto-detected `ffmpeg` on `PATH`.
+/// Converts a video file through `export2-core` (auto-using VideoToolbox/NVENC/QSV/zero-copy remux or pure-Rust).
 pub fn convert_video(opts: &VideoOptions<'_>) -> Result<()> {
-    let probe = Command::new("ffmpeg").arg("-version").output();
-    if probe.is_err() {
-        bail!(
-            "`ffmpeg` was not found on PATH. Install it (e.g. `brew install ffmpeg`) to use `export2 video`."
-        );
+    let mut pipeline_ops = Vec::new();
+    if opts.start_secs.is_some() || opts.duration_secs.is_some() {
+        pipeline_ops.push(Operation::VideoTrim {
+            start_secs: f64::from(opts.start_secs.unwrap_or(0.0)),
+            end_secs: None,
+            duration_secs: opts.duration_secs.map(f64::from),
+        });
     }
-
-    if let Some(parent) = opts.output.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-
-    let ext = opts
-        .output
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-
-    let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-y", "-loglevel", "error"]);
-    if let Some(start) = opts.start_secs {
-        cmd.args(["-ss", &format!("{start:.3}")]);
-    }
-    cmd.arg("-i").arg(opts.input);
-    if let Some(dur) = opts.duration_secs {
-        cmd.args(["-t", &format!("{dur:.3}")]);
-    }
-
-    let mut filters = Vec::new();
     if let Some(fps) = opts.fps {
-        filters.push(format!("fps={fps}"));
+        pipeline_ops.push(Operation::VideoFps { fps: fps as f32 });
     }
-    if let Some(w) = opts.width {
-        filters.push(format!("scale={w}:-1:flags=lanczos"));
+    if let Some(width) = opts.width {
+        pipeline_ops.push(Operation::Resize {
+            width: Some(width),
+            height: None,
+            mode: ResizeMode::Fit,
+        });
     }
-
-    if ext == "png" || ext == "jpg" || ext == "jpeg" {
-        if !filters.is_empty() {
-            cmd.args(["-vf", &filters.join(",")]);
-        }
-        cmd.args(["-frames:v", "1"]);
-    } else if ext == "gif" {
-        let base = if filters.is_empty() {
-            "fps=15".to_owned()
-        } else {
-            filters.join(",")
-        };
-        let palette_filter = format!(
-            "{base},split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer"
-        );
-        cmd.args(["-vf", &palette_filter, "-loop", "0"]);
-    } else {
-        if !filters.is_empty() {
-            cmd.args(["-vf", &filters.join(",")]);
-        }
-        if ext == "webp" {
-            cmd.args(["-loop", "0"]);
-        }
-    }
-
-    cmd.arg(opts.output);
-
-    let out = cmd.output().context("executing ffmpeg")?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        bail!("ffmpeg failed ({}): {}", out.status, err.trim());
-    }
+    process_file(opts.input, opts.output, &pipeline_ops, None, None)
+        .with_context(|| format!("converting video {}", opts.input.display()))?;
     Ok(())
 }

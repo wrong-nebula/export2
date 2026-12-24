@@ -205,9 +205,10 @@ pub(crate) fn process(
         match op {
             Operation::SubShift { offset_ms } => {
                 for cue in &mut doc.cues {
-                    let s = (i128::from(cue.start_ms) + i128::from(*offset_ms)).max(0) as u64;
+                    let s = (i128::from(cue.start_ms) + i128::from(*offset_ms))
+                        .clamp(0, i128::from(MAX_SUB_MS)) as u64;
                     let e = (i128::from(cue.end_ms) + i128::from(*offset_ms))
-                        .max(i128::from(s) + 1) as u64;
+                        .clamp(i128::from(s), i128::from(MAX_SUB_MS)) as u64;
                     cue.start_ms = s;
                     cue.end_ms = e;
                 }
@@ -216,10 +217,13 @@ pub(crate) fn process(
             Operation::SubSpeed { factor } => {
                 let f = f64::from((*factor).clamp(0.1, 10.0));
                 for cue in &mut doc.cues {
-                    cue.start_ms = ((cue.start_ms as f64) / f).round().max(0.0) as u64;
+                    cue.start_ms = ((cue.start_ms as f64) / f)
+                        .round()
+                        .clamp(0.0, MAX_SUB_MS as f64) as u64;
                     cue.end_ms = ((cue.end_ms as f64) / f)
                         .round()
-                        .max((cue.start_ms + 1) as f64) as u64;
+                        .clamp(cue.start_ms as f64, MAX_SUB_MS as f64)
+                        as u64;
                 }
                 log.push(format!("scale subtitle timing speed x{f:.4}"));
             }
@@ -251,7 +255,7 @@ pub(crate) fn process(
                     for i in 0..doc.cues.len() - 1 {
                         let next_start = doc.cues[i + 1].start_ms;
                         if doc.cues[i].end_ms > next_start {
-                            doc.cues[i].end_ms = next_start.max(doc.cues[i].start_ms + 100);
+                            doc.cues[i].end_ms = next_start.max(doc.cues[i].start_ms);
                             fixed_overlaps += 1;
                         }
                     }
@@ -355,28 +359,43 @@ pub(crate) fn process(
 // Parsers
 // ============================================================================
 
+const MAX_SUB_MS: u64 = 359_999_999; // 99:59:59.999
+
 fn parse_timestamp_ms(raw: &str) -> Option<u64> {
     let s = raw.trim().replace(',', ".");
+    if let Some(ms_str) = s.strip_suffix("ms") {
+        let val: f64 = ms_str.trim().parse().ok()?;
+        if !val.is_finite() || val < 0.0 {
+            return None;
+        }
+        return Some((val.round() as u64).min(MAX_SUB_MS));
+    }
     let parts: Vec<&str> = s.split(':').collect();
-    match parts.as_slice() {
+    let total = match parts.as_slice() {
         [hh, mm, ss_ms] => {
             let h: u64 = hh.trim().parse().ok()?;
             let m: u64 = mm.trim().parse().ok()?;
             let (sec, ms) = parse_sec_frac(ss_ms)?;
-            Some(((h * 60 + m) * 60 + sec) * 1000 + ms)
+            h.saturating_mul(3_600_000)
+                .saturating_add(m.saturating_mul(60_000))
+                .saturating_add(sec.saturating_mul(1000))
+                .saturating_add(ms)
         }
         [mm, ss_ms] => {
             let m: u64 = mm.trim().parse().ok()?;
             let (sec, ms) = parse_sec_frac(ss_ms)?;
-            Some((m * 60 + sec) * 1000 + ms)
+            m.saturating_mul(60_000)
+                .saturating_add(sec.saturating_mul(1000))
+                .saturating_add(ms)
         }
         [ss_ms] => {
             let clean = ss_ms.trim_end_matches('s');
             let (sec, ms) = parse_sec_frac(clean)?;
-            Some(sec * 1000 + ms)
+            sec.saturating_mul(1000).saturating_add(ms)
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(total.min(MAX_SUB_MS))
 }
 
 fn parse_sec_frac(s: &str) -> Option<(u64, u64)> {
@@ -419,7 +438,7 @@ fn parse_srt(text: &str) -> SubtitleDoc {
         if !body.is_empty() {
             doc.cues.push(SubCue {
                 start_ms,
-                end_ms: end_ms.max(start_ms + 1),
+                end_ms: end_ms.max(start_ms),
                 text: body,
                 speaker: None,
                 style: None,
@@ -460,7 +479,7 @@ fn parse_vtt(text: &str) -> SubtitleDoc {
             let (speaker, cleaned) = extract_vtt_voice(&body);
             doc.cues.push(SubCue {
                 start_ms,
-                end_ms: end_ms.max(start_ms + 1),
+                end_ms: end_ms.max(start_ms),
                 text: cleaned,
                 speaker,
                 style: None,
@@ -570,7 +589,7 @@ fn parse_ass_ssa(text: &str) -> SubtitleDoc {
                 if !text.is_empty() {
                     doc.cues.push(SubCue {
                         start_ms,
-                        end_ms: end_ms.max(start_ms + 1),
+                        end_ms: end_ms.max(start_ms),
                         text,
                         speaker,
                         style,
@@ -612,7 +631,7 @@ fn parse_sbv(text: &str) -> SubtitleDoc {
         if !body.is_empty() {
             doc.cues.push(SubCue {
                 start_ms,
-                end_ms: end_ms.max(start_ms + 1),
+                end_ms: end_ms.max(start_ms),
                 text: body,
                 speaker: None,
                 style: None,
@@ -647,13 +666,13 @@ fn parse_microdvd(text: &str) -> SubtitleDoc {
             doc.fps = fps;
             continue;
         }
-        let start_ms = ((sf as f64 / doc.fps) * 1000.0).round() as u64;
-        let end_ms = ((ef as f64 / doc.fps) * 1000.0).round() as u64;
+        let start_ms = (((sf as f64 / doc.fps) * 1000.0).round() as u64).min(MAX_SUB_MS);
+        let end_ms = (((ef as f64 / doc.fps) * 1000.0).round() as u64).min(MAX_SUB_MS);
         let text = body.replace('|', "\n").trim().to_owned();
         if !text.is_empty() {
             doc.cues.push(SubCue {
                 start_ms,
-                end_ms: end_ms.max(start_ms + 1),
+                end_ms: end_ms.max(start_ms),
                 text,
                 speaker: None,
                 style: None,
@@ -693,9 +712,10 @@ fn parse_lrc(text: &str) -> SubtitleDoc {
     }
     timed.sort_by_key(|(ts, _)| *ts);
     for (idx, (start_ms, body)) in timed.iter().enumerate() {
-        let end_ms = timed
-            .get(idx + 1)
-            .map_or(start_ms + 3000, |(next_s, _)| (*next_s).max(start_ms + 500));
+        let end_ms = timed.get(idx + 1).map_or_else(
+            || start_ms.saturating_add(3000).min(MAX_SUB_MS),
+            |(next_s, _)| (*next_s).max(*start_ms),
+        );
         doc.cues.push(SubCue {
             start_ms: *start_ms,
             end_ms,
@@ -710,7 +730,14 @@ fn parse_lrc(text: &str) -> SubtitleDoc {
 fn parse_ttml(text: &str) -> SubtitleDoc {
     let mut doc = SubtitleDoc::default();
     let mut rest = text;
-    while let Some(pos) = rest.find("<p ") {
+    while let Some(pos) = rest.find("<p").and_then(|idx| {
+        let next = rest.as_bytes().get(idx + 2).copied()?;
+        if next.is_ascii_whitespace() {
+            Some(idx)
+        } else {
+            None
+        }
+    }) {
         rest = &rest[pos + 3..];
         let Some(gt) = rest.find('>') else {
             break;
@@ -730,8 +757,8 @@ fn parse_ttml(text: &str) -> SubtitleDoc {
             continue;
         };
         let end_ms = end
-            .or_else(|| dur.map(|d| start_ms + d))
-            .unwrap_or(start_ms + 2500);
+            .or_else(|| dur.map(|d| start_ms.saturating_add(d).min(MAX_SUB_MS)))
+            .unwrap_or_else(|| start_ms.saturating_add(2500).min(MAX_SUB_MS));
         let body = decode_xml_entities(
             &inner
                 .replace("<br/>", "\n")
@@ -742,7 +769,7 @@ fn parse_ttml(text: &str) -> SubtitleDoc {
         if !cleaned.is_empty() {
             doc.cues.push(SubCue {
                 start_ms,
-                end_ms: end_ms.max(start_ms + 1),
+                end_ms: end_ms.max(start_ms),
                 text: cleaned,
                 speaker: None,
                 style: None,
@@ -753,10 +780,16 @@ fn parse_ttml(text: &str) -> SubtitleDoc {
 }
 
 fn extract_xml_attr(attrs: &str, name: &str) -> Option<String> {
-    let pat = format!("{name}=\"");
-    let start = attrs.find(&pat)? + pat.len();
-    let end = attrs[start..].find('"')?;
-    Some(attrs[start..start + end].to_owned())
+    for quote in ['"', '\''] {
+        let pat = format!("{name}={quote}");
+        if let Some(pos) = attrs.find(&pat) {
+            let start = pos + pat.len();
+            if let Some(end) = attrs[start..].find(quote) {
+                return Some(attrs[start..start + end].to_owned());
+            }
+        }
+    }
+    None
 }
 
 fn parse_scc(text: &str) -> SubtitleDoc {
@@ -796,9 +829,10 @@ fn parse_scc(text: &str) -> SubtitleDoc {
         }
     }
     for (idx, (start_ms, text)) in raw_cues.iter().enumerate() {
-        let end_ms = raw_cues
-            .get(idx + 1)
-            .map_or(start_ms + 3000, |(ns, _)| (*ns).max(start_ms + 500));
+        let end_ms = raw_cues.get(idx + 1).map_or_else(
+            || start_ms.saturating_add(3000).min(MAX_SUB_MS),
+            |(ns, _)| (*ns).max(*start_ms),
+        );
         doc.cues.push(SubCue {
             start_ms: *start_ms,
             end_ms,
@@ -820,8 +854,13 @@ fn parse_smpte_tc_ms(tc: &str) -> Option<u64> {
     let m: u64 = parts[1].parse().ok()?;
     let s: u64 = parts[2].parse().ok()?;
     let f: u64 = parts[3].parse().ok()?;
-    let frame_ms = ((f as f64 / 29.97) * 1000.0).round() as u64;
-    Some(((h * 60 + m) * 60 + s) * 1000 + frame_ms)
+    let frame_ms = (((f.min(60) as f64) / 29.97) * 1000.0).round() as u64;
+    let total = h
+        .saturating_mul(3_600_000)
+        .saturating_add(m.saturating_mul(60_000))
+        .saturating_add(s.saturating_mul(1000))
+        .saturating_add(frame_ms);
+    Some(total.min(MAX_SUB_MS))
 }
 
 fn parse_subjson(text: &str) -> Result<SubtitleDoc> {
@@ -851,7 +890,7 @@ fn fmt_ass_ts(ms: u64) -> String {
     format!("{h}:{m:02}:{s:02}.{cs:02}")
 }
 
-fn encode_srt(doc: &SubtitleDoc) -> String {
+pub(crate) fn encode_srt(doc: &SubtitleDoc) -> String {
     let mut out = String::new();
     for (idx, cue) in doc.cues.iter().enumerate() {
         let _ = writeln!(
@@ -1041,9 +1080,15 @@ fn encode_scc(doc: &SubtitleDoc) -> String {
         let h = total_s / 3600;
         let m = (total_s % 3600) / 60;
         let s = total_s % 60;
-        let f = (((cue.start_ms % 1000) as f64 / 1000.0) * 29.97).round() as u64;
+        let f = ((((cue.start_ms % 1000) as f64 / 1000.0) * 29.97).round() as u64).min(29);
         let _ = write!(out, "{h:02}:{m:02}:{s:02}:{f:02}\t9420 9420");
-        let clean = strip_inline_tags(&cue.text).replace('\n', " ");
+        let clean = strip_inline_tags(&cue.text)
+            .replace('\n', " ")
+            .replace(['\u{2018}', '\u{2019}'], "'")
+            .replace(['\u{201C}', '\u{201D}'], "\"")
+            .replace('\u{2026}', "...")
+            .replace(['\u{2013}', '\u{2014}'], "-")
+            .replace('\u{00B2}', "2");
         let bytes: Vec<u8> = clean
             .bytes()
             .filter(|b| (0x20..=0x7E).contains(b))
@@ -1174,7 +1219,10 @@ fn strip_sdh_annotations(s: &str) -> String {
             _ => {}
         }
     }
-    out
+    out.lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn wrap_subtitle_text(text: &str, max_chars: usize) -> String {

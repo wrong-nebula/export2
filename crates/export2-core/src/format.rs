@@ -1122,8 +1122,11 @@ impl Format {
         if bytes.len() >= 564 && bytes[0] == 0x47 && bytes[188] == 0x47 && bytes[376] == 0x47 {
             return Some(Self::Ts);
         }
-        // MP3 (ID3v2 header or valid MPEG-1/2 Layer III sync frame)
+        // MP3 (ID3v2 header or verified MPEG-1 Layer III frame sync + second sync frame)
         if bytes.len() >= 10 && bytes.starts_with(b"ID3") && bytes[3] <= 4 && bytes[4] == 0 {
+            return Some(Self::Mp3);
+        }
+        if looks_like_raw_mp3(bytes) {
             return Some(Self::Mp3);
         }
         if bytes.len() >= 16 && bytes.starts_with(b"farbfeld") {
@@ -1437,6 +1440,30 @@ impl Format {
         }
         None
     }
+}
+
+fn looks_like_raw_mp3(bytes: &[u8]) -> bool {
+    const BITRATES: [usize; 16] = [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
+    ];
+    const RATES: [usize; 4] = [44_100, 48_000, 32_000, 0];
+    // Verify MPEG-1 Layer III header + matching second sync frame at exact computed frame length.
+    if bytes.len() < 48 || bytes[0] != 0xFF || (bytes[1] & 0xFE) != 0xFA {
+        return false;
+    }
+    let br_idx = ((bytes[2] >> 4) & 0x0F) as usize;
+    let sr_idx = ((bytes[2] >> 2) & 0x03) as usize;
+    let pad = usize::from((bytes[2] >> 1) & 0x01);
+    let br = BITRATES[br_idx];
+    let sr = RATES[sr_idx];
+    if br == 0 || sr == 0 {
+        return false;
+    }
+    let frame_len = (144_000 * br) / sr + pad;
+    frame_len >= 24
+        && frame_len + 2 <= bytes.len()
+        && bytes[frame_len] == 0xFF
+        && (bytes[frame_len + 1] & 0xE0) == 0xE0
 }
 
 fn is_srt_timing_line(line: &str) -> bool {

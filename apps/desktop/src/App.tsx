@@ -2609,7 +2609,7 @@ export function App() {
                               <img src={item.previewDataUrl} alt="" />
                             ) : item.inspection.kind === "model3d" ? (
                               <CubeIcon size={14} />
-                            ) : item.inspection.kind === "animation" ? (
+                            ) : item.inspection.kind === "animation" || item.inspection.kind === "video" ? (
                               <FilmIcon size={14} />
                             ) : (
                               <ImageIcon size={14} />
@@ -2623,7 +2623,12 @@ export function App() {
                                 ? ` · ${item.inspection.width}×${item.inspection.height}`
                                 : item.inspection.scene3d
                                   ? ` · ${item.inspection.scene3d.triangle_count} tris`
-                                  : ""}
+                                  : item.inspection.subtitle
+                                    ? ` · ${item.inspection.subtitle.cue_count} cues`
+                                    : ""}
+                              {item.inspection.video?.duration_secs
+                                ? ` · ${item.inspection.video.duration_secs.toFixed(1)}s`
+                                : ""}
                               {rules.length > 1 && (() => {
                                 const m = matchRuleForAsset(item, rules);
                                 return (
@@ -3090,6 +3095,99 @@ export function App() {
                           </div>
                         </div>
                       )}
+
+                    {selected.inspection.video && (
+                      <div className="dock-row">
+                        <span className="dock-label">Video</span>
+                        <div className="pill-list">
+                          <Pill>
+                            <FilmIcon size={12} />
+                            {(selected.inspection.video.video_codec ?? selected.inspection.video.container).toUpperCase()}
+                            {selected.inspection.video.fps ? ` · ${selected.inspection.video.fps} fps` : ""}
+                            {selected.inspection.video.duration_secs != null
+                              ? ` · ${selected.inspection.video.duration_secs.toFixed(2)}s`
+                              : ""}
+                          </Pill>
+                          {selected.inspection.video.has_audio && (
+                            <Pill
+                              title="Click to strip audio track"
+                              onClick={() => addOp({ op: "video-mute" })}
+                            >
+                              Audio: {(selected.inspection.video.audio_codec ?? "yes").toUpperCase()}
+                            </Pill>
+                          )}
+                          {selected.inspection.video.faststart === false && (
+                            <Pill
+                              title="Click to move moov atom before mdat"
+                              onClick={() => addOp({ op: "video-faststart" })}
+                            >
+                              Add Fast-Start
+                            </Pill>
+                          )}
+                          {selected.inspection.video.faststart === true && (
+                            <Pill>Fast-Start OK</Pill>
+                          )}
+                          <Pill
+                            title="Click to render a 4x3 storyboard PNG"
+                            onClick={() => addOp({ op: "video-contact-sheet", cols: 4, rows: 3 })}
+                          >
+                            4×3 Storyboard
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.inspection.subtitle && (
+                      <div className="dock-row">
+                        <span className="dock-label">Subtitles</span>
+                        <div className="pill-list">
+                          <Pill>
+                            {selected.inspection.subtitle.cue_count} cues ·{" "}
+                            {selected.inspection.subtitle.duration_secs.toFixed(1)}s
+                          </Pill>
+                          {selected.inspection.subtitle.overlapping_cues > 0 && (
+                            <Pill
+                              title="Click to repair overlapping cues and strip SDH/tags"
+                              onClick={() =>
+                                addOp({
+                                  op: "sub-clean",
+                                  strip_sdh: true,
+                                  fix_overlaps: true,
+                                  strip_formatting: true,
+                                })
+                              }
+                            >
+                              Fix {selected.inspection.subtitle.overlapping_cues} overlap
+                              {selected.inspection.subtitle.overlapping_cues === 1 ? "" : "s"}
+                            </Pill>
+                          )}
+                          {selected.inspection.subtitle.max_line_chars > 42 && (
+                            <Pill
+                              title="Click to reflow lines to 42-char broadcast standard"
+                              onClick={() => addOp({ op: "sub-wrap", max_chars: 42 })}
+                            >
+                              Wrap {selected.inspection.subtitle.max_line_chars}→42 ch
+                            </Pill>
+                          )}
+                          {selected.inspection.subtitle.styles.length > 0 && (
+                            <Pill
+                              title="Click to customize subtitle font and color"
+                              onClick={() =>
+                                addOp({
+                                  op: "sub-style",
+                                  font: "Inter",
+                                  font_size: 22,
+                                  color: "#ffffff",
+                                  outline_color: "#0c0c10",
+                                })
+                              }
+                            >
+                              Style ({selected.inspection.subtitle.styles[0]})
+                            </Pill>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
@@ -5436,6 +5534,66 @@ function OperationEditor({
         </div>
       )}
 
+      {op.op === "video-trim" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Start (s)</span>
+            <Input
+              type="number"
+              step={0.1}
+              min={0}
+              numeric
+              value={op.start_secs}
+              onChange={(e) =>
+                onChange({ ...op, start_secs: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Dur (s)</span>
+            <Input
+              type="number"
+              step={0.1}
+              min={0.1}
+              numeric
+              value={op.duration_secs ?? ""}
+              placeholder="full"
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                onChange({ ...op, duration_secs: raw ? Math.max(0.1, Number(raw) || 0.1) : null });
+              }}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "video-extract-frame" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>At (s)</span>
+            <Input
+              type="number"
+              step={0.1}
+              min={0}
+              numeric
+              value={op.at_secs}
+              onChange={(e) =>
+                onChange({ ...op, at_secs: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "video-burn-subtitles" && (
+        <Input
+          aria-label="Subtitle text to burn onto video"
+          placeholder="1\n00:00:00,000 --> 00:00:03,000\nCaption text"
+          value={op.subtitle_text}
+          onChange={(e) => onChange({ ...op, subtitle_text: e.target.value })}
+        />
+      )}
+
       {op.op === "sub-shift" && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
           <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Offset</span>
@@ -5454,6 +5612,49 @@ function OperationEditor({
         </div>
       )}
 
+      {op.op === "sub-speed" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
+          <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Speed</span>
+          <Slider
+            ariaLabel="Subtitle timing speed multiplier"
+            min={50}
+            max={200}
+            step={1}
+            value={Math.round(op.factor * 100)}
+            onChange={(pct) => onChange({ ...op, factor: pct / 100 })}
+          />
+          <span className="num" style={{ minWidth: 48, textAlign: "right" }}>
+            {op.factor.toFixed(2)}x
+          </span>
+        </div>
+      )}
+
+      {op.op === "sub-clean" && (
+        <div className="pill-list" style={{ gap: 6 }}>
+          <Button
+            size="sm"
+            variant={op.strip_sdh ? "primary" : "default"}
+            onClick={() => onChange({ ...op, strip_sdh: !op.strip_sdh })}
+          >
+            Strip SDH
+          </Button>
+          <Button
+            size="sm"
+            variant={op.fix_overlaps ? "primary" : "default"}
+            onClick={() => onChange({ ...op, fix_overlaps: !op.fix_overlaps })}
+          >
+            Fix Overlaps
+          </Button>
+          <Button
+            size="sm"
+            variant={op.strip_formatting ? "primary" : "default"}
+            onClick={() => onChange({ ...op, strip_formatting: !op.strip_formatting })}
+          >
+            Strip Tags
+          </Button>
+        </div>
+      )}
+
       {op.op === "sub-wrap" && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
           <span style={{ color: "var(--ink-muted)", minWidth: 54 }}>Width</span>
@@ -5468,6 +5669,29 @@ function OperationEditor({
           <span className="num" style={{ minWidth: 48, textAlign: "right" }}>
             {op.max_chars} ch
           </span>
+        </div>
+      )}
+
+      {op.op === "sub-style" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Font</span>
+            <Input
+              value={op.font ?? "Inter"}
+              onChange={(e) => onChange({ ...op, font: e.target.value })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Size</span>
+            <Input
+              type="number"
+              min={10}
+              max={96}
+              numeric
+              value={op.font_size ?? 22}
+              onChange={(e) => onChange({ ...op, font_size: Math.max(10, Number(e.target.value) || 22) })}
+            />
+          </label>
         </div>
       )}
 

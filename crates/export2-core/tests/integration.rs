@@ -1454,6 +1454,7 @@ fn tear_round6_security_regressions() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "end-to-end suite covering 10 subtitle formats, pure-Rust video, and HW presets")]
 fn wave5_video_subtitles_and_hw_transcode() {
     use std::path::Path;
     // 1. Subtitles: all 10 formats round-trip + clean/shift/speed/wrap/style + HTML/ASCII/SVG/PNG
@@ -1500,7 +1501,12 @@ fn wave5_video_subtitles_and_hw_transcode() {
             .unwrap_or_else(|e| panic!("subtitle -> {target} failed: {e}"));
         assert!(!out.bytes.is_empty(), "empty output for subtitle -> {target}");
         if target.is_subtitle() {
-            let reinsp = inspect_bytes(&out.bytes, None).expect("re-inspect subtitle target");
+            let reinsp = inspect_bytes(&out.bytes, None).unwrap_or_else(|e| {
+                panic!(
+                    "re-inspect subtitle target {target} failed ({e}): {:?}",
+                    String::from_utf8_lossy(&out.bytes)
+                )
+            });
             assert_eq!(reinsp.format, target);
             let rmeta = reinsp.subtitle.expect("re-inspected subtitle info");
             assert_eq!(rmeta.cue_count, 2);
@@ -1539,7 +1545,7 @@ fn wave5_video_subtitles_and_hw_transcode() {
     for target in [Format::Y4m, Format::Mjpeg, Format::Avi, Format::Gif, Format::Apng, Format::M3u8, Format::Html] {
         let out = process_bytes(&y4m, Some(Path::new("clip.y4m")), &video_ops, Some(target), Some(80))
             .unwrap_or_else(|e| panic!("y4m -> {target} failed: {e}"));
-        assert!(!out.bytes.is_empty());
+        assert_ne!(out.bytes.len(), 0);
     }
 
     let sheet = process_bytes(
@@ -1586,7 +1592,61 @@ fn wave5_video_subtitles_and_hw_transcode() {
         assert!(mkv.applied_ops.iter().any(|s| s.contains("zero-copy stream remux")));
         let mkv_v = mkv.after.video.as_ref().expect("mkv video info");
         assert_eq!(mkv_v.video_codec.as_deref(), Some("h264"));
+
+        // Verify XTwitter, Discord8mb, AppleHevc, GifHq, and ThumbnailSheet presets work end-to-end
+        for (preset, target) in [
+            (export2_core::VideoPreset::XTwitter, Format::Mp4),
+            (export2_core::VideoPreset::Discord8mb, Format::Mp4),
+            (export2_core::VideoPreset::AppleHevc, Format::Mov),
+            (export2_core::VideoPreset::GifHq, Format::Gif),
+            (export2_core::VideoPreset::ThumbnailSheet, Format::Png),
+        ] {
+            let res = process_bytes(
+                &y4m,
+                Some(Path::new("clip.y4m")),
+                &[Operation::VideoPreset { preset }],
+                Some(target),
+                None,
+            )
+            .unwrap_or_else(|e| panic!("preset {preset:?} -> {target} failed: {e}"));
+            assert_ne!(res.bytes.len(), 0);
+        }
+
+        // Verify WebVTT burn-in onto video (auto-normalized to SRT for FFmpeg subtitles filter)
+        let burned = process_bytes(
+            &y4m,
+            Some(Path::new("clip.y4m")),
+            &[Operation::VideoBurnSubtitles {
+                subtitle_text: "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nBurned WebVTT caption\n".to_owned(),
+                font_size: None,
+                color: None,
+            }],
+            Some(Format::Mp4),
+            None,
+        )
+        .expect("burn WebVTT subtitles onto MP4");
+        assert_eq!(burned.after.format, Format::Mp4);
     }
+
+    // 3b. Adversarial subtitle overflow + tight-overlap (<100ms) + single-quoted TTML regression test
+    let tight_srt = b"1\n99999999999999999:00:00,000 --> 99999999999999999:00:01,000\nHuge timestamp\n\n2\n00:00:01,000 --> 00:00:03,000\nFirst\n\n3\n00:00:01,040 --> 00:00:02,000\nTight 40ms overlap\n";
+    let cleaned = process_bytes(
+        tight_srt,
+        Some(Path::new("tight.srt")),
+        &[Operation::SubClean {
+            strip_sdh: true,
+            fix_overlaps: true,
+            strip_formatting: true,
+        }],
+        Some(Format::Srt),
+        None,
+    )
+    .expect("tight overlap + overflow srt cleans cleanly");
+    assert_eq!(cleaned.after.subtitle.as_ref().expect("sub").overlapping_cues, 0);
+
+    let ttml_single = b"<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p\n begin='500ms' end='1500ms'>Single-quoted TTML</p></div></body></tt>";
+    let ttml_info = inspect_bytes(ttml_single, Some(Path::new("sq.ttml"))).expect("inspect single-quoted ttml");
+    assert_eq!(ttml_info.subtitle.as_ref().expect("sub").cue_count, 1);
 
     // 4. Natural-language compiler for video & subtitle goals
     let nl_vid = export2_core::compile_natural_language_recipe(

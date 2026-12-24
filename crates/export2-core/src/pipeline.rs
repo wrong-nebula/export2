@@ -645,7 +645,8 @@ pub fn process_bytes_with_options(
     {
         raster::inspect_rgba(img, output_format, out_bytes.len())
     } else {
-        inspect_bytes(&out_bytes, None)
+        let hint_name = format!("output.{}", output_format.extension());
+        inspect_bytes(&out_bytes, Some(Path::new(&hint_name)))
             .unwrap_or_else(|_| AssetInspection::new(output_format, out_bytes.len()))
     };
     #[cfg(feature = "native")]

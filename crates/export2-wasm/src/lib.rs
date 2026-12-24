@@ -429,7 +429,9 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::Aco
         | Format::Y4m
         | Format::Mjpeg
-        | Format::Avi => process_bytes(bytes, None, &[], Some(Format::Png), None)
+        | Format::Avi
+        | Format::Mp4
+        | Format::Mov => process_bytes(bytes, None, &[], Some(Format::Png), None)
             .ok()
             .map(|p| p.bytes),
         _ => None,

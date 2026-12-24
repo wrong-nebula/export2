@@ -365,7 +365,13 @@ fn run_native_pipeline(
                 }
                 VideoPreset::XTwitter => {
                     vfilters.push("scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease".into());
-                    vfilters.push("fps=fps='min(source_fps,60)'".into());
+                    let src_fps = crate::engines::video::inspect(source, bytes)
+                        .video
+                        .and_then(|v| v.fps)
+                        .unwrap_or(30.0);
+                    if src_fps > 60.0 {
+                        vfilters.push("fps=60".into());
+                    }
                     req_codec = VideoCodec::H264;
                     faststart = true;
                     log.push("preset x-twitter (1080p60 yuv420p +faststart)".into());
@@ -467,10 +473,21 @@ fn run_native_pipeline(
             }
             Operation::VideoBurnSubtitles { subtitle_text, .. } => {
                 let sub_path = if std::path::Path::new(subtitle_text).is_file() {
-                    PathBuf::from(subtitle_text)
+                    let raw = fs::read_to_string(subtitle_text).unwrap_or_default();
+                    if subtitle_text.to_ascii_lowercase().ends_with(".ass")
+                        || subtitle_text.to_ascii_lowercase().ends_with(".ssa")
+                    {
+                        PathBuf::from(subtitle_text)
+                    } else {
+                        let doc = crate::engines::subtitle::parse_subtitle_auto(&raw);
+                        let p = dir.join("captions.srt");
+                        let _ = fs::write(&p, crate::engines::subtitle::encode_srt(&doc).as_bytes());
+                        p
+                    }
                 } else {
+                    let doc = crate::engines::subtitle::parse_subtitle_auto(subtitle_text);
                     let p = dir.join("captions.srt");
-                    let _ = fs::write(&p, subtitle_text.as_bytes());
+                    let _ = fs::write(&p, crate::engines::subtitle::encode_srt(&doc).as_bytes());
                     p
                 };
                 let escaped = sub_path
@@ -572,10 +589,20 @@ fn run_native_pipeline(
     if matches!(target, Format::Png | Format::Webp | Format::Jpeg) {
         let mut args = build_input_args(in_path, extract_frame_at.or(trim_start), None, None);
         if let Some((cols, rows)) = contact_grid {
-            let n = cols * rows;
+            let n = (cols * rows).max(1);
+            let frame_count = crate::engines::video::inspect(source, bytes)
+                .video
+                .and_then(|v| v.frame_count)
+                .unwrap_or(u64::from(n));
+            let step = (frame_count / u64::from(n)).max(1);
             let mut vf = vfilters;
-            vf.push(format!("thumbnail=n=12,scale=320:-1,tile={cols}x{rows}:padding=6:margin=8:color=0x0e0f13"));
-            args.extend(["-vf".into(), vf.join(","), "-frames:v".into(), "1".into()]);
+            if step > 1 {
+                vf.push(format!("select='not(mod(n\\,{step}))'"));
+            }
+            vf.push(format!(
+                "scale=320:-1,tile={cols}x{rows}:padding=6:margin=8:color=0x0e0f13"
+            ));
+            args.extend(["-vf".into(), vf.join(","), "-vsync".into(), "vfr".into(), "-frames:v".into(), "1".into()]);
             log.push(format!("render {cols}x{rows} video contact sheet ({n} tiles)"));
         } else {
             if !vfilters.is_empty() {
