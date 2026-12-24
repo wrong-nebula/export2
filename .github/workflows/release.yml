@@ -10,6 +10,11 @@ on:
         description: "Release tag (e.g. v0.1.0)"
         required: true
         default: "v0.1.0"
+      skip_desktop:
+        description: "Skip desktop rebuild when desktop installers are already uploaded"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -92,7 +97,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p staging
-          swiftc -O -parse-as-library \
+          swiftc -O \
             -framework Foundation -framework Vision -framework CoreML -framework CoreImage -framework AppKit \
             crates/export2-apple-ml/src/main.swift -o staging/export2-apple-ml
 
@@ -120,6 +125,7 @@ jobs:
   desktop:
     name: Desktop (${{ matrix.target }})
     needs: prepare
+    if: ${{ inputs.skip_desktop != true }}
     strategy:
       fail-fast: false
       matrix:
@@ -173,6 +179,7 @@ jobs:
   publish:
     name: Generate checksums & publish release
     needs: [prepare, cli, desktop]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Generate SHA256SUMS.txt and publish release
