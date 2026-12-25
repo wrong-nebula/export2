@@ -333,6 +333,79 @@ enum Command {
         #[command(subcommand)]
         action: MacosAction,
     },
+
+    /// Photo, Camera RAW (`DNG`/`CR2`/`NEF`/`ARW`), Next-Gen (`AVIF`/`JXL`), and CMYK Print Prep pipeline.
+    Photo(Box<PhotoArgs>),
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "CLI boolean flags map directly to clap options"
+)]
+struct PhotoArgs {
+    /// Input photo or Camera RAW file (`jpg`, `png`, `webp`, `tiff`, `heic`, `avif`, `jxl`, `dng`, `cr2`, `nef`, `arw`).
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit output format (e.g. `avif`, `jxl`, `dng`, `tiff`, `pdf`, `png`, `webp`, `jpeg`).
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Linear-light exposure compensation in EV stops (`-4.0..=4.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    ev: Option<f32>,
+    /// White-balance warmth/coolness shift (`-1.0..=1.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    temp: Option<f32>,
+    /// White-balance green/magenta tint shift (`-1.0..=1.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    tint: Option<f32>,
+    /// Highlight recovery/boost (`-1.0..=1.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    highlights: Option<f32>,
+    /// Shadow lift/crush (`-1.0..=1.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    shadows: Option<f32>,
+    /// Skin-tone-safe vibrance (`-1.0..=1.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    vibrance: Option<f32>,
+    /// Rotate/flip pixels to upright orientation according to EXIF Orientation tag.
+    #[arg(long)]
+    auto_orient: bool,
+    /// Strip GPS and location metadata while preserving clean image output.
+    #[arg(long)]
+    strip_gps: bool,
+    /// Enable print-shop prepress pipeline (DPI, bleed, crop marks, CMYK soft-proof / output).
+    #[arg(long)]
+    print_prep: bool,
+    /// Target print resolution in DPI (`72..=1200`, default `300`).
+    #[arg(long, default_value_t = 300)]
+    dpi: u32,
+    /// Edge-extended bleed margin in millimeters (default `3.0`).
+    #[arg(long, default_value_t = 3.0)]
+    bleed_mm: f32,
+    /// Draw corner registration crop marks and CMYK control patches.
+    #[arg(long)]
+    crop_marks: bool,
+    /// Enable FOGRA39/SWOP CMYK soft-proof and emit genuine CMYK TIFF or `/DeviceCMYK` PDF when exporting to `tiff`/`pdf`.
+    #[arg(long)]
+    cmyk: bool,
+    /// Total Area Coverage (TAC) ink limit percentage (`200..=400`, default `300`).
+    #[arg(long, default_value_t = 300)]
+    ink_limit: u16,
+    /// Embed photographer / creator `Artist` metadata into EXIF/XMP.
+    #[arg(long)]
+    artist: Option<String>,
+    /// Embed `Copyright` notice into EXIF/XMP.
+    #[arg(long)]
+    copyright: Option<String>,
+    /// Output encoder quality (`1..=100`).
+    #[arg(short, long)]
+    quality: Option<u8>,
+    /// Emit structured JSON summary.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -971,7 +1044,88 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Macos { action } => cmd_macos(action),
+        Command::Photo(args) => cmd_photo(*args),
     }
+}
+
+fn cmd_photo(args: PhotoArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.auto_orient {
+        ops.push(Operation::AutoOrient);
+    }
+    if args.ev.is_some()
+        || args.temp.is_some()
+        || args.tint.is_some()
+        || args.highlights.is_some()
+        || args.shadows.is_some()
+        || args.vibrance.is_some()
+    {
+        ops.push(Operation::RawDevelop {
+            exposure_ev: args.ev.unwrap_or(0.0),
+            temperature: args.temp.unwrap_or(0.0),
+            tint: args.tint.unwrap_or(0.0),
+            highlights: args.highlights.unwrap_or(0.0),
+            shadows: args.shadows.unwrap_or(0.0),
+            vibrance: args.vibrance.unwrap_or(0.0),
+        });
+    }
+    if args.print_prep || args.cmyk || args.crop_marks {
+        ops.push(Operation::PrintPrep {
+            dpi: args.dpi.clamp(72, 1200),
+            bleed_mm: args.bleed_mm,
+            crop_marks: args.crop_marks || args.print_prep,
+            cmyk_softproof: args.cmyk || args.print_prep,
+            ink_limit_pct: args.ink_limit.clamp(200, 400),
+        });
+    }
+    if args.strip_gps {
+        ops.push(Operation::StripGps);
+    }
+    if args.artist.is_some() || args.copyright.is_some() {
+        ops.push(Operation::CopyrightTag {
+            artist: args.artist,
+            copyright: args.copyright,
+        });
+    }
+
+    let target = args.format.or_else(|| {
+        args.output
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| e.parse::<Format>().ok())
+    });
+    let res = process_file(&args.input, &args.output, &ops, target, args.quality)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "photo_before": res.before.photo,
+                "photo_after": res.after.photo,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² photo: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
 }
 
 #[expect(
@@ -1851,6 +2005,10 @@ fn cmd_watch(recipe: &Path, input: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "formats all inspection metadata sections for human output"
+)]
 fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
     let info = inspect_file(path).with_context(|| format!("inspecting {}", path.display()))?;
     if as_json {
@@ -1945,6 +2103,56 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
                 cue.start_ms as f64 / 1000.0,
                 cue.end_ms as f64 / 1000.0,
                 cue.text.replace('\n', " / ")
+            );
+        }
+    }
+    if let Some(p) = &info.photo {
+        let cam = match (&p.make, &p.model) {
+            (Some(mk), Some(md)) => format!("{mk} {md}"),
+            (None, Some(md)) => md.clone(),
+            (Some(mk), None) => mk.clone(),
+            (None, None) => "unknown camera".to_owned(),
+        };
+        println!("  photo: {cam}");
+        let mut exif_parts = Vec::new();
+        if let Some(fl) = p.focal_length_mm {
+            exif_parts.push(format!("{fl:.0}mm"));
+        }
+        if let Some(fnum) = p.f_number {
+            exif_parts.push(format!("f/{fnum:.1}"));
+        }
+        if let Some(exp) = &p.exposure_time {
+            exif_parts.push(exp.clone());
+        }
+        if let Some(iso) = p.iso {
+            exif_parts.push(format!("ISO {iso}"));
+        }
+        if let Some(ori) = p.orientation {
+            exif_parts.push(format!("orientation={ori}"));
+        }
+        if !exif_parts.is_empty() {
+            println!("  exposure: {}", exif_parts.join(" | "));
+        }
+        if let Some(cs) = &p.color_space {
+            print!("  color: {cs}");
+            if let Some(icc) = &p.icc_profile {
+                print!(" (ICC: {icc})");
+            }
+            println!();
+        } else if let Some(icc) = &p.icc_profile {
+            println!("  icc profile: {icc}");
+        }
+        if p.has_gps {
+            match (p.gps_lat, p.gps_lon) {
+                (Some(lat), Some(lon)) => println!("  gps: {lat:.5}, {lon:.5} (location tag present)"),
+                _ => println!("  gps: present"),
+            }
+        }
+        if p.artist.is_some() || p.copyright.is_some() {
+            println!(
+                "  rights: artist={} | copyright={}",
+                p.artist.as_deref().unwrap_or("-"),
+                p.copyright.as_deref().unwrap_or("-")
             );
         }
     }

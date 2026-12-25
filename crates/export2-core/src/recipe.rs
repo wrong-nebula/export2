@@ -1414,6 +1414,58 @@ pub enum Operation {
         #[serde(default)]
         outline_color: Option<Rgba>,
     },
+    /// Linear-light photo & Camera RAW development (exposure EV, white balance, highlights/shadows, vibrance).
+    RawDevelop {
+        /// Exposure compensation in EV stops (`-4.0..=4.0`, defaults to `0.0`).
+        #[serde(default)]
+        exposure_ev: f32,
+        /// White balance temperature shift (`-1.0` cool .. `1.0` warm, defaults to `0.0`).
+        #[serde(default)]
+        temperature: f32,
+        /// White balance green-magenta tint shift (`-1.0..=1.0`, defaults to `0.0`).
+        #[serde(default)]
+        tint: f32,
+        /// Highlight recovery/boost (`-1.0..=1.0`, defaults to `0.0`).
+        #[serde(default)]
+        highlights: f32,
+        /// Shadow lift/crush (`-1.0..=1.0`, defaults to `0.0`).
+        #[serde(default)]
+        shadows: f32,
+        /// Skin-tone-safe selective saturation (`-1.0..=1.0`, defaults to `0.0`).
+        #[serde(default)]
+        vibrance: f32,
+    },
+    /// Physically rotate/flip pixels to match EXIF Orientation (`1..=8`) so photos render upright everywhere.
+    AutoOrient,
+    /// Strip GPS / location EXIF metadata while preserving clean image output.
+    StripGps,
+    /// Prepress print preparation: CMYK gamut soft-proof, edge-extended bleed, crop marks, DPI, and TAC ink limit.
+    PrintPrep {
+        /// Print resolution in DPI (`72..=1200`, defaults to `300`).
+        #[serde(default = "default_print_dpi")]
+        dpi: u32,
+        /// Edge bleed around trim box in millimeters (`0.0..=25.0`, defaults to `3.0`).
+        #[serde(default = "default_bleed_mm")]
+        bleed_mm: f32,
+        /// Draw crisp corner trim crop marks and CMYK registration bar in the slug margin.
+        #[serde(default = "default_true")]
+        crop_marks: bool,
+        /// Apply FOGRA39/SWOP CMYK soft-proof and emit true `/DeviceCMYK` PDF or 4-channel CMYK TIFF.
+        #[serde(default = "default_true")]
+        cmyk_softproof: bool,
+        /// Total Area Coverage (TAC) ink limit percentage (`200..=400`, defaults to `300`).
+        #[serde(default = "default_ink_limit")]
+        ink_limit_pct: u16,
+    },
+    /// Embed EXIF `Artist`/`Copyright` and XMP `dc:creator`/`dc:rights` tags into exported JPEG/PNG/DNG photos.
+    CopyrightTag {
+        /// Photographer or studio creator name.
+        #[serde(default)]
+        artist: Option<String>,
+        /// Copyright notice string (e.g. `"© 2026 Studio"`).
+        #[serde(default)]
+        copyright: Option<String>,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1424,6 +1476,18 @@ pub enum Operation {
         #[serde(default)]
         args: Vec<String>,
     },
+}
+
+const fn default_print_dpi() -> u32 {
+    300
+}
+
+const fn default_bleed_mm() -> f32 {
+    3.0
+}
+
+const fn default_ink_limit() -> u16 {
+    300
 }
 
 fn default_hdr_mode() -> String {
@@ -1659,6 +1723,11 @@ impl Operation {
             Self::SubClean { .. } => "sub-clean",
             Self::SubWrap { .. } => "sub-wrap",
             Self::SubStyle { .. } => "sub-style",
+            Self::RawDevelop { .. } => "raw-develop",
+            Self::AutoOrient => "auto-orient",
+            Self::StripGps => "strip-gps",
+            Self::PrintPrep { .. } => "print-prep",
+            Self::CopyrightTag { .. } => "copyright-tag",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

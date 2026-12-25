@@ -81,6 +81,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         scene3d: None,
         video: None,
         subtitle: None,
+        photo: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -443,6 +444,11 @@ fn apply_single_svg_op(
         | Operation::SubClean { .. }
         | Operation::SubWrap { .. }
         | Operation::SubStyle { .. }
+        | Operation::RawDevelop { .. }
+        | Operation::AutoOrient
+        | Operation::StripGps
+        | Operation::PrintPrep { .. }
+        | Operation::CopyrightTag { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

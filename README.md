@@ -6,7 +6,7 @@
 
 Convert and edit creative files in one step.
 
-Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 109 image, vector, animation, video, subtitle, 3D, audio, font, and palette formats (116 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
+Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 115 image, photo/RAW, vector, animation, video, subtitle, 3D, audio, font, and palette formats (122 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
 
 ![Export² multi-format pipeline preview](./docs/preview.png)
 
@@ -51,6 +51,10 @@ docker build -f docker/Dockerfile -t export2 .
 # Clean SDH tags, fix overlaps, wrap to 42 chars, and convert SRT -> WebVTT
 export2 sub captions.srt -o captions.vtt --clean --wrap 42
 
+# Photo, Camera RAW (DNG/CR2/NEF/ARW), next-gen AVIF/JXL, EXIF/XMP copyright, and CMYK print prep
+export2 photo shot.dng -o hero.avif --auto-orient --ev +0.4 --temp +0.15 --strip-gps --artist "Studio" --copyright "Copyright 2026"
+export2 photo poster.png -o press.pdf --print-prep --dpi 300 --bleed-mm 3 --crop-marks --cmyk --ink-limit 300
+
 # Run a recipe across a folder (bounded workers, atomic writes, resumable), or watch for incoming files
 export2 run examples/design-pipeline.yaml ./raw -o ./dist --jobs 4 --atomic --skip-existing
 export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
@@ -76,6 +80,7 @@ bun run tauri dev  # Native Tauri v2 app
 | :--- | :--- | :--- |
 | **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
+| **Photo, RAW & Print** | AVIF, JXL, DNG, CR2, NEF, ARW, TIFF (RGB/CMYK), PDF (`/DeviceCMYK`), HEIC, JPEG | Pure-Rust EXIF/GPS/ICC/XMP inspection, linear-light RAW develop (EV, WB, highlights/shadows, vibrance), auto-orient, strip GPS, copyright/artist tagging, 300 DPI bleed + crop marks + FOGRA39/SWOP CMYK TIFF & PDF (`/MediaBox`/`/BleedBox`/`/TrimBox`) |
 | **Raster & VFX** | PNG, JPEG, WebP, GIF, APNG, TIFF, EXR, HDR, DDS, KTX2, HEIC, PDF | Recolor, resize, trim, pad, blur, dither, tonemap, normal map, target size |
 | **Design & Vector** | PSD, SVG, SMIL, TSX, Vue, Svelte, SwiftUI, VectorDrawable, G-code | Strip layers, flatten groups, recolor, optimize, rasterize, codegen |
 | **Animation** | Lottie, dotLottie, GIF, APNG, SMIL | Strip layers or animations, recolor keyframes, assemble frames |
@@ -90,6 +95,7 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 
 - **Video & Streaming:** `mp4`, `mov`, `mkv`, `webm`, `avi`, `m4v`, `3gp`, `flv`, `ts`, `ogv`, `y4m`, `mjpeg`, `m3u8`
 - **Subtitles & Lyrics:** `srt`, `vtt`, `ass`, `ssa`, `sbv`, `sub`, `lrc`, `ttml`, `scc`, `subjson`
+- **Photo & Camera RAW:** `avif`, `jxl`, `dng`, `cr2`, `nef`, `arw`
 - **Raster & VFX:** `png`, `jpg`, `webp`, `gif`, `apng`, `bmp`, `tiff`, `tga`, `ico`, `cur`, `icns`, `qoi`, `ppm`, `pgm`, `pbm`, `xbm`, `xpm`, `ff`, `sgi`, `ras`, `hdr`, `exr`, `pcx`, `fits`, `dds`, `ktx2`, `heic`, `jp2`, `ascii`, `ansi`, `html`, `pdf`, `eps`, `ps`
 - **Design, Vector & Code:** `psd`, `svg`, `smil`, `tsx`, `vue`, `svelte`, `vectordrawable`, `swiftui`, `hpgl`, `geojson`, `gcode`, `tres`, `plist`, `xcassets`, `glsl`, `datauri`, `tokens`, `css`
 - **Animation:** `lottie`, `dotlottie`
@@ -123,7 +129,7 @@ Export² is engineered for speed without downgrading output quality (every optim
 | Path | Role |
 | :--- | :--- |
 | `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
-| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 17-tool MCP server |
+| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 18-tool MCP server |
 | `docker/` | Production CPU (`Dockerfile`) and NVIDIA NVENC (`Dockerfile.nvidia`) container images |
 | `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
 | `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision, Core ML (ANE), and AVFoundation |
@@ -144,7 +150,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (53 tests across 16 suites) and 5 concurrent stateful Tear MBT suites
+# Property-based (59 tests across 17 suites) and 6 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear

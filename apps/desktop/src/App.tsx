@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -690,6 +690,56 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "sub-style", font: "Inter", font_size: 22, color: "#ffffff", outline_color: "#0c0c10" }),
   },
   {
+    key: "raw-develop",
+    label: "RAW Develop",
+    desc: "Linear-light EV, white balance, highlights, shadows, and vibrance",
+    group: "Photo & Print",
+    create: () => ({
+      op: "raw-develop",
+      exposure_ev: 0.25,
+      temperature: 0.1,
+      tint: 0.0,
+      highlights: -0.2,
+      shadows: 0.25,
+      vibrance: 0.2,
+    }),
+  },
+  {
+    key: "print-prep",
+    label: "Print Prep (300 DPI CMYK)",
+    desc: "CMYK soft-proof, TAC ink limit, edge-extended bleed, and crop marks",
+    group: "Photo & Print",
+    create: () => ({
+      op: "print-prep",
+      dpi: 300,
+      bleed_mm: 3.0,
+      crop_marks: true,
+      cmyk_softproof: true,
+      ink_limit_pct: 300,
+    }),
+  },
+  {
+    key: "auto-orient",
+    label: "Auto-Orient (EXIF)",
+    desc: "Rotate and flip pixels upright using EXIF Orientation metadata",
+    group: "Photo & Print",
+    create: () => ({ op: "auto-orient" }),
+  },
+  {
+    key: "strip-gps",
+    label: "Strip GPS Location",
+    desc: "Remove private GPS coordinates and location tags on export",
+    group: "Photo & Print",
+    create: () => ({ op: "strip-gps" }),
+  },
+  {
+    key: "copyright-tag",
+    label: "Copyright & Artist Tag",
+    desc: "Embed EXIF/XMP Artist and Copyright rights metadata on JPEG/PNG/DNG",
+    group: "Photo & Print",
+    create: () => ({ op: "copyright-tag", artist: "Studio", copyright: "Copyright 2026" }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -887,7 +937,7 @@ const MCP_CONFIG_SNIPPET = JSON.stringify(
 const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   vector: ["strip-layers", "recolor", "duotone", "optimize"],
   design: ["strip-layers", "remove-bg", "adjust-color", "aspect-frame"],
-  raster: ["tonemap", "normal-map", "dither", "halftone"],
+  raster: ["raw-develop", "print-prep", "tonemap", "dither"],
   animation: ["strip-layers", "recolor", "duotone", "optimize"],
   model3d: ["decimate-3d", "recolor", "center-3d", "scale-3d"],
   font: ["recolor", "invert", "grayscale", "scale-3d"],
@@ -3374,6 +3424,69 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.photo && (
+                      <div className="dock-row">
+                        <span className="dock-label">Photo EXIF</span>
+                        <div className="pill-list">
+                          {(selected.inspection.photo.make || selected.inspection.photo.model) && (
+                            <Pill>
+                              {[selected.inspection.photo.make, selected.inspection.photo.model]
+                                .filter(Boolean)
+                                .join(" ")}
+                            </Pill>
+                          )}
+                          {(selected.inspection.photo.focal_length_mm != null ||
+                            selected.inspection.photo.f_number != null ||
+                            selected.inspection.photo.exposure_time ||
+                            selected.inspection.photo.iso != null) && (
+                            <Pill mono>
+                              {[
+                                selected.inspection.photo.focal_length_mm != null
+                                  ? `${Math.round(selected.inspection.photo.focal_length_mm)}mm`
+                                  : null,
+                                selected.inspection.photo.f_number != null
+                                  ? `f/${selected.inspection.photo.f_number.toFixed(1)}`
+                                  : null,
+                                selected.inspection.photo.exposure_time ?? null,
+                                selected.inspection.photo.iso != null
+                                  ? `ISO ${selected.inspection.photo.iso}`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </Pill>
+                          )}
+                          {(selected.inspection.photo.icc_profile || selected.inspection.photo.color_space) && (
+                            <Pill>
+                              {selected.inspection.photo.icc_profile ?? selected.inspection.photo.color_space}
+                            </Pill>
+                          )}
+                          {selected.inspection.photo.orientation != null &&
+                            selected.inspection.photo.orientation > 1 && (
+                              <Pill
+                                title="Click to auto-orient pixels upright from EXIF Orientation"
+                                onClick={() => addOp({ op: "auto-orient" })}
+                              >
+                                Auto-Orient ({selected.inspection.photo.orientation}→1)
+                              </Pill>
+                            )}
+                          {selected.inspection.photo.has_gps && (
+                            <Pill
+                              title="Private GPS coordinates detected. Click to strip GPS metadata."
+                              onClick={() => addOp({ op: "strip-gps" })}
+                            >
+                              GPS Detected · Strip
+                            </Pill>
+                          )}
+                          {(selected.inspection.photo.copyright || selected.inspection.photo.artist) && (
+                            <Pill>
+                              {selected.inspection.photo.copyright ?? selected.inspection.photo.artist}
+                            </Pill>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -3451,7 +3564,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -6342,6 +6455,166 @@ function OperationEditor({
             />
           </div>
         </>
+      )}
+
+      {op.op === "raw-develop" && (
+        <>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>EV ({op.exposure_ev >= 0 ? "+" : ""}{op.exposure_ev.toFixed(2)})</span>
+              <Slider
+                ariaLabel="Exposure EV"
+                min={-3}
+                max={3}
+                step={0.1}
+                value={op.exposure_ev}
+                onChange={(exposure_ev) => onChange({ ...op, exposure_ev })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Temp ({Math.round(op.temperature * 100)})</span>
+              <Slider
+                ariaLabel="White balance temperature"
+                min={-1}
+                max={1}
+                step={0.05}
+                value={op.temperature}
+                onChange={(temperature) => onChange({ ...op, temperature })}
+              />
+            </label>
+          </div>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Highlights ({Math.round(op.highlights * 100)})</span>
+              <Slider
+                ariaLabel="Highlights"
+                min={-1}
+                max={1}
+                step={0.05}
+                value={op.highlights}
+                onChange={(highlights) => onChange({ ...op, highlights })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Shadows ({Math.round(op.shadows * 100)})</span>
+              <Slider
+                ariaLabel="Shadows"
+                min={-1}
+                max={1}
+                step={0.05}
+                value={op.shadows}
+                onChange={(shadows) => onChange({ ...op, shadows })}
+              />
+            </label>
+          </div>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Tint ({Math.round(op.tint * 100)})</span>
+              <Slider
+                ariaLabel="White balance tint"
+                min={-1}
+                max={1}
+                step={0.05}
+                value={op.tint}
+                onChange={(tint) => onChange({ ...op, tint })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Vibrance ({Math.round(op.vibrance * 100)})</span>
+              <Slider
+                ariaLabel="Vibrance"
+                min={-1}
+                max={1}
+                step={0.05}
+                value={op.vibrance}
+                onChange={(vibrance) => onChange({ ...op, vibrance })}
+              />
+            </label>
+          </div>
+        </>
+      )}
+
+      {op.op === "print-prep" && (
+        <>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>DPI</span>
+              <Input
+                type="number"
+                min={72}
+                max={1200}
+                numeric
+                value={op.dpi}
+                onChange={(e) => onChange({ ...op, dpi: Math.max(72, Math.min(1200, Number(e.target.value) || 300)) })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Bleed (mm)</span>
+              <Input
+                type="number"
+                min={0}
+                max={25}
+                step={0.5}
+                numeric
+                value={op.bleed_mm}
+                onChange={(e) => onChange({ ...op, bleed_mm: Math.max(0, Math.min(25, Number(e.target.value) || 0)) })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>TAC %</span>
+              <Input
+                type="number"
+                min={200}
+                max={400}
+                step={10}
+                numeric
+                value={op.ink_limit_pct}
+                onChange={(e) =>
+                  onChange({ ...op, ink_limit_pct: Math.max(200, Math.min(400, Number(e.target.value) || 300)) })
+                }
+              />
+            </label>
+          </div>
+          <div className="op-row">
+            <label className="op-check">
+              <input
+                type="checkbox"
+                checked={op.crop_marks}
+                onChange={(e) => onChange({ ...op, crop_marks: e.target.checked })}
+              />
+              <span>Crop marks</span>
+            </label>
+            <label className="op-check">
+              <input
+                type="checkbox"
+                checked={op.cmyk_softproof}
+                onChange={(e) => onChange({ ...op, cmyk_softproof: e.target.checked })}
+              />
+              <span>CMYK soft-proof & prepress output</span>
+            </label>
+          </div>
+        </>
+      )}
+
+      {op.op === "copyright-tag" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Artist</span>
+            <Input
+              value={op.artist ?? ""}
+              placeholder="Photographer / Studio"
+              onChange={(e) => onChange({ ...op, artist: e.target.value })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Copyright</span>
+            <Input
+              value={op.copyright ?? ""}
+              placeholder="Copyright 2026 Studio"
+              onChange={(e) => onChange({ ...op, copyright: e.target.value })}
+            />
+          </label>
+        </div>
       )}
 
       {op.op === "audio-fade" && (

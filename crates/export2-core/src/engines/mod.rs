@@ -8,6 +8,7 @@ pub(crate) mod glb;
 pub(crate) mod lottie;
 pub(crate) mod mesh_pro;
 pub(crate) mod palette;
+pub(crate) mod photo;
 pub(crate) mod psd;
 pub(crate) mod raster;
 pub(crate) mod raster_pro;

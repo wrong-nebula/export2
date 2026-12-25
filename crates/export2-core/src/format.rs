@@ -260,10 +260,22 @@ pub enum Format {
     Scc,
     /// Structured JSON Timed-Text Cues (`.sub.json`).
     SubJson,
+    /// AV1 Image File Format (`.avif`).
+    Avif,
+    /// JPEG XL next-gen image format (`.jxl`).
+    Jxl,
+    /// Adobe Digital Negative Camera RAW (`.dng`).
+    Dng,
+    /// Canon RAW Version 2 (`.cr2`).
+    Cr2,
+    /// Nikon Electronic Format Camera RAW (`.nef`).
+    Nef,
+    /// Sony Alpha RAW (`.arw`).
+    Arw,
 }
 
 impl Format {
-    /// Returns a slice of all 109 core media formats supported by `export2-core`.
+    /// Returns a slice of all 115 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -282,7 +294,8 @@ impl Format {
             Self::Mp3, Self::Ogg, Self::Opus, Self::Mp4, Self::Mov, Self::Mkv, Self::Webm,
             Self::Avi, Self::M4v, Self::ThreeGp, Self::Flv, Self::Ts, Self::Ogv, Self::Y4m,
             Self::Mjpeg, Self::M3u8, Self::Srt, Self::Vtt, Self::Ass, Self::Ssa, Self::Sbv,
-            Self::Sub, Self::Lrc, Self::Ttml, Self::Scc, Self::SubJson,
+            Self::Sub, Self::Lrc, Self::Ttml, Self::Scc, Self::SubJson, Self::Avif, Self::Jxl,
+            Self::Dng, Self::Cr2, Self::Nef, Self::Arw,
         ]
     }
 }
@@ -290,7 +303,10 @@ impl Format {
 const RASTER_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
     Format::Webp,
+    Format::Avif,
+    Format::Jxl,
     Format::Jpeg,
+    Format::Dng,
     Format::Heic,
     Format::Jp2,
     Format::Gif,
@@ -351,6 +367,8 @@ const VECTOR_EXPORT_TARGETS: &[Format] = &[
     Format::Html,
     Format::Png,
     Format::Webp,
+    Format::Avif,
+    Format::Jxl,
     Format::Jpeg,
     Format::Heic,
     Format::Qoi,
@@ -659,6 +677,12 @@ impl Format {
             Self::Ttml => "ttml",
             Self::Scc => "scc",
             Self::SubJson => "sub.json",
+            Self::Avif => "avif",
+            Self::Jxl => "jxl",
+            Self::Dng => "dng",
+            Self::Cr2 => "cr2",
+            Self::Nef => "nef",
+            Self::Arw => "arw",
         }
     }
 
@@ -694,7 +718,13 @@ impl Format {
             | Self::Sgi
             | Self::Ras
             | Self::Heic
-            | Self::Jp2 => MediaKind::Raster,
+            | Self::Jp2
+            | Self::Avif
+            | Self::Jxl
+            | Self::Dng
+            | Self::Cr2
+            | Self::Nef
+            | Self::Arw => MediaKind::Raster,
             Self::Psd
             | Self::Tokens
             | Self::Css
@@ -901,6 +931,12 @@ impl Format {
             Self::Vtt => "text/vtt",
             Self::Ass | Self::Ssa => "text/x-ssa",
             Self::Ttml => "application/ttml+xml",
+            Self::Avif => "image/avif",
+            Self::Jxl => "image/jxl",
+            Self::Dng => "image/x-adobe-dng",
+            Self::Cr2 => "image/x-canon-cr2",
+            Self::Nef => "image/x-nikon-nef",
+            Self::Arw => "image/x-sony-arw",
         }
     }
 
@@ -940,6 +976,12 @@ impl Format {
             | Self::Ras
             | Self::Heic
             | Self::Jp2
+            | Self::Avif
+            | Self::Jxl
+            | Self::Dng
+            | Self::Cr2
+            | Self::Nef
+            | Self::Arw
             | Self::Psd => RASTER_EXPORT_TARGETS,
             Self::Svg | Self::Smil => VECTOR_EXPORT_TARGETS,
             Self::Pdf => &[Self::Pdf],
@@ -1162,6 +1204,9 @@ impl Format {
         }
         if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
             let brand = &bytes[8..12];
+            if matches!(brand, b"avif" | b"avis") {
+                return Some(Self::Avif);
+            }
             if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc") {
                 return Some(Self::Heic);
             }
@@ -1191,6 +1236,16 @@ impl Format {
             if box_size >= 8 && box_size <= bytes.len() {
                 return Some(Self::Mov);
             }
+        }
+        if bytes.len() >= 12
+            && bytes.starts_with(&[
+                0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A,
+            ])
+        {
+            return Some(Self::Jxl);
+        }
+        if bytes.len() >= 12 && bytes[0] == 0xFF && bytes[1] == 0x0A {
+            return Some(Self::Jxl);
         }
         if bytes.len() >= 12
             && bytes.starts_with(&[
@@ -1270,6 +1325,9 @@ impl Format {
             return Some(Self::Icns);
         }
         if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+            if let Some(raw_fmt) = crate::engines::photo::sniff_tiff_raw_variant(bytes) {
+                return Some(raw_fmt);
+            }
             return Some(Self::Tiff);
         }
         if bytes.starts_with(b"%PDF-") {
@@ -1704,6 +1762,12 @@ impl fmt::Display for Format {
             Self::Ttml => "ttml",
             Self::Scc => "scc",
             Self::SubJson => "subjson",
+            Self::Avif => "avif",
+            Self::Jxl => "jxl",
+            Self::Dng => "dng",
+            Self::Cr2 => "cr2",
+            Self::Nef => "nef",
+            Self::Arw => "arw",
         })
     }
 }
@@ -1828,6 +1892,12 @@ impl FromStr for Format {
             "ttml" | "dfxp" => Ok(Self::Ttml),
             "scc" => Ok(Self::Scc),
             "subjson" | "sub.json" | "cues" => Ok(Self::SubJson),
+            "avif" | "avis" => Ok(Self::Avif),
+            "jxl" | "jpegxl" => Ok(Self::Jxl),
+            "dng" => Ok(Self::Dng),
+            "cr2" => Ok(Self::Cr2),
+            "nef" => Ok(Self::Nef),
+            "arw" => Ok(Self::Arw),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

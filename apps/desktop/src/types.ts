@@ -114,7 +114,13 @@ export type Format =
   | "lrc"
   | "ttml"
   | "scc"
-  | "subjson";
+  | "subjson"
+  | "avif"
+  | "jxl"
+  | "dng"
+  | "cr2"
+  | "nef"
+  | "arw";
 
 export type MediaKind =
   | "raster"
@@ -188,6 +194,26 @@ export interface SubtitleInfo {
   preview_cues: SubtitleCuePreview[];
 }
 
+export interface PhotoInfo {
+  make?: string | null;
+  model?: string | null;
+  software?: string | null;
+  date_time?: string | null;
+  orientation?: number | null;
+  iso?: number | null;
+  f_number?: number | null;
+  exposure_time?: string | null;
+  focal_length_mm?: number | null;
+  has_gps: boolean;
+  gps_lat?: number | null;
+  gps_lon?: number | null;
+  copyright?: string | null;
+  artist?: string | null;
+  color_space?: string | null;
+  icc_profile?: string | null;
+  has_xmp: boolean;
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -200,6 +226,7 @@ export interface AssetInspection {
   scene3d: Scene3dInfo | null;
   video?: VideoInfo | null;
   subtitle?: SubtitleInfo | null;
+  photo?: PhotoInfo | null;
   export_targets: Format[];
 }
 
@@ -369,6 +396,26 @@ export type Operation =
   | { op: "sub-clean"; strip_sdh: boolean; fix_overlaps: boolean; strip_formatting: boolean }
   | { op: "sub-wrap"; max_chars: number }
   | { op: "sub-style"; font?: string | null; font_size?: number | null; color?: string | null; outline_color?: string | null }
+  | {
+      op: "raw-develop";
+      exposure_ev: number;
+      temperature: number;
+      tint: number;
+      highlights: number;
+      shadows: number;
+      vibrance: number;
+    }
+  | { op: "auto-orient" }
+  | { op: "strip-gps" }
+  | {
+      op: "print-prep";
+      dpi: number;
+      bleed_mm: number;
+      crop_marks: boolean;
+      cmyk_softproof: boolean;
+      ink_limit_pct: number;
+    }
+  | { op: "copyright-tag"; artist?: string | null; copyright?: string | null }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {

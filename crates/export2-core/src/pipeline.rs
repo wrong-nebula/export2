@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    audio, codegen, font, formats_ext, glb, lottie, mesh_pro, palette, psd, raster, subtitle, svg,
-    video,
+    audio, codegen, font, formats_ext, glb, lottie, mesh_pro, palette, photo, psd, raster,
+    subtitle, svg, video,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -166,7 +166,13 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Sgi
         | Format::Ras
         | Format::Heic
-        | Format::Jp2 => raster::inspect(bytes, format),
+        | Format::Jp2
+        | Format::Avif
+        | Format::Jxl
+        | Format::Dng
+        | Format::Cr2
+        | Format::Nef
+        | Format::Arw => raster::inspect(bytes, format),
         Format::Pdf
         | Format::Eps
         | Format::Ps
@@ -347,7 +353,9 @@ pub fn process_bytes_with_options(
         None
     };
     let before = if let Some(ref img) = cached_raster {
-        raster::inspect_rgba(img, source_format, bytes.len())
+        let mut info = raster::inspect_rgba(img, source_format, bytes.len());
+        info.photo = photo::inspect_photo_metadata(source_format, bytes);
+        info
     } else {
         inspect_bytes(bytes, path_hint)?
     };
@@ -512,15 +520,33 @@ pub fn process_bytes_with_options(
         | Format::Sgi
         | Format::Ras
         | Format::Heic
-        | Format::Jp2 => {
+        | Format::Jp2
+        | Format::Avif
+        | Format::Jxl
+        | Format::Dng
+        | Format::Cr2
+        | Format::Nef
+        | Format::Arw => {
             let mut img = if let Some(img) = cached_raster.take() {
                 img
             } else {
                 raster::decode_rgba(bytes, source_format)?
             };
-            let res = raster::process_rgba(&mut img, source_format, output_format, ops, quality)?;
+            let mut pre_log = Vec::new();
+            if ops.iter().any(|op| matches!(op, Operation::AutoOrient)) {
+                if let Some(ori) = before.photo.as_ref().and_then(|p| p.orientation)
+                    && photo::apply_auto_orient(&mut img, ori)
+                {
+                    pre_log.push(format!("auto-orient (EXIF orientation {ori} -> 1)"));
+                } else {
+                    pre_log.push("auto-orient (already upright)".to_owned());
+                }
+            }
+            let (encoded, mut rlog) =
+                raster::process_rgba(&mut img, source_format, output_format, ops, quality)?;
+            pre_log.append(&mut rlog);
             post_raster = Some(img);
-            res
+            (encoded, pre_log)
         }
         Format::Pdf
         | Format::Eps
@@ -688,7 +714,9 @@ pub fn process_bytes_with_options(
     let after = if can_reuse_post_raster
         && let Some(ref img) = post_raster
     {
-        raster::inspect_rgba(img, output_format, out_bytes.len())
+        let mut info = raster::inspect_rgba(img, output_format, out_bytes.len());
+        info.photo = photo::inspect_photo_metadata(output_format, &out_bytes);
+        info
     } else if exec_ops.is_empty() {
         inspect_bytes_as(output_format, &out_bytes)
             .unwrap_or_else(|_| AssetInspection::new(output_format, out_bytes.len()))
