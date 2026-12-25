@@ -167,3 +167,127 @@ propTest(
     },
   ),
 );
+
+// 6. Crisp pure-Rust raster PNG preview visibly renders typography and rotated watermarks
+propTest(
+  "document PNG/WebP/JPEG previews render real ink and visibly change when watermarked",
+  { maxRuns: 24 },
+  property(
+    gen.constantFrom<Format>("png", "webp", "jpeg"),
+    gen.constantFrom("CONFIDENTIAL", "INTERNAL", "REVIEW COPY"),
+    (target, wmText) => {
+      const sampleRtf = getSampleAssets().find((s) => s.id === "sample-rtf")!;
+      const plain = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: sampleRtf.bytesBase64,
+        fileName: "release-brief.rtf",
+        ops: [],
+        targetFormat: target,
+      });
+      const marked = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: sampleRtf.bytesBase64,
+        fileName: "release-brief.rtf",
+        ops: [{ op: "doc-watermark", text: wmText, opacity: 0.4, angle_deg: 35, color: "#dc2626" }],
+        targetFormat: target,
+      });
+      expect(plain.outputBase64).not.toBe(marked.outputBase64);
+      const diff = callWasm<{ diff: { changed_pixel_pct: number } }>("export2_diff", {
+        beforeBase64: plain.outputBase64,
+        afterBase64: marked.outputBase64,
+        beforeName: `plain.${target}`,
+        afterName: `marked.${target}`,
+      });
+      expect(diff.diff.changed_pixel_pct).toBeGreaterThan(0.05);
+    },
+  ),
+);
+
+// 7. export2_doc_merge combines mixed document formats (Markdown + RTF + DOCX/PDF) into one multi-page PDF
+propTest(
+  "export2_doc_merge merges mixed document formats into a unified multi-page PDF with preview",
+  { maxRuns: 25 },
+  property(
+    gen.constantFrom<Format>("docx", "pptx", "epub", "pdf"),
+    (secondFmt) => {
+      const sampleMd = getSampleAssets().find((s) => s.id === "sample-md")!;
+      const sampleRtf = getSampleAssets().find((s) => s.id === "sample-rtf")!;
+      const secondDoc = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: sampleRtf.bytesBase64,
+        fileName: "release-brief.rtf",
+        ops: [],
+        targetFormat: secondFmt,
+      });
+      const merged = callWasm<{
+        format: Format;
+        outputBase64: string;
+        previewPngBase64: string | null;
+        pageCount: number;
+        wordCount: number;
+        inputCount: number;
+      }>("export2_doc_merge", {
+        items: [
+          { name: "product-handbook.md", bytesBase64: sampleMd.bytesBase64 },
+          { name: `brief.${secondFmt}`, bytesBase64: secondDoc.outputBase64 },
+        ],
+      });
+      expect(merged.format).toBe("pdf");
+      expect(merged.inputCount).toBe(2);
+      expect(merged.pageCount).toBeGreaterThanOrEqual(4);
+      expect(merged.wordCount).toBeGreaterThanOrEqual(20);
+      expect(merged.previewPngBase64?.length ?? 0).toBeGreaterThan(100);
+    },
+  ),
+);
+
+// 8. Non-destructive DocStripMetadata preserves document title on DOCX while clearing author
+propTest(
+  "doc-strip-metadata on DOCX preserves document title while removing author metadata",
+  { maxRuns: 20 },
+  property(gen.constantFrom("Release Brief", "Design Spec", "Launch Memo"), (title) => {
+    const rtf = `{\\rtf1\\ansi{\\info{\\title ${title}}{\\author Private Writer}}{\\b ${title}}\\par Body paragraph text.\\par}`;
+    const docx = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: utf8ToB64(rtf),
+      fileName: "memo.rtf",
+      ops: [],
+      targetFormat: "docx",
+    });
+    const stripped = callWasm<{
+      after: { document?: DocumentInfo | null };
+    }>("export2_process", {
+      bytesBase64: docx.outputBase64,
+      fileName: "memo.docx",
+      ops: [{ op: "doc-strip-metadata" }],
+      targetFormat: "docx",
+    });
+    expect(stripped.after.document?.title).toBe(title);
+    expect(stripped.after.document?.author ?? null).toBeNull();
+  }),
+);
+
+// 9. Document-aware Asset Health Audit skips pixel max_width and auto-fixes author & page limits
+propTest(
+  "export2_check enforces document author/page policies without false max-width errors",
+  { maxRuns: 20 },
+  property(gen.int({ min: 1, max: 2 }), (maxPages) => {
+    const sampleRtf = getSampleAssets().find((s) => s.id === "sample-rtf")!;
+    const report = callWasm<{
+      results: {
+        violations: { code: string }[];
+        fixed: boolean;
+      }[];
+    }>("export2_check", {
+      items: [{ name: "release-brief.rtf", bytesBase64: sampleRtf.bytesBase64 }],
+      policy: {
+        max_width: 100,
+        max_height: 100,
+        forbid_hidden_layers: false,
+        forbid_animations: false,
+        max_pages: maxPages,
+        forbid_author_metadata: true,
+      },
+      fix: true,
+    });
+    expect(report.results.length).toBe(1);
+    expect(report.results[0].fixed).toBe(true);
+    expect(report.results[0].violations.length).toBe(0);
+  }),
+);

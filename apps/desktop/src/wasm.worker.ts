@@ -32,6 +32,7 @@ interface Export2WasmExports extends WebAssembly.Exports {
   export2_bundle_zip(ptr: number, len: number): void;
   export2_compile_nl(ptr: number, len: number): void;
   export2_explode(ptr: number, len: number): void;
+  export2_doc_merge(ptr: number, len: number): void;
 }
 
 type JsonFnName =
@@ -45,7 +46,8 @@ type JsonFnName =
   | "export2_check"
   | "export2_bundle_zip"
   | "export2_compile_nl"
-  | "export2_explode";
+  | "export2_explode"
+  | "export2_doc_merge";
 
 type WorkerRequest =
   | { id: number; kind: "json"; fnName: JsonFnName; payload: unknown }

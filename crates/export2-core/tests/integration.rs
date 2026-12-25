@@ -2232,6 +2232,31 @@ fn wave9_documents_pdf_ooxml_epub_markdown_rtf() {
     let merged_info = inspect_bytes(&merged, None).expect("inspect merged pdf");
     assert_eq!(merged_info.document.as_ref().expect("doc").page_count, 2);
 
+    // Mixed-format merge_documents_to_pdf (Markdown + RTF -> unified multi-page PDF)
+    let rtf = br"{\rtf1\ansi{\info{\title Release Notes}{\author Studio Team}}{\b Release Notes}\par Pure-Rust publishing.\par}";
+    let mixed_merged = export2_core::merge_documents_to_pdf(&[
+        (md, Some(Path::new("guide.md"))),
+        (rtf, Some(Path::new("notes.rtf"))),
+    ])
+    .expect("merge mixed docs");
+    let mixed_info = inspect_bytes(&mixed_merged, None).expect("inspect mixed merged pdf");
+    assert!(mixed_info.document.as_ref().expect("doc").page_count >= 3);
+
+    // Non-destructive DocStripMetadata on DOCX preserves title while removing author
+    let docx_with_meta = process_bytes(rtf, Some(Path::new("notes.rtf")), &[], Some(Format::Docx), None)
+        .expect("rtf -> docx");
+    let docx_stripped = process_bytes(
+        &docx_with_meta.bytes,
+        Some(Path::new("notes.docx")),
+        &[Operation::DocStripMetadata],
+        Some(Format::Docx),
+        None,
+    )
+    .expect("strip docx meta");
+    let stripped_doc = docx_stripped.after.document.as_ref().expect("docx doc info");
+    assert_eq!(stripped_doc.title.as_deref(), Some("Release Notes"));
+    assert!(stripped_doc.author.is_none());
+
     // Explode PPTX -> ZIP with content.md + slide_01.md + slide_02.md
     let pptx = process_bytes(md, Some(Path::new("deck.md")), &[], Some(Format::Pptx), None)
         .expect("md -> pptx");

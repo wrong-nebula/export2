@@ -552,6 +552,8 @@ export interface AssetPolicy {
   forbid_hidden_layers: boolean;
   forbid_animations: boolean;
   max_triangles?: number | null;
+  max_pages?: number | null;
+  forbid_author_metadata?: boolean;
 }
 
 export interface PolicyViolation {

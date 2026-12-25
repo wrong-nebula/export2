@@ -39,6 +39,12 @@ pub struct AssetPolicy {
     /// Maximum allowed 3D triangle count.
     #[serde(default)]
     pub max_triangles: Option<usize>,
+    /// Maximum allowed document page/slide/chapter count.
+    #[serde(default)]
+    pub max_pages: Option<usize>,
+    /// Flag documents that still contain author/creator metadata.
+    #[serde(default)]
+    pub forbid_author_metadata: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -231,6 +237,7 @@ fn check_single_file(path: &Path, policy: &AssetPolicy, fix: bool) -> Option<Che
     })
 }
 
+#[allow(clippy::too_many_lines)]
 fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyViolation> {
     let mut out = Vec::new();
     if let Some(max_b) = policy.max_bytes
@@ -248,10 +255,15 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                     | Format::Webp
                     | Format::Gif
                     | Format::Glb
+                    | Format::Pdf
+                    | Format::Docx
+                    | Format::Pptx
+                    | Format::Epub
             ),
         });
     }
-    if let Some(max_w) = policy.max_width
+    if info.kind != crate::format::MediaKind::Document
+        && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
         && w > max_w
     {
@@ -261,7 +273,8 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
-    if let Some(max_h) = policy.max_height
+    if info.kind != crate::format::MediaKind::Document
+        && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
         && h > max_h
     {
@@ -311,6 +324,26 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: false,
         });
     }
+    if let Some(max_p) = policy.max_pages
+        && let Some(doc) = &info.document
+        && doc.page_count > max_p
+    {
+        out.push(PolicyViolation {
+            code: "max-pages".to_owned(),
+            message: format!("page count {} exceeds budget {max_p}", doc.page_count),
+            fixable: true,
+        });
+    }
+    if policy.forbid_author_metadata
+        && let Some(doc) = &info.document
+        && doc.author.as_deref().is_some_and(|a| !a.trim().is_empty())
+    {
+        out.push(PolicyViolation {
+            code: "author-metadata".to_owned(),
+            message: "document contains author/creator metadata".to_owned(),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -337,10 +370,30 @@ fn build_fix_ops(
             mode: ResizeMode::Fit,
         });
     }
+    if has("max-pages")
+        && let Some(max_p) = policy.max_pages
+    {
+        ops.push(Operation::DocPageRange {
+            start: 1,
+            end: Some(max_p.max(1)),
+        });
+    }
+    if has("author-metadata") {
+        ops.push(Operation::DocStripMetadata);
+    }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {
             ops.push(Operation::StripMetadata);
             ops.push(Operation::Optimize);
+        } else if matches!(
+            info.format,
+            Format::Pdf | Format::Docx | Format::Pptx | Format::Epub
+        ) {
+            ops.push(Operation::DocStripMetadata);
+            ops.push(Operation::DocCompressImages {
+                max_width: 1280,
+                quality: 74,
+            });
         } else if info.format.is_raster()
             && let Some(max_b) = policy.max_bytes
         {
