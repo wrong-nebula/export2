@@ -177,9 +177,45 @@ export function VideoStudioPreview({
   const outPct = (clampedOut / effectiveDuration) * 100;
   const headPct = (Math.min(currentTime, effectiveDuration) / effectiveDuration) * 100;
 
+  const seekFromPointer = (clientX: number, rect: DOMRect) => {
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const next = ratio * effectiveDuration;
+    setCurrentTime(next);
+    if (videoRef.current) videoRef.current.currentTime = next;
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLButtonElement
+    ) {
+      return;
+    }
+    if (e.code === "Space") {
+      e.preventDefault();
+      togglePlay();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      stepFrame(-1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      stepFrame(1);
+    } else if (e.key.toLowerCase() === "i") {
+      e.preventDefault();
+      setInPt(Math.min(currentTime, clampedOut - 0.05));
+    } else if (e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      setOutPt(Math.max(currentTime, clampedIn + 0.05));
+    }
+  };
+
   return (
     <div
       className="video-studio-card"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      aria-label={`Video studio preview for ${fileName}`}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -188,6 +224,7 @@ export function VideoStudioPreview({
         borderRadius: 10,
         border: "1px solid var(--border)",
         background: "var(--surface)",
+        outline: "none",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
@@ -270,16 +307,32 @@ export function VideoStudioPreview({
         )}
       </div>
 
-      {/* Interactive Dual-Handle In / Out Trim Scrubber */}
+      {/* Interactive Click-to-Scrub Timeline + Dual-Handle In / Out Trim Scrubber */}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <div
+          role="slider"
+          aria-label="Video playhead timeline"
+          aria-valuemin={0}
+          aria-valuemax={Number(effectiveDuration.toFixed(2))}
+          aria-valuenow={Number(currentTime.toFixed(2))}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            seekFromPointer(e.clientX, e.currentTarget.getBoundingClientRect());
+          }}
+          onPointerMove={(e) => {
+            if (e.buttons === 1) {
+              seekFromPointer(e.clientX, e.currentTarget.getBoundingClientRect());
+            }
+          }}
           style={{
             position: "relative",
-            height: 22,
+            height: 24,
             borderRadius: 6,
             background: "var(--surface-raised)",
             border: "1px solid var(--border)",
             overflow: "hidden",
+            cursor: "ew-resize",
+            touchAction: "none",
           }}
         >
           <div
@@ -289,9 +342,10 @@ export function VideoStudioPreview({
               width: `${Math.max(1, outPct - inPct)}%`,
               top: 0,
               bottom: 0,
-              background: "color-mix(in srgb, var(--accent) 26%, transparent)",
+              background: "color-mix(in srgb, var(--accent) 24%, transparent)",
               borderLeft: "2px solid var(--accent)",
               borderRight: "2px solid var(--accent)",
+              pointerEvents: "none",
             }}
           />
           <div
@@ -302,6 +356,7 @@ export function VideoStudioPreview({
               bottom: 0,
               width: 2,
               background: "var(--ink)",
+              pointerEvents: "none",
             }}
           />
         </div>
@@ -393,6 +448,10 @@ export function VideoStudioPreview({
       {localError && (
         <div style={{ fontSize: 11.5, color: "var(--danger)" }}>{localError}</div>
       )}
+      <div style={{ fontSize: 10.5, color: "var(--ink-muted)", display: "flex", justifyContent: "space-between", gap: 8 }}>
+        <span>Click or drag timeline to scrub</span>
+        <span className="num">Space play · ←/→ frame · I/O set trim</span>
+      </div>
     </div>
   );
 }

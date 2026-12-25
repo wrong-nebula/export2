@@ -1156,7 +1156,9 @@ export function buildCliCommand(
     subjson: "sub.json",
   };
   const ext = extMap[targetFormat] ?? targetFormat;
-  const parts = [`export2 convert ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
+  const hasVideoOp = ops.some((o) => o.op.startsWith("video-"));
+  const subcmd = hasVideoOp ? "video" : "convert";
+  const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
     switch (op.op) {
@@ -1250,6 +1252,72 @@ export function buildCliCommand(
         parts.push("--center-3d");
         if (op.ground_y) parts.push("--ground-y");
         if (op.normalize_unit) parts.push("--normalize-3d");
+        break;
+      case "video-preset":
+        parts.push(`--preset ${op.preset}`);
+        break;
+      case "video-codec":
+        parts.push(`--codec ${op.codec}`);
+        break;
+      case "video-trim":
+        if (op.start_secs > 0) parts.push(`--start ${op.start_secs}`);
+        if (op.end_secs != null) parts.push(`--end ${op.end_secs}`);
+        else if (op.duration_secs != null) parts.push(`--duration ${op.duration_secs}`);
+        break;
+      case "video-fps":
+        parts.push(`--fps ${op.fps}`);
+        break;
+      case "video-speed":
+        parts.push(`--speed ${op.factor}`);
+        break;
+      case "video-mute":
+        parts.push("--mute");
+        break;
+      case "video-faststart":
+        parts.push("--faststart");
+        break;
+      case "video-deinterlace":
+        parts.push("--deinterlace");
+        break;
+      case "video-autocrop":
+        parts.push("--autocrop");
+        break;
+      case "video-hdr-to-sdr":
+        parts.push(`--hdr-to-sdr ${op.mode}`);
+        break;
+      case "video-encode-opts":
+        if (op.ten_bit) parts.push("--ten-bit");
+        if (op.two_pass) parts.push("--two-pass");
+        if (op.hwaccel_decode) parts.push("--hwaccel");
+        if (op.vsync_cfr) parts.push("--cfr");
+        if (op.lossless_copy) parts.push("--lossless");
+        if (op.gop != null) parts.push(`--gop ${op.gop}`);
+        break;
+      case "video-rotate":
+        if (op.degrees) parts.push(`--rotate ${op.degrees}`);
+        if (op.flip_h) parts.push("--flip-h");
+        if (op.flip_v) parts.push("--flip-v");
+        break;
+      case "video-crop":
+        parts.push(`--crop ${op.width}x${op.height}+${op.x}+${op.y}`);
+        break;
+      case "video-fade":
+        if (op.fade_in_secs > 0) parts.push(`--fade-in ${op.fade_in_secs}`);
+        if (op.fade_out_secs > 0) parts.push(`--fade-out ${op.fade_out_secs}`);
+        break;
+      case "video-cleanup":
+        if (op.denoise > 0) parts.push(`--denoise ${op.denoise}`);
+        if (op.sharpen > 0) parts.push(`--sharpen ${op.sharpen}`);
+        if (op.stabilize) parts.push("--stabilize");
+        break;
+      case "video-reverse":
+        parts.push(op.boomerang ? "--boomerang" : "--reverse");
+        break;
+      case "video-loudnorm":
+        parts.push(`--loudnorm --target-lufs ${op.target_lufs}`);
+        break;
+      case "video-trim-silence":
+        parts.push(`--trim-silence --silence-db ${op.noise_db}`);
         break;
       case "optimize":
         parts.push("--optimize");

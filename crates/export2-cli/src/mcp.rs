@@ -12,7 +12,7 @@ use export2_core::{
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
     measure_video_quality, pack_atlas, probe_video_accel, process_file_with_options_and_progress,
-    run_recipe, split_video_segments, transcode_video_chunked,
+    run_recipe_with_options, split_video_segments, transcode_video_chunked,
 };
 use serde_json::{Value, json};
 
@@ -276,7 +276,9 @@ fn tool_batch_convert(args: &Value) -> Result<Value, String> {
     } else {
         ExecutionMode::Apply
     };
-    let report = run_recipe(&recipe, &input, &output_dir, mode).map_err(|e| e.to_string())?;
+    let options = parse_process_options(args);
+    let report =
+        run_recipe_with_options(&recipe, &input, &output_dir, mode, options).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
 }
 
@@ -301,8 +303,33 @@ fn tool_run_recipe(args: &Value) -> Result<Value, String> {
     } else {
         ExecutionMode::Apply
     };
-    let report = run_recipe(&recipe, &input, &output_dir, mode).map_err(|e| e.to_string())?;
+    let options = parse_process_options(args);
+    let report =
+        run_recipe_with_options(&recipe, &input, &output_dir, mode, options).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
+}
+
+fn parse_process_options(args: &Value) -> ProcessOptions {
+    ProcessOptions {
+        allow_exec: false,
+        max_jobs: args
+            .get("jobs")
+            .and_then(Value::as_u64)
+            .map(|n| n.clamp(1, 64) as usize),
+        skip_existing: args
+            .get("skip_existing")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        atomic_write: args
+            .get("atomic_write")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        timeout_secs: args.get("timeout_secs").and_then(Value::as_u64),
+        video_threads: args
+            .get("threads")
+            .and_then(Value::as_u64)
+            .map(|t| t.clamp(1, 64) as u32),
+    }
 }
 
 fn tool_check_assets(args: &Value) -> Result<Value, String> {
@@ -506,25 +533,7 @@ fn tool_video_chunked_transcode(args: &Value) -> Result<Value, String> {
 }
 
 fn tool_list_formats() -> Value {
-    let all = [
-        Format::Png,
-        Format::Jpeg,
-        Format::Webp,
-        Format::Gif,
-        Format::Ico,
-        Format::Icns,
-        Format::Psd,
-        Format::Svg,
-        Format::Lottie,
-        Format::Glb,
-        Format::Gltf,
-        Format::Obj,
-        Format::Stl,
-        Format::Tiff,
-        Format::Tga,
-        Format::Pdf,
-    ];
-    let formats: Vec<Value> = all
+    let formats: Vec<Value> = Format::all()
         .iter()
         .map(|f| {
             json!({
@@ -537,6 +546,7 @@ fn tool_list_formats() -> Value {
         })
         .collect();
     json!({
+        "count": formats.len(),
         "formats": formats,
         "operations": [
             "strip-layers",
@@ -554,13 +564,58 @@ fn tool_list_formats() -> Value {
             "duotone",
             "aspect-frame",
             "stamp",
+            "qr-stamp",
             "lut-3d",
+            "tonemap",
+            "normal-map",
+            "channel-pack",
+            "tile-seamless",
+            "dither",
+            "pixelate",
+            "halftone",
             "target-size",
             "strip-animations",
             "strip-metadata",
             "scale-3d",
             "center-3d",
             "decimate-3d",
+            "audio-normalize",
+            "audio-trim",
+            "audio-fade",
+            "audio-gain",
+            "audio-reverse",
+            "audio-mono",
+            "audio-speed",
+            "video-preset",
+            "video-codec",
+            "video-trim",
+            "video-fps",
+            "video-speed",
+            "video-mute",
+            "video-faststart",
+            "video-deinterlace",
+            "video-autocrop",
+            "video-extract-frame",
+            "video-contact-sheet",
+            "video-burn-subtitles",
+            "video-tracks",
+            "video-mux-subtitle",
+            "video-hdr-to-sdr",
+            "video-encode-opts",
+            "video-rotate",
+            "video-crop",
+            "video-fade",
+            "video-cleanup",
+            "video-reverse",
+            "video-replace-audio",
+            "video-overlay",
+            "video-loudnorm",
+            "video-trim-silence",
+            "sub-shift",
+            "sub-speed",
+            "sub-clean",
+            "sub-wrap",
+            "sub-style",
             "optimize",
             "exec"
         ]

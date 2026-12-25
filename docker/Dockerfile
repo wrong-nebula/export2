@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Slim headless CPU image for Export² CLI, batch workers, MCP, and `export2 serve`.
 
-FROM rust:1.88-slim-bookworm AS builder
+FROM rust:slim-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
