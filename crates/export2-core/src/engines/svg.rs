@@ -85,6 +85,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         document: None,
         data: None,
         localization: None,
+        geo: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -468,6 +469,12 @@ fn apply_single_svg_op(
         | Operation::LocFillMissing { .. }
         | Operation::LocNormalizePlaceholders { .. }
         | Operation::LocRedactSecrets
+        | Operation::GeoSimplify { .. }
+        | Operation::GeoRoundPrecision { .. }
+        | Operation::GeoClipBbox { .. }
+        | Operation::GeoRewind
+        | Operation::GeoFilter { .. }
+        | Operation::GeoStripProperties { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

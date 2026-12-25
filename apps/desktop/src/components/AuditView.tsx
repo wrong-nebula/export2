@@ -34,6 +34,9 @@ export function AuditView({
   const [forbidMissingLoc, setForbidMissingLoc] = useState<boolean>(true);
   const [forbidPlaceholderErr, setForbidPlaceholderErr] = useState<boolean>(true);
   const [forbidSecrets, setForbidSecrets] = useState<boolean>(true);
+  const [maxVertices, setMaxVertices] = useState<string>("");
+  const [maxCoordDecimals, setMaxCoordDecimals] = useState<string>("");
+  const [forbidInvalidCoords, setForbidInvalidCoords] = useState<boolean>(true);
 
   const [busy, setBusy] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -60,6 +63,9 @@ export function AuditView({
       forbid_missing_translations: forbidMissingLoc,
       forbid_placeholder_mismatches: forbidPlaceholderErr,
       forbid_secrets: forbidSecrets,
+      max_vertices: Number(maxVertices) > 0 ? Number(maxVertices) : null,
+      forbid_invalid_coords: forbidInvalidCoords,
+      max_coord_decimals: Number(maxCoordDecimals) > 0 ? Number(maxCoordDecimals) : null,
     }),
     [
       maxKb,
@@ -75,6 +81,9 @@ export function AuditView({
       forbidMissingLoc,
       forbidPlaceholderErr,
       forbidSecrets,
+      maxVertices,
+      forbidInvalidCoords,
+      maxCoordDecimals,
     ],
   );
 
@@ -251,6 +260,26 @@ export function AuditView({
               onChange={(e) => setMaxRows(e.target.value)}
             />
           </label>
+          <label className="op-mini-field">
+            <span>Max Geo Vertices</span>
+            <Input
+              type="number"
+              numeric
+              value={maxVertices}
+              placeholder="No limit"
+              onChange={(e) => setMaxVertices(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Geo Decimals</span>
+            <Input
+              type="number"
+              numeric
+              value={maxCoordDecimals}
+              placeholder="e.g. 6"
+              onChange={(e) => setMaxCoordDecimals(e.target.value)}
+            />
+          </label>
         </div>
 
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap", paddingTop: 2 }}>
@@ -309,6 +338,14 @@ export function AuditView({
               onChange={(e) => setForbidPlaceholderErr(e.target.checked)}
             />
             Forbid placeholder mismatches
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidInvalidCoords}
+              onChange={(e) => setForbidInvalidCoords(e.target.checked)}
+            />
+            Forbid invalid WGS84 coords / open rings
           </label>
         </div>
       </div>

@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Geospatial & GIS"
     | "Localization & Config"
     | "Data & Spreadsheets"
     | "Documents & Office"
@@ -37,6 +38,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Geospatial, GIS, GPS Tracks & Cartography (9)
+  { format: "geojson", ext: ".geojson", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "RFC 7946 GeoJSON full read/write, RDP simplify, bbox clip, rewind, Mercator SVG/PNG map & CSV/XLSX bridge", sampleId: "sample-geojson" },
+  { format: "geojsonl", ext: ".geojsonl", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "RFC 8142 Newline-Delimited GeoJSON feature stream for Tippecanoe, QGIS & streaming GIS", sampleId: "sample-geojson" },
+  { format: "kml", ext: ".kml", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "OGC Google Earth KML 2.2 Placemarks, ExtendedData, LineStrings & Polygons <-> GeoJSON/GPX/SVG", sampleId: "sample-geojson" },
+  { format: "kmz", ext: ".kmz", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "Compressed Google Earth KMZ ZIP container (doc.kml) inspect, merge & cross-convert", sampleId: "sample-geojson" },
+  { format: "gpx", ext: ".gpx", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "GPS Exchange Format 1.1 tracks, routes, waypoints, elevation & timestamps (Strava/Garmin/Apple Watch)", sampleId: "sample-gpx" },
+  { format: "topojson", ext: ".topojson", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "Quantized delta-encoded shared-arc TopoJSON v1 topology decoder & encoder", sampleId: "sample-geojson" },
+  { format: "wkt", ext: ".wkt", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "OGC Simple Features Well-Known Text & PostGIS EWKT (SRID=4326) geometry interchange", sampleId: "sample-geojson" },
+  { format: "polyline", ext: ".polyline", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "Google / Mapbox / Strava Encoded Polyline5 (1e5 precision) route decoder & encoder", sampleId: "sample-gpx" },
+  { format: "shp", ext: ".shp", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "ESRI Binary Shapefile geometry (Point/PolyLine/Polygon/MultiPoint + Z) pure-Rust codec", sampleId: "sample-geojson" },
+
   // Localization, Config, Calendar & Contacts (11)
   { format: "xcstrings", ext: ".xcstrings", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Apple Xcode String Catalog JSON multi-locale inspect, placeholder audit, merge & cross-export", sampleId: "sample-xcstrings" },
   { format: "strings", ext: ".strings", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Apple iOS/macOS Localizable.strings <-> xcstrings, Android XML, Flutter ARB, PO & XLSX", sampleId: "sample-xcstrings" },
@@ -174,7 +186,6 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
   { format: "ai", ext: ".ai", category: "Vector & Code", io: "Read / Write", engine: "Clipen WASM", summary: "Adobe Illustrator vector import & export", sampleId: "sample-svg" },
   { format: "dxf", ext: ".dxf", category: "Vector & Code", io: "Write Only", engine: "Clipen WASM", summary: "AutoCAD 2D DXF polylines for laser & CNC", sampleId: "sample-svg" },
   { format: "hpgl", ext: ".hpgl", category: "Vector & Code", io: "Write Only", engine: "export2-wasm", summary: "HP-GL/2 pen plotter toolpaths for AxiDraw & vinyl cutters", sampleId: "sample-svg" },
-  { format: "geojson", ext: ".geojson", category: "Vector & Code", io: "Write Only", engine: "export2-wasm", summary: "RFC 7946 GeoJSON FeatureCollection from SVG or 3D", sampleId: "sample-svg" },
   { format: "tsx", ext: ".tsx", category: "Vector & Code", io: "Write Only", engine: "export2-wasm", summary: "Typed React SVGProps<SVGSVGElement> icon component", sampleId: "sample-svg" },
   { format: "vue", ext: ".vue", category: "Vector & Code", io: "Write Only", engine: "export2-wasm", summary: "Typed Vue 3 <script setup lang=\"ts\"> icon component", sampleId: "sample-svg" },
   { format: "svelte", ext: ".svelte", category: "Vector & Code", io: "Write Only", engine: "export2-wasm", summary: "Typed Svelte 5 $props() icon component", sampleId: "sample-svg" },
@@ -219,6 +230,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Geospatial & GIS",
   "Localization & Config",
   "Data & Spreadsheets",
   "Documents & Office",

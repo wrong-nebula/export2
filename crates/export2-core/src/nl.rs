@@ -586,6 +586,29 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             style: style.to_owned(),
         });
     }
+    // Geospatial & GPS operations
+    if lower.contains("simplify") {
+        let tol = extract_number_with_suffix(&lower, "m").map_or(15.0, f64::from);
+        ops.push(Operation::GeoSimplify { tolerance_m: tol });
+    }
+    if lower.contains("round coord") || lower.contains("round precision") || lower.contains("decimals") {
+        let decimals = if lower.contains("4 decimal") {
+            4
+        } else if lower.contains("5 decimal") {
+            5
+        } else if lower.contains("7 decimal") {
+            7
+        } else {
+            6
+        };
+        ops.push(Operation::GeoRoundPrecision { decimals });
+    }
+    if lower.contains("rewind") || lower.contains("right-hand") || lower.contains("close ring") {
+        ops.push(Operation::GeoRewind);
+    }
+    if lower.contains("strip properties") || lower.contains("drop properties") {
+        ops.push(Operation::GeoStripProperties { keep_keys: None });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -796,7 +819,18 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("vcard", Format::Vcf),
         ("vcf", Format::Vcf),
         ("xcode", Format::Xcassets),
+        ("geojsonl", Format::GeojsonSeq),
+        ("geojsonseq", Format::GeojsonSeq),
         ("geojson", Format::Geojson),
+        ("topojson", Format::Topojson),
+        ("kml", Format::Kml),
+        ("kmz", Format::Kmz),
+        ("gpx", Format::Gpx),
+        ("wkt", Format::Wkt),
+        ("ewkt", Format::Wkt),
+        ("polyline", Format::Polyline),
+        ("shapefile", Format::Shp),
+        ("shp", Format::Shp),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

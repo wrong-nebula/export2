@@ -43,6 +43,9 @@ pub struct AssetInspection {
     /// Localization, app config, calendar, or contacts catalog summary (XCSTRINGS, STRINGS, Android XML, ARB, PO, XLIFF, PROPERTIES, INI, ENV, ICS, VCF).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub localization: Option<LocalizationInfo>,
+    /// Geospatial vector, GPS track, and cartography metadata (`GeoJSON`, `GeoJSONSeq`, KML, KMZ, GPX, `TopoJSON`, WKT, Polyline, Shapefile).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geo: Option<GeoInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -67,6 +70,7 @@ impl AssetInspection {
             document: None,
             data: None,
             localization: None,
+            geo: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -341,4 +345,56 @@ pub struct LocalizationInfo {
     /// Up to 12 leading entries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_entries: Vec<CatalogPreviewRow>,
+}
+
+/// Preview record for a single geospatial feature inside a map or GPS track.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeoFeaturePreview {
+    /// Feature label or fallback index name.
+    pub name: String,
+    /// Simple Feature geometry type (`Point`, `LineString`, `Polygon`, etc.).
+    pub geometry_type: String,
+    /// Total coordinate vertices in this feature.
+    pub vertex_count: usize,
+    /// Geodesic length or perimeter in kilometers.
+    pub length_km: f64,
+    /// Compact coordinate anchor summary.
+    pub summary: String,
+}
+
+/// Structural and geodesy summary for geospatial datasets (`GeoJSON`, KML, KMZ, GPX, `TopoJSON`, WKT, Polyline, Shapefile).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeoInfo {
+    /// Total number of geographic features.
+    pub feature_count: usize,
+    /// Total coordinate vertices across all features.
+    pub vertex_count: usize,
+    /// Distinct geometry types present (`Point`, `LineString`, `Polygon`, etc.).
+    #[serde(default)]
+    pub geometry_types: Vec<String>,
+    /// Bounding box `[min_lon, min_lat, max_lon, max_lat]` in WGS84 degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox: Option<[f64; 4]>,
+    /// Whether any coordinate carries 3D elevation/altitude values.
+    pub has_elevation: bool,
+    /// Minimum elevation in meters when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_elevation_m: Option<f64>,
+    /// Maximum elevation in meters when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_elevation_m: Option<f64>,
+    /// Total geodesic line/track/perimeter length in kilometers (Haversine WGS84).
+    pub total_length_km: f64,
+    /// Total polygon surface area in square kilometers.
+    pub total_area_km2: f64,
+    /// Count of out-of-range WGS84 coordinates, non-finite values, or unclosed polygon rings.
+    pub invalid_coord_count: usize,
+    /// Maximum fractional decimal precision detected in coordinates.
+    pub max_precision_decimals: usize,
+    /// Discovered attribute/property keys across features.
+    #[serde(default)]
+    pub property_keys: Vec<String>,
+    /// Up to 12 leading features for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_features: Vec<GeoFeaturePreview>,
 }

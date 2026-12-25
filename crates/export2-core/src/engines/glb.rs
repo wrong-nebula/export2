@@ -88,6 +88,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         document: None,
         data: None,
         localization: None,
+        geo: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -461,6 +462,12 @@ fn apply_3d_op(
         | Operation::LocFillMissing { .. }
         | Operation::LocNormalizePlaceholders { .. }
         | Operation::LocRedactSecrets
+        | Operation::GeoSimplify { .. }
+        | Operation::GeoRoundPrecision { .. }
+        | Operation::GeoClipBbox { .. }
+        | Operation::GeoRewind
+        | Operation::GeoFilter { .. }
+        | Operation::GeoStripProperties { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1127,6 +1134,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         document: None,
         data: None,
         localization: None,
+        geo: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1159,6 +1167,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         document: None,
         data: None,
         localization: None,
+        geo: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

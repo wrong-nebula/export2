@@ -9,6 +9,7 @@ import {
   wasmDiff,
   wasmDocMerge,
   wasmExplodeAsset,
+  wasmGeoMerge,
   wasmInspect,
   wasmLocMerge,
   wasmPackAtlas,
@@ -93,7 +94,7 @@ export interface PickedFolderResult {
 }
 
 const SUPPORTED_EXT_RX =
-  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|xcstrings|strings|arb|po|pot|xliff|xlf|properties|ini|cfg|env|ics|vcf|vcard|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
+  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|xcstrings|strings|arb|po|pot|xliff|xlf|properties|ini|cfg|env|ics|vcf|vcard|geojson|geojsonl|geojsons|kml|kmz|gpx|topojson|wkt|ewkt|polyline|shp|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
 
 const FORMAT_MIME: Record<Format, string> = {
   png: "image/png",
@@ -243,6 +244,14 @@ const FORMAT_MIME: Record<Format, string> = {
   env: "text/plain",
   ics: "text/calendar",
   vcf: "text/vcard",
+  geojsonl: "application/geo+json-seq",
+  kml: "application/vnd.google-earth.kml+xml",
+  kmz: "application/vnd.google-earth.kmz",
+  gpx: "application/gpx+xml",
+  topojson: "application/json",
+  wkt: "text/plain",
+  polyline: "text/plain",
+  shp: "application/octet-stream",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -321,6 +330,14 @@ function enrichExportTargets(info: AssetInspection): AssetInspection {
     for (const f of [
       "csv", "tsv", "xlsx", "jsondata", "jsonl", "yaml", "toml", "xmldata", "sql",
       "markdown", "html", "pdf", "svg", "png", "webp", "jpeg", "ascii", "plist", "datauri",
+    ] as Format[]) {
+      existing.add(f);
+    }
+  } else if (info.kind === "geo") {
+    for (const f of [
+      "geojson", "geojsonl", "kml", "kmz", "gpx", "topojson", "wkt", "polyline", "shp",
+      "svg", "png", "webp", "jpeg", "html", "markdown", "pdf", "csv", "tsv", "xlsx",
+      "jsondata", "jsonl", "yaml", "toml", "xmldata", "sql", "ascii", "plist", "datauri",
     ] as Format[]) {
       existing.add(f);
     }
@@ -837,6 +854,12 @@ export async function previewPipeline(params: {
         "env",
         "ics",
         "vcf",
+        "geojsonl",
+        "kml",
+        "gpx",
+        "topojson",
+        "wkt",
+        "polyline",
       ]);
       const snippet = textFormats.has(w.outputFormat)
         ? new TextDecoder().decode(base64ToUint8Array(w.outputBase64)).slice(0, 1800)
@@ -1249,6 +1272,36 @@ export async function combineMergeLocales(params: {
   };
 }
 
+export async function combineMergeGeo(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  featureCount: number;
+  vertexCount: number;
+  totalLengthKm: number;
+  totalAreaKm2: number;
+}> {
+  const res = await wasmGeoMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    featureCount: res.featureCount,
+    vertexCount: res.vertexCount,
+    totalLengthKm: res.totalLengthKm,
+    totalAreaKm2: res.totalAreaKm2,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1331,11 +1384,14 @@ export function buildCliCommand(
     !hasVideoOp && !hasDocOp && ops.some((o) => o.op.startsWith("data-"));
   const hasLocOp =
     !hasVideoOp && !hasDocOp && !hasDataOp && ops.some((o) => o.op.startsWith("loc-"));
+  const hasGeoOp =
+    !hasVideoOp && !hasDocOp && !hasDataOp && !hasLocOp && ops.some((o) => o.op.startsWith("geo-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
     !hasDataOp &&
     !hasLocOp &&
+    !hasGeoOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1352,12 +1408,46 @@ export function buildCliCommand(
         ? "data"
         : hasLocOp
           ? "loc"
-          : hasPhotoOp
-            ? "photo"
-            : "convert";
+          : hasGeoOp
+            ? "geo"
+            : hasPhotoOp
+              ? "photo"
+              : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
+    if (hasGeoOp) {
+      switch (op.op) {
+        case "geo-simplify":
+          parts.push(`--simplify-m ${op.tolerance_m}`);
+          break;
+        case "geo-round-precision":
+          parts.push(`--decimals ${op.decimals}`);
+          break;
+        case "geo-clip-bbox":
+          parts.push(
+            `--clip-bbox ${shellQuote(`${op.min_lon},${op.min_lat},${op.max_lon},${op.max_lat}`)}`,
+          );
+          break;
+        case "geo-rewind":
+          parts.push("--rewind");
+          break;
+        case "geo-filter":
+          if (op.geometry_type) parts.push(`--geometry-type ${shellQuote(op.geometry_type)}`);
+          if (op.property_key) parts.push(`--property-key ${shellQuote(op.property_key)}`);
+          if (op.property_value) parts.push(`--property-value ${shellQuote(op.property_value)}`);
+          break;
+        case "geo-strip-properties":
+          parts.push(
+            `--keep-properties ${shellQuote(op.keep_keys && op.keep_keys.length > 0 ? op.keep_keys.join(",") : "")}`,
+          );
+          break;
+        case "strip-metadata":
+          parts.push("--strip-metadata");
+          break;
+      }
+      continue;
+    }
     if (hasLocOp) {
       // Emit strictly flags accepted by `export2 loc` (crates/export2-cli/src/main.rs :: LocArgs)
       switch (op.op) {
@@ -1986,6 +2076,23 @@ export function buildYamlRecipe(
         if (op.fallback) lines.push(`        fallback: ${yamlScalar(op.fallback)}`);
       } else if (op.op === "loc-normalize-placeholders") {
         lines.push(`        style: ${yamlScalar(op.style)}`);
+      } else if (op.op === "geo-simplify") {
+        lines.push(`        tolerance_m: ${op.tolerance_m}`);
+      } else if (op.op === "geo-round-precision") {
+        lines.push(`        decimals: ${op.decimals}`);
+      } else if (op.op === "geo-clip-bbox") {
+        lines.push(`        min_lon: ${op.min_lon}`);
+        lines.push(`        min_lat: ${op.min_lat}`);
+        lines.push(`        max_lon: ${op.max_lon}`);
+        lines.push(`        max_lat: ${op.max_lat}`);
+      } else if (op.op === "geo-filter") {
+        if (op.geometry_type) lines.push(`        geometry_type: ${yamlScalar(op.geometry_type)}`);
+        if (op.property_key) lines.push(`        property_key: ${yamlScalar(op.property_key)}`);
+        if (op.property_value) lines.push(`        property_value: ${yamlScalar(op.property_value)}`);
+      } else if (op.op === "geo-strip-properties") {
+        if (op.keep_keys && op.keep_keys.length > 0) {
+          lines.push(`        keep_keys: [${op.keep_keys.map(yamlScalar).join(", ")}]`);
+        }
       }
     }
   }

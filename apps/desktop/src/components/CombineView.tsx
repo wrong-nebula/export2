@@ -11,6 +11,7 @@ import {
   combineAssembleApng,
   combineAssembleGif,
   combineContactSheet,
+  combineMergeGeo,
   combineMergeLocales,
   combineMergePdf,
   combineMergeXlsx,
@@ -29,7 +30,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -195,6 +196,7 @@ export function CombineView({
   const [sheetBg, setSheetBg] = useState("#f5f4f0");
   const [sheetFmt, setSheetFmt] = useState<Format>("png");
   const [locMergeFmt, setLocMergeFmt] = useState<"xcstrings" | "xliff" | "xlsx" | "csv">("xcstrings");
+  const [geoMergeFmt, setGeoMergeFmt] = useState<"geojson" | "kml" | "kmz" | "gpx" | "topojson" | "svg">("geojson");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -275,6 +277,9 @@ export function CombineView({
         (a) => a.inspection.kind === "localization" || a.inspection.kind === "data",
       );
     }
+    if (mode === "merge-geo") {
+      return withBytes.filter((a) => a.inspection.kind === "geo" || a.inspection.kind === "data");
+    }
     return withBytes;
   }, [assets, mode]);
   const [knownIds, setKnownIds] = useState<Set<string>>(() => new Set());
@@ -350,12 +355,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-loc") {
+      if (effectiveMode === "merge-geo") {
+        const res = await combineMergeGeo({ items: activeItems, targetFormat: geoMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.featureCount} features · ${res.vertexCount} pts · ${res.totalLengthKm.toFixed(2)} km · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-loc") {
         const res = await combineMergeLocales({ items: activeItems, targetFormat: locMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -465,6 +481,7 @@ export function CombineView({
     sheetBg,
     sheetFmt,
     locMergeFmt,
+    geoMergeFmt,
     animFmt,
     fps,
   ]);
@@ -526,6 +543,7 @@ export function CombineView({
             { value: "merge-pdf", label: "Merge PDF" },
             { value: "merge-xlsx", label: "Merge XLSX" },
             { value: "merge-loc", label: "Merge Locales" },
+            { value: "merge-geo", label: "Merge Maps" },
           ]}
         />
       </div>
@@ -701,7 +719,9 @@ export function CombineView({
                       ? "Queue 1 or more documents (PDF, DOCX, PPTX, EPUB, MD, RTF) to merge."
                       : mode === "merge-xlsx"
                         ? "Queue 1 or more datasets (CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL) to merge into workbook sheets."
-                        : "No assets queued."}
+                        : mode === "merge-geo"
+                          ? "Queue 1 or more geospatial layers (GeoJSON, GPX, KML, KMZ, TopoJSON, WKT, Polyline, SHP) or lat/lon CSVs to merge."
+                          : "No assets queued."}
                   </p>
                 ) : (
                   <div className="combine-asset-checks">
@@ -735,7 +755,11 @@ export function CombineView({
                           ? "Multi-Document PDF Merge"
                           : mode === "merge-xlsx"
                             ? "Multi-Sheet Excel XLSX Merge"
-                            : "GIF Animation Settings"}
+                            : mode === "merge-loc"
+                              ? "Multi-Locale Catalog Merge"
+                              : mode === "merge-geo"
+                                ? "Multi-Layer Geospatial Merge"
+                                : "GIF Animation Settings"}
                   </span>
                   <Badge>{mode}</Badge>
                 </div>
@@ -903,6 +927,43 @@ export function CombineView({
                   </div>
                 )}
 
+                {mode === "merge-geo" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>
+                        Output Format
+                      </span>
+                      <div className="mini-toggle" role="group" aria-label="Merge maps format">
+                        {(["geojson", "kml", "kmz", "gpx", "topojson", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={geoMergeFmt === f ? "active" : ""}
+                            onClick={() => setGeoMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Combines all selected geospatial tracks, layers, and lat/lon tables into one unified <code>.{geoMergeFmt}</code> layer or cartographic map.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 geo-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${geoMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
                 {mode === "gif" && (
                   <>
                     <div className="combine-slider-row">
@@ -1036,7 +1097,9 @@ export function CombineView({
                             ? "merged-workbook"
                             : mode === "merge-loc"
                               ? "merged-catalog"
-                              : mode === "video"
+                              : mode === "merge-geo"
+                                ? "merged-map"
+                                : mode === "video"
                                 ? videoFileName.replace(/\.[^.]+$/, "")
                                 : "animation",
                     outFormat,
@@ -1044,7 +1107,13 @@ export function CombineView({
                     outFormat === "xlsx" ||
                     outFormat === "xcstrings" ||
                     outFormat === "xliff" ||
-                    outFormat === "csv"
+                    outFormat === "csv" ||
+                    outFormat === "geojson" ||
+                    outFormat === "kml" ||
+                    outFormat === "kmz" ||
+                    outFormat === "gpx" ||
+                    outFormat === "topojson" ||
+                    outFormat === "svg"
                       ? null
                       : previewUrl,
                     null,

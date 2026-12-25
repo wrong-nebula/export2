@@ -70,11 +70,20 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Dotenv
         | Format::Ics
         | Format::Vcf => crate::engines::localization::explode_localization(format, bytes, &stem)?,
+        Format::Geojson
+        | Format::GeojsonSeq
+        | Format::Kml
+        | Format::Kmz
+        | Format::Gpx
+        | Format::Topojson
+        | Format::Wkt
+        | Format::Polyline
+        | Format::Shp => crate::engines::geo::explode_geo(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),
                 format!(
-                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, PDF/DOCX/PPTX/EPUB documents, spreadsheet/data files, and localization/config catalogs (got {other})"
+                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, PDF/DOCX/PPTX/EPUB documents, spreadsheet/data files, localization/config catalogs, and geospatial maps/tracks (got {other})"
                 ),
             ));
         }

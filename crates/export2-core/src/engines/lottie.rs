@@ -73,6 +73,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         document: None,
         data: None,
         localization: None,
+        geo: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -298,6 +299,12 @@ pub(crate) fn process(
             | Operation::LocFillMissing { .. }
             | Operation::LocNormalizePlaceholders { .. }
             | Operation::LocRedactSecrets
+            | Operation::GeoSimplify { .. }
+            | Operation::GeoRoundPrecision { .. }
+            | Operation::GeoClipBbox { .. }
+            | Operation::GeoRewind
+            | Operation::GeoFilter { .. }
+            | Operation::GeoStripProperties { .. }
             | Operation::Exec { .. } => {}
         }
     }

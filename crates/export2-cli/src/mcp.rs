@@ -11,8 +11,8 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, merge_data_to_xlsx, merge_documents_to_pdf, merge_localizations,
-    pack_atlas, probe_video_accel,
+    measure_video_quality, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo,
+    merge_localizations, pack_atlas, probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
 };
@@ -191,6 +191,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "data_merge" => tool_data_merge(args),
         "loc_convert" => tool_loc_convert(args),
         "loc_merge" => tool_loc_merge(args),
+        "geo_convert" => tool_geo_convert(args),
+        "geo_merge" => tool_geo_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -409,6 +411,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("forbid_secrets")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        max_vertices: args
+            .get("max_vertices")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize),
+        forbid_invalid_coords: args
+            .get("forbid_invalid_coords")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_coord_decimals: args
+            .get("max_coord_decimals")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok()),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -825,7 +839,143 @@ fn tool_loc_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 140 formats and 90 operations in one JSON object")]
+fn tool_geo_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target_format = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let mut ops = Vec::new();
+    if args.get("rewind").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::GeoRewind);
+    }
+    if let Some(tol) = args.get("simplify_m").and_then(Value::as_f64) {
+        ops.push(Operation::GeoSimplify { tolerance_m: tol });
+    }
+    if let Some(dec) = args
+        .get("decimals")
+        .and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
+    {
+        ops.push(Operation::GeoRoundPrecision { decimals: dec });
+    }
+    if let Some(bbox) = args.get("clip_bbox").and_then(Value::as_array)
+        && bbox.len() == 4
+        && let (Some(a), Some(b), Some(c), Some(d)) = (
+            bbox[0].as_f64(),
+            bbox[1].as_f64(),
+            bbox[2].as_f64(),
+            bbox[3].as_f64(),
+        )
+    {
+        ops.push(Operation::GeoClipBbox {
+            min_lon: a,
+            min_lat: b,
+            max_lon: c,
+            max_lat: d,
+        });
+    }
+    let gtype = args
+        .get("geometry_type")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let pkey = args
+        .get("property_key")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let pval = args
+        .get("property_value")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    if gtype.is_some() || pkey.is_some() || pval.is_some() {
+        ops.push(Operation::GeoFilter {
+            geometry_type: gtype,
+            property_key: pkey,
+            property_value: pval,
+        });
+    }
+    if let Some(keep) = args.get("keep_properties").and_then(Value::as_array) {
+        let keys: Vec<String> = keep
+            .iter()
+            .filter_map(Value::as_str)
+            .map(ToOwned::to_owned)
+            .collect();
+        ops.push(Operation::GeoStripProperties {
+            keep_keys: (!keys.is_empty()).then_some(keys),
+        });
+    }
+    if args
+        .get("strip_metadata")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::StripMetadata);
+    }
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target_format,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "geo_after": res.after.geo,
+    }))
+}
+
+fn tool_geo_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Geojson);
+    let mut bufs = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        bufs.push(bytes);
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = bufs
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let merged = merge_geo(&refs, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 148 formats and 96 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     let formats: Vec<Value> = Format::all()
         .iter()
@@ -931,6 +1081,12 @@ fn tool_list_formats() -> Value {
             "loc-fill-missing",
             "loc-normalize-placeholders",
             "loc-redact-secrets",
+            "geo-simplify",
+            "geo-round-precision",
+            "geo-clip-bbox",
+            "geo-rewind",
+            "geo-filter",
+            "geo-strip-properties",
             "optimize",
             "exec"
         ]
@@ -1307,6 +1463,41 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input catalog/config paths." },
                     "output": { "type": "string", "description": "Destination unified catalog path." },
                     "format": { "type": "string", "description": "Optional target format (default inferred from output or xcstrings)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "geo_convert",
+            "description": "Inspect, simplify, round coordinates, clip to bbox, rewind RFC 7946 winding, filter, strip properties, render SVG/PNG maps, and cross-convert geospatial/GPS formats (geojson, geojsonl, kml, kmz, gpx, topojson, wkt, polyline, shp, csv, xlsx).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input geospatial or lat/lon tabular file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "simplify_m": { "type": "number", "description": "Ramer-Douglas-Peucker simplification tolerance in meters." },
+                    "decimals": { "type": "integer", "description": "Coordinate decimal rounding precision (0..=10)." },
+                    "clip_bbox": { "type": "array", "items": { "type": "number" }, "description": "[min_lon, min_lat, max_lon, max_lat]." },
+                    "rewind": { "type": "boolean" },
+                    "geometry_type": { "type": "string" },
+                    "property_key": { "type": "string" },
+                    "property_value": { "type": "string" },
+                    "keep_properties": { "type": "array", "items": { "type": "string" } },
+                    "strip_metadata": { "type": "boolean" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "geo_merge",
+            "description": "Merge multiple geospatial layers (geojson, gpx, kml, kmz, topojson, wkt, polyline, shp, csv) into one unified GeoJSON, KML, KMZ, GPX, TopoJSON, WKT, or SVG map in pure Rust.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input geospatial paths." },
+                    "output": { "type": "string", "description": "Destination merged file path." },
+                    "format": { "type": "string", "description": "Optional target format (default inferred from output or geojson)." }
                 },
                 "required": ["inputs", "output"]
             }

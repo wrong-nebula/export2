@@ -44,6 +44,7 @@ interface Export2WasmExports extends WebAssembly.Exports {
   export2_doc_merge(ptr: number, len: number): void;
   export2_data_merge(ptr: number, len: number): void;
   export2_loc_merge(ptr: number, len: number): void;
+  export2_geo_merge(ptr: number, len: number): void;
 }
 
 type JsonFnName =
@@ -60,7 +61,8 @@ type JsonFnName =
   | "export2_explode"
   | "export2_doc_merge"
   | "export2_data_merge"
-  | "export2_loc_merge";
+  | "export2_loc_merge"
+  | "export2_geo_merge";
 
 interface WorkerResponse {
   id: number;
@@ -560,4 +562,23 @@ export function wasmLocMerge(params: {
   targetFormat?: Format;
 }): Promise<WasmLocMergeResult> {
   return callWasmJson<WasmLocMergeResult>("export2_loc_merge", params);
+}
+
+export interface WasmGeoMergeResult {
+  format: Format;
+  outputBase64: string;
+  previewPngBase64: string | null;
+  byteSize: number;
+  inputCount: number;
+  featureCount: number;
+  vertexCount: number;
+  totalLengthKm: number;
+  totalAreaKm2: number;
+}
+
+export function wasmGeoMerge(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<WasmGeoMergeResult> {
+  return callWasmJson<WasmGeoMergeResult>("export2_geo_merge", params);
 }

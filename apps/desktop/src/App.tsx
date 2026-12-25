@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -852,6 +852,59 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "loc-filter", locale: null, missing_only: true, prefix: null }),
   },
   {
+    key: "geo-simplify",
+    label: "Simplify Geometry (RDP)",
+    desc: "Ramer-Douglas-Peucker line & polygon simplification with meter tolerance",
+    group: "Geospatial",
+    create: () => ({ op: "geo-simplify", tolerance_m: 25 }),
+  },
+  {
+    key: "geo-round-precision",
+    label: "Round Coordinates",
+    desc: "Truncate coordinate precision (RFC 7946 recommends 6 decimals) & dedupe vertices",
+    group: "Geospatial",
+    create: () => ({ op: "geo-round-precision", decimals: 6 }),
+  },
+  {
+    key: "geo-rewind",
+    label: "Rewind & Repair Rings",
+    desc: "Enforce RFC 7946 Right-Hand Rule winding, close open polygon rings & clamp WGS84 bounds",
+    group: "Geospatial",
+    create: () => ({ op: "geo-rewind" }),
+  },
+  {
+    key: "geo-clip-bbox",
+    label: "Clip to Bounding Box",
+    desc: "Filter & clip geographic features to a WGS84 [min_lon, min_lat, max_lon, max_lat] box",
+    group: "Geospatial",
+    create: () => ({
+      op: "geo-clip-bbox",
+      min_lon: -122.52,
+      min_lat: 37.78,
+      max_lon: -122.38,
+      max_lat: 37.84,
+    }),
+  },
+  {
+    key: "geo-filter",
+    label: "Filter Geo Features",
+    desc: "Filter features by geometry type (Point/LineString/Polygon) or property key/value",
+    group: "Geospatial",
+    create: () => ({
+      op: "geo-filter",
+      geometry_type: null,
+      property_key: "category",
+      property_value: null,
+    }),
+  },
+  {
+    key: "geo-strip-properties",
+    label: "Strip Geo Properties",
+    desc: "Remove non-whitelisted attributes to slim map payloads & protect privacy",
+    group: "Geospatial",
+    create: () => ({ op: "geo-strip-properties", keep_keys: ["name"] }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1114,6 +1167,23 @@ const BUILTIN_RECIPES: SavedRecipePreset[] = [
       { id: "pack-xlsx", label: "Translator XLSX", format: "xlsx", suffix: "-l10n", quality: 90 },
     ],
   },
+  {
+    id: "preset-geo-web-map",
+    name: "Web Map Pack (TopoJSON + KML + SVG)",
+    description: "Rewind polygon rings, simplify to 20m, round to 5 decimals, and fan out TopoJSON + Google Earth KML + SVG map.",
+    builtin: true,
+    targetFormat: "topojson",
+    quality: 90,
+    ops: [
+      { op: "geo-rewind" },
+      { op: "geo-simplify", tolerance_m: 20 },
+      { op: "geo-round-precision", decimals: 5 },
+    ],
+    fanout: [
+      { id: "pack-kml", label: "Google Earth KML", format: "kml", suffix: "-earth", quality: 90 },
+      { id: "pack-svg", label: "Cartographic SVG", format: "svg", suffix: "-map", quality: 90 },
+    ],
+  },
 ];
 
 const SAVED_RECIPES_KEY = "export2.savedRecipes";
@@ -1156,6 +1226,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   document: ["doc-watermark", "doc-page-range", "doc-compress-images", "doc-strip-metadata"],
   data: ["data-mask-pii", "data-dedupe", "data-sort", "data-filter"],
   localization: ["loc-redact-secrets", "loc-fill-missing", "loc-normalize-placeholders", "loc-sort-keys"],
+  geo: ["geo-simplify", "geo-round-precision", "geo-rewind", "geo-strip-properties"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -2505,6 +2576,7 @@ export function App() {
       document: ["pdf", "epub", "docx", "pptx", "markdown"],
       data: ["xlsx", "csv", "jsonl", "sql", "markdown"],
       localization: ["android-xml", "arb", "xcstrings", "xlsx", "env"],
+      geo: ["svg", "kml", "gpx", "topojson", "geojson"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -3830,6 +3902,54 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.geo && (
+                      <div className="dock-row">
+                        <span className="dock-label">Geospatial</span>
+                        <div className="pill-list">
+                          <Pill>
+                            {selected.inspection.geo.feature_count} features ·{" "}
+                            {selected.inspection.geo.vertex_count} pts
+                          </Pill>
+                          {selected.inspection.geo.total_length_km > 0 && (
+                            <Pill>{selected.inspection.geo.total_length_km.toFixed(2)} km</Pill>
+                          )}
+                          {selected.inspection.geo.total_area_km2 > 0 && (
+                            <Pill>{selected.inspection.geo.total_area_km2.toFixed(2)} km²</Pill>
+                          )}
+                          {selected.inspection.geo.has_elevation &&
+                            selected.inspection.geo.min_elevation_m != null &&
+                            selected.inspection.geo.max_elevation_m != null && (
+                              <Pill>
+                                Elev {selected.inspection.geo.min_elevation_m.toFixed(0)}m..
+                                {selected.inspection.geo.max_elevation_m.toFixed(0)}m
+                              </Pill>
+                            )}
+                          {selected.inspection.geo.invalid_coord_count > 0 && (
+                            <Pill
+                              title="Click to repair invalid WGS84 coords and unclosed polygon rings"
+                              onClick={() => addOp({ op: "geo-rewind" })}
+                            >
+                              Invalid: {selected.inspection.geo.invalid_coord_count} · Repair
+                            </Pill>
+                          )}
+                          {selected.inspection.geo.max_precision_decimals > 6 && (
+                            <Pill
+                              title="Click to truncate coordinates to 6 decimals (RFC 7946)"
+                              onClick={() => addOp({ op: "geo-round-precision", decimals: 6 })}
+                            >
+                              {selected.inspection.geo.max_precision_decimals} dec · Round 6
+                            </Pill>
+                          )}
+                          <Pill
+                            title="Simplify tracks & polygons by 25m (RDP)"
+                            onClick={() => addOp({ op: "geo-simplify", tolerance_m: 25 })}
+                          >
+                            + Simplify 25m
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -3907,7 +4027,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -7234,6 +7354,143 @@ function OperationEditor({
               onChange={(e) => onChange({ ...op, missing_only: e.target.checked })}
             />
             Missing only
+          </label>
+        </div>
+      )}
+
+      {op.op === "geo-simplify" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Tolerance (m)</span>
+            <Input
+              type="number"
+              min={0}
+              step={5}
+              numeric
+              value={op.tolerance_m}
+              onChange={(e) =>
+                onChange({ ...op, tolerance_m: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "geo-round-precision" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Decimals (0..10)</span>
+            <Input
+              type="number"
+              min={0}
+              max={10}
+              step={1}
+              numeric
+              value={op.decimals}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  decimals: Math.min(10, Math.max(0, Math.round(Number(e.target.value) || 0))),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "geo-clip-bbox" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Min Lon</span>
+            <Input
+              type="number"
+              step={0.01}
+              numeric
+              value={op.min_lon}
+              onChange={(e) => onChange({ ...op, min_lon: Number(e.target.value) || 0 })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Min Lat</span>
+            <Input
+              type="number"
+              step={0.01}
+              numeric
+              value={op.min_lat}
+              onChange={(e) => onChange({ ...op, min_lat: Number(e.target.value) || 0 })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Lon</span>
+            <Input
+              type="number"
+              step={0.01}
+              numeric
+              value={op.max_lon}
+              onChange={(e) => onChange({ ...op, max_lon: Number(e.target.value) || 0 })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Lat</span>
+            <Input
+              type="number"
+              step={0.01}
+              numeric
+              value={op.max_lat}
+              onChange={(e) => onChange({ ...op, max_lat: Number(e.target.value) || 0 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "geo-filter" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Geometry</span>
+            <Input
+              type="text"
+              value={op.geometry_type ?? ""}
+              placeholder="Point / LineString / Polygon"
+              onChange={(e) => onChange({ ...op, geometry_type: e.target.value || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Property Key</span>
+            <Input
+              type="text"
+              value={op.property_key ?? ""}
+              placeholder="category"
+              onChange={(e) => onChange({ ...op, property_key: e.target.value || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Contains</span>
+            <Input
+              type="text"
+              value={op.property_value ?? ""}
+              placeholder="trail"
+              onChange={(e) => onChange({ ...op, property_value: e.target.value || null })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "geo-strip-properties" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Keep Keys (comma-separated, empty = strip all)</span>
+            <Input
+              type="text"
+              value={(op.keep_keys ?? []).join(", ")}
+              placeholder="name, category"
+              onChange={(e) => {
+                const keys = e.target.value
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                onChange({ ...op, keep_keys: keys.length > 0 ? keys : null });
+              }}
+            />
           </label>
         </div>
       )}
