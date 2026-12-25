@@ -13,8 +13,8 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, pack_atlas, probe_video_accel, process_bytes_with_options, process_file,
-    run_recipe_with_options, watch_folder, watch_multiple,
+    inspect_file, merge_pdfs, pack_atlas, probe_video_accel, process_bytes_with_options,
+    process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
 mod mcp;
@@ -336,6 +336,58 @@ enum Command {
 
     /// Photo, Camera RAW (`DNG`/`CR2`/`NEF`/`ARW`), Next-Gen (`AVIF`/`JXL`), and CMYK Print Prep pipeline.
     Photo(Box<PhotoArgs>),
+
+    /// Document, Office Deck & Publishing pipeline (`PDF`, `DOCX`, `PPTX`, `EPUB`, `Markdown`, `RTF`).
+    Doc(Box<DocArgs>),
+
+    /// Merge two or more PDF files into a single multi-page PDF.
+    DocMerge {
+        /// Ordered input PDF files to merge.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged PDF file path.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+struct DocArgs {
+    /// Input document (`pdf`, `docx`, `pptx`, `epub`, `md`, `rtf`).
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit output format (`pdf`, `markdown`, `html`, `docx`, `pptx`, `epub`, `rtf`, `svg`, `png`).
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Inclusive 1-based page/slide/chapter range (e.g. `1-3` or `2`).
+    #[arg(long)]
+    pages: Option<String>,
+    /// Stamp a diagonal watermark across every page or slide.
+    #[arg(long)]
+    watermark: Option<String>,
+    /// Watermark opacity (`0.05..=1.0`, default `0.22`).
+    #[arg(long, default_value_t = 0.22)]
+    watermark_opacity: f32,
+    /// Watermark angle in degrees (default `38.0`).
+    #[arg(long, default_value_t = 38.0, allow_hyphen_values = true)]
+    watermark_angle: f32,
+    /// Compress embedded images inside `DOCX`, `PPTX`, `EPUB`, or `PDF` in place.
+    #[arg(long)]
+    compress_images: bool,
+    /// Maximum embedded image width when `--compress-images` is set (default `1600`).
+    #[arg(long, default_value_t = 1600)]
+    max_width: u32,
+    /// Target JPEG quality (`1..=100`, default `78`).
+    #[arg(short, long)]
+    quality: Option<u8>,
+    /// Strip author, creator, and editorial privacy metadata.
+    #[arg(long)]
+    strip_metadata: bool,
+    /// Emit structured JSON summary.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1045,7 +1097,112 @@ fn main() -> Result<()> {
         }
         Command::Macos { action } => cmd_macos(action),
         Command::Photo(args) => cmd_photo(*args),
+        Command::Doc(args) => cmd_doc(*args),
+        Command::DocMerge { inputs, output } => cmd_doc_merge(&inputs, &output),
     }
+}
+
+fn cmd_doc(args: DocArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if let Some(spec) = &args.pages {
+        let trimmed = spec.trim();
+        let (start, end) = if let Some((a, b)) = trimmed.split_once('-') {
+            let s = a
+                .trim()
+                .parse::<usize>()
+                .with_context(|| format!("invalid page start in `{spec}`"))?;
+            let e = if b.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    b.trim()
+                        .parse::<usize>()
+                        .with_context(|| format!("invalid page end in `{spec}`"))?,
+                )
+            };
+            (s.max(1), e)
+        } else {
+            let s = trimmed
+                .parse::<usize>()
+                .with_context(|| format!("invalid page number `{spec}`"))?;
+            (s.max(1), Some(s.max(1)))
+        };
+        ops.push(Operation::DocPageRange { start, end });
+    }
+    if let Some(text) = args.watermark {
+        ops.push(Operation::DocWatermark {
+            text,
+            opacity: args.watermark_opacity,
+            angle_deg: args.watermark_angle,
+            color: None,
+        });
+    }
+    if args.compress_images {
+        ops.push(Operation::DocCompressImages {
+            max_width: args.max_width,
+            quality: args.quality.unwrap_or(78),
+        });
+    }
+    if args.strip_metadata {
+        ops.push(Operation::DocStripMetadata);
+    }
+    let target = args.format.or_else(|| {
+        args.output
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| e.parse::<Format>().ok())
+    });
+    let res = process_file(&args.input, &args.output, &ops, target, args.quality)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "document_after": res.after.document,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² doc: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_doc_merge(inputs: &[PathBuf], output: &Path) -> Result<()> {
+    let mut buffers = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        buffers.push(fs::read(p).with_context(|| format!("reading {}", p.display()))?);
+    }
+    let slices: Vec<&[u8]> = buffers.iter().map(Vec::as_slice).collect();
+    let merged = merge_pdfs(&slices)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² doc-merge: {} PDFs -> {} ({} bytes)",
+        inputs.len(),
+        output.display(),
+        merged.len()
+    );
+    Ok(())
 }
 
 fn cmd_photo(args: PhotoArgs) -> Result<()> {
@@ -2154,6 +2311,25 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
                 p.artist.as_deref().unwrap_or("-"),
                 p.copyright.as_deref().unwrap_or("-")
             );
+        }
+    }
+    if let Some(doc) = &info.document {
+        println!(
+            "  document: {} page(s) | {} words | {} embedded image(s)",
+            doc.page_count, doc.word_count, doc.embedded_images
+        );
+        if doc.title.is_some() || doc.author.is_some() {
+            println!(
+                "  meta: title={} | author={}",
+                doc.title.as_deref().unwrap_or("-"),
+                doc.author.as_deref().unwrap_or("-")
+            );
+        }
+        if let Some(ver) = &doc.pdf_version {
+            println!("  pdf version: {ver}");
+        }
+        if !doc.headings.is_empty() {
+            println!("  headings: {}", doc.headings.join(" | "));
         }
     }
     Ok(())

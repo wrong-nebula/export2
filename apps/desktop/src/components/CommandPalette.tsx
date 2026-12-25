@@ -17,8 +17,8 @@ const EXAMPLE_PROMPTS = [
   "make all PNGs 1:1 smart-crop WebP under 150KB with Kodak 2383",
   "develop DNG warmer, lift shadows, strip GPS, export AVIF",
   "300 dpi CMYK print prep with 3mm bleed and crop marks as PDF",
-  "strip hidden layers, remove background, recolor red to cobalt blue as SVG",
-  "decimate GLB 50%, center ground, and export 3D plus 2x PNG",
+  "compress images in PPTX deck, strip doc metadata, export PDF with confidential watermark",
+  "convert markdown guide to EPUB 3.0 or DOCX",
 ];
 
 function looksLikeNaturalLanguage(q: string): boolean {
@@ -26,7 +26,7 @@ function looksLikeNaturalLanguage(q: string): boolean {
   if (t.length < 8) return false;
   return (
     t.includes(" ") ||
-    /webp|avif|jxl|dng|cmyk|bleed|gps|print|png|svg|glb|step|kodak|crop|recolor|decimate|under/i.test(t)
+    /webp|avif|jxl|dng|cmyk|bleed|gps|print|pdf|docx|pptx|epub|markdown|rtf|watermark|png|svg|glb|step|kodak|crop|recolor|decimate|under/i.test(t)
   );
 }
 

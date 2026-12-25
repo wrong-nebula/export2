@@ -47,11 +47,14 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
             let json = decode_dotlottie_json(bytes)?;
             explode_lottie_layers(&json, &stem)?
         }
+        Format::Pdf | Format::Docx | Format::Pptx | Format::Epub => {
+            crate::engines::document::explode_document(format, bytes, &stem)?
+        }
         other => {
             return Err(Error::codec(
                 other.extension(),
                 format!(
-                    "explode supports PSD layers, SVG groups, GIF frames, and Lottie/dotLottie layers (got {other})"
+                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, and PDF/DOCX/PPTX/EPUB documents (got {other})"
                 ),
             ));
         }

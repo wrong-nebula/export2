@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Documents & Office"
     | "Photo & Camera RAW"
     | "Video & Streaming"
     | "Subtitles & Lyrics"
@@ -34,6 +35,13 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Documents & Office (5 new + PDF upgraded)
+  { format: "markdown", ext: ".md", category: "Documents & Office", io: "Read / Write", engine: "export2-wasm", summary: "Markdown AST -> multi-page PDF, EPUB 3.0, DOCX, PPTX, HTML, RTF & PNG preview", sampleId: "sample-md" },
+  { format: "docx", ext: ".docx", category: "Documents & Office", io: "Read / Write", engine: "export2-wasm", summary: "Microsoft Word OOXML inspect, in-place image slimming, explode & cross-convert", sampleId: "sample-md" },
+  { format: "pptx", ext: ".pptx", category: "Documents & Office", io: "Read / Write", engine: "export2-wasm", summary: "PowerPoint deck slide inspect, in-place media slimming, explode & PDF/Markdown export", sampleId: "sample-md" },
+  { format: "epub", ext: ".epub", category: "Documents & Office", io: "Read / Write", engine: "export2-wasm", summary: "EPUB 3.0 e-book chapters/OPF inspect, media slimming & PDF/Markdown/HTML export", sampleId: "sample-md" },
+  { format: "rtf", ext: ".rtf", category: "Documents & Office", io: "Read / Write", engine: "export2-wasm", summary: "Rich Text Format Unicode parser/writer <-> Markdown, HTML, DOCX, EPUB & PDF", sampleId: "sample-md" },
+
   // Photo & Camera RAW (6)
   { format: "avif", ext: ".avif", category: "Photo & Camera RAW", io: "Read / Write", engine: "export2-wasm", summary: "AV1 Image File Format with EXIF/ICC inspect & compact web output", sampleId: "sample-dng" },
   { format: "jxl", ext: ".jxl", category: "Photo & Camera RAW", io: "Read / Write", engine: "export2-wasm", summary: "JPEG XL next-gen archival & web photo format", sampleId: "sample-dng" },
@@ -185,6 +193,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Documents & Office",
   "Photo & Camera RAW",
   "Video & Streaming",
   "Subtitles & Lyrics",

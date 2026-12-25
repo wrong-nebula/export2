@@ -43,11 +43,12 @@ pub use crate::combine::{assemble_gif, contact_sheet, pack_atlas};
 pub use crate::diff::{AssetDiff, DiffResult, diff_bytes};
 #[cfg(feature = "native")]
 pub use crate::diff::diff_files;
+pub use crate::engines::document::merge_pdfs;
 pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};
 pub use crate::format::{Format, MediaKind};
 pub use crate::inspect::{
-    AnimationInfo, AssetInspection, LayerInfo, MaterialInfo, PhotoInfo, Scene3dInfo,
+    AnimationInfo, AssetInspection, DocumentInfo, LayerInfo, MaterialInfo, PhotoInfo, Scene3dInfo,
     SubtitleCuePreview, SubtitleInfo, VideoInfo,
 };
 pub use crate::macos::{

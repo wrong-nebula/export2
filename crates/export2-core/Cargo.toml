@@ -16,6 +16,7 @@ native = ["dep:notify", "dep:rayon", "dep:walkdir"]
 
 [dependencies]
 base64.workspace = true
+flate2.workspace = true
 image.workspace = true
 notify = { workspace = true, optional = true }
 psd.workspace = true

@@ -392,9 +392,19 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
         | Format::Cube
         | Format::Y4m
         | Format::Mjpeg
-        | Format::Avi => process_bytes(bytes, hint, &[], Some(Format::Png), None)
-            .ok()
-            .map(|p| p.bytes),
+        | Format::Avi
+        | Format::Pdf
+        | Format::Markdown
+        | Format::Docx
+        | Format::Pptx
+        | Format::Epub
+        | Format::Rtf => {
+            let fallback = format!("preview.{}", format.extension());
+            let effective_hint = hint.unwrap_or_else(|| Path::new(&fallback));
+            process_bytes(bytes, Some(effective_hint), &[], Some(Format::Png), None)
+                .ok()
+                .map(|p| p.bytes)
+        }
         _ => None,
     }
 }
@@ -443,9 +453,24 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::Mjpeg
         | Format::Avi
         | Format::Mp4
-        | Format::Mov => process_bytes(bytes, None, &[], Some(Format::Png), None)
+        | Format::Mov
+        | Format::Pdf
+        | Format::Markdown
+        | Format::Docx
+        | Format::Pptx
+        | Format::Epub
+        | Format::Rtf => {
+            let fallback = format!("preview.{}", format.extension());
+            process_bytes(
+                bytes,
+                Some(Path::new(&fallback)),
+                &[],
+                Some(Format::Png),
+                None,
+            )
             .ok()
-            .map(|p| p.bytes),
+            .map(|p| p.bytes)
+        }
         _ => None,
     }
 }

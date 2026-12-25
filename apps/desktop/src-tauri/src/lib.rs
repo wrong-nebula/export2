@@ -472,7 +472,13 @@ fn build_preview_url(bytes: &[u8], format: Format) -> Option<String> {
         | Format::Dng
         | Format::Cr2
         | Format::Nef
-        | Format::Arw => {
+        | Format::Arw
+        | Format::Pdf
+        | Format::Markdown
+        | Format::Docx
+        | Format::Pptx
+        | Format::Epub
+        | Format::Rtf => {
             // Render studio/RAW/next-gen photo formats to PNG for instant native preview.
             let png = process_bytes(bytes, None, &[], Some(Format::Png), None).ok()?;
             let encoded = base64::engine::general_purpose::STANDARD.encode(&png.bytes);

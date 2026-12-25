@@ -34,6 +34,8 @@ pub enum MediaKind {
     Video,
     /// Subtitles, closed captions, and synchronized lyrics (SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC).
     Subtitle,
+    /// Documents, slide decks, publishing, and e-books (PDF, DOCX, PPTX, EPUB, Markdown, RTF).
+    Document,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -272,10 +274,20 @@ pub enum Format {
     Nef,
     /// Sony Alpha RAW (`.arw`).
     Arw,
+    /// Markdown document (`.md`, `.markdown`).
+    Markdown,
+    /// Microsoft Word Open XML Document (`.docx`).
+    Docx,
+    /// Microsoft `PowerPoint` Open XML Presentation (`.pptx`).
+    Pptx,
+    /// IDPF / W3C Electronic Publication e-book (`.epub`).
+    Epub,
+    /// Rich Text Format document (`.rtf`).
+    Rtf,
 }
 
 impl Format {
-    /// Returns a slice of all 115 core media formats supported by `export2-core`.
+    /// Returns a slice of all 120 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -295,7 +307,8 @@ impl Format {
             Self::Avi, Self::M4v, Self::ThreeGp, Self::Flv, Self::Ts, Self::Ogv, Self::Y4m,
             Self::Mjpeg, Self::M3u8, Self::Srt, Self::Vtt, Self::Ass, Self::Ssa, Self::Sbv,
             Self::Sub, Self::Lrc, Self::Ttml, Self::Scc, Self::SubJson, Self::Avif, Self::Jxl,
-            Self::Dng, Self::Cr2, Self::Nef, Self::Arw,
+            Self::Dng, Self::Cr2, Self::Nef, Self::Arw, Self::Markdown, Self::Docx, Self::Pptx,
+            Self::Epub, Self::Rtf,
         ]
     }
 }
@@ -562,6 +575,21 @@ const PALETTE_EXPORT_TARGETS: &[Format] = &[
     Format::DataUri,
 ];
 
+const DOCUMENT_EXPORT_TARGETS: &[Format] = &[
+    Format::Pdf,
+    Format::Markdown,
+    Format::Html,
+    Format::Docx,
+    Format::Pptx,
+    Format::Epub,
+    Format::Rtf,
+    Format::Svg,
+    Format::Png,
+    Format::Ascii,
+    Format::Plist,
+    Format::DataUri,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -683,6 +711,11 @@ impl Format {
             Self::Cr2 => "cr2",
             Self::Nef => "nef",
             Self::Arw => "arw",
+            Self::Markdown => "md",
+            Self::Docx => "docx",
+            Self::Pptx => "pptx",
+            Self::Epub => "epub",
+            Self::Rtf => "rtf",
         }
     }
 
@@ -735,7 +768,6 @@ impl Format {
             | Self::Glsl
             | Self::DataUri => MediaKind::Design,
             Self::Svg
-            | Self::Pdf
             | Self::Eps
             | Self::Ps
             | Self::Tsx
@@ -799,6 +831,9 @@ impl Format {
             | Self::Ttml
             | Self::Scc
             | Self::SubJson => MediaKind::Subtitle,
+            Self::Pdf | Self::Markdown | Self::Docx | Self::Pptx | Self::Epub | Self::Rtf => {
+                MediaKind::Document
+            }
         }
     }
 
@@ -824,6 +859,12 @@ impl Format {
     #[must_use]
     pub const fn is_subtitle(self) -> bool {
         matches!(self.kind(), MediaKind::Subtitle)
+    }
+
+    /// Returns `true` when this format is a document, deck, or e-book format.
+    #[must_use]
+    pub const fn is_document(self) -> bool {
+        matches!(self.kind(), MediaKind::Document)
     }
 
     /// Returns MIME type used for data-URI previews and browser rendering.
@@ -937,6 +978,11 @@ impl Format {
             Self::Cr2 => "image/x-canon-cr2",
             Self::Nef => "image/x-nikon-nef",
             Self::Arw => "image/x-sony-arw",
+            Self::Markdown => "text/markdown",
+            Self::Docx => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            Self::Pptx => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            Self::Epub => "application/epub+zip",
+            Self::Rtf => "application/rtf",
         }
     }
 
@@ -984,7 +1030,9 @@ impl Format {
             | Self::Arw
             | Self::Psd => RASTER_EXPORT_TARGETS,
             Self::Svg | Self::Smil => VECTOR_EXPORT_TARGETS,
-            Self::Pdf => &[Self::Pdf],
+            Self::Pdf | Self::Markdown | Self::Docx | Self::Pptx | Self::Epub | Self::Rtf => {
+                DOCUMENT_EXPORT_TARGETS
+            }
             Self::Eps => &[Self::Eps],
             Self::Ps => &[Self::Ps],
             Self::Tsx => &[Self::Tsx],
@@ -1363,9 +1411,26 @@ impl Format {
                 }
             }
         }
-        // Stored ZIP container sniffing (.lottie vs .usdz)
+        // ZIP container sniffing (.docx / .pptx / .epub / .usdz / .lottie)
         if bytes.starts_with(b"PK\x03\x04") {
             let entries = read_stored_zip(bytes);
+            if entries.iter().any(|(n, data)| {
+                n == "mimetype" && data.starts_with(b"application/epub+zip")
+            }) || (entries.iter().any(|(n, _)| n == "META-INF/container.xml")
+                && entries.iter().any(|(n, _)| {
+                    std::path::Path::new(n)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("opf"))
+                }))
+            {
+                return Some(Self::Epub);
+            }
+            if entries.iter().any(|(n, _)| n == "word/document.xml") {
+                return Some(Self::Docx);
+            }
+            if entries.iter().any(|(n, _)| n == "ppt/presentation.xml") {
+                return Some(Self::Pptx);
+            }
             if entries.iter().any(|(n, _)| {
                 Path::new(n).extension().is_some_and(|e| {
                     e.eq_ignore_ascii_case("usda")
@@ -1408,6 +1473,9 @@ impl Format {
         // Text-based XML / JSON / 3D / Palette / Subtitle / Playlist / G-Code detection.
         let prefix = std::str::from_utf8(&bytes[..bytes.len().min(4096)]).ok()?;
         let trimmed = prefix.trim_start_matches('\u{feff}').trim_start();
+        if trimmed.starts_with("{\\rtf") {
+            return Some(Self::Rtf);
+        }
         if trimmed.starts_with("#EXTM3U") {
             return Some(Self::M3u8);
         }
@@ -1520,6 +1588,15 @@ impl Format {
                     return Some(Self::SubJson);
                 }
             }
+        }
+        if (trimmed.starts_with("# ")
+            || trimmed.starts_with("## ")
+            || trimmed.starts_with("### ")
+            || trimmed.starts_with("#### "))
+            && !trimmed.starts_with("# Export2 Wavefront OBJ")
+            && !trimmed.starts_with("# .PCD")
+        {
+            return Some(Self::Markdown);
         }
         None
     }
@@ -1768,6 +1845,11 @@ impl fmt::Display for Format {
             Self::Cr2 => "cr2",
             Self::Nef => "nef",
             Self::Arw => "arw",
+            Self::Markdown => "markdown",
+            Self::Docx => "docx",
+            Self::Pptx => "pptx",
+            Self::Epub => "epub",
+            Self::Rtf => "rtf",
         })
     }
 }
@@ -1898,6 +1980,11 @@ impl FromStr for Format {
             "cr2" => Ok(Self::Cr2),
             "nef" => Ok(Self::Nef),
             "arw" => Ok(Self::Arw),
+            "md" | "markdown" | "mdown" => Ok(Self::Markdown),
+            "docx" => Ok(Self::Docx),
+            "pptx" => Ok(Self::Pptx),
+            "epub" => Ok(Self::Epub),
+            "rtf" => Ok(Self::Rtf),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

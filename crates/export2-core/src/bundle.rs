@@ -249,9 +249,147 @@ pub(crate) fn encode_stored_zip_aligned(files: &[(String, &[u8])], align: usize)
 
 /// Reads stored (method 0) file entries from a ZIP archive (used for `.lottie` and `.usdz`).
 pub(crate) fn read_stored_zip(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    read_zip_entries(bytes)
+}
+
+const MAX_ZIP_ENTRIES: usize = 2_048;
+const MAX_ZIP_ENTRY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reads stored (method 0) and DEFLATE-compressed (method 8) file entries from a ZIP archive.
+///
+/// Parses the Central Directory first so archives written with streaming bit-3 data descriptors
+/// (standard for `.docx`, `.pptx`, `.epub`, and macOS `zip`) decode reliably with bounded memory.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn read_zip_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read as _;
+
+    let inflate = |raw: &[u8], limit: usize| -> Option<Vec<u8>> {
+        let mut decoder = flate2::read::DeflateDecoder::new(raw);
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            match decoder.read(&mut chunk) {
+                Ok(0) => return Some(out),
+                Ok(n) => {
+                    if out.len().saturating_add(n) > limit {
+                        return None;
+                    }
+                    out.extend_from_slice(&chunk[..n]);
+                }
+                Err(_) => return None,
+            }
+        }
+    };
+
+    // 1. Locate End of Central Directory (EOCD: 0x06054b50) scanning backwards in the last 66 KiB
+    let min_eocd = bytes.len().saturating_sub(65_557);
+    if bytes.len() >= 22 {
+        let mut eocd = bytes.len() - 22;
+        loop {
+            if bytes[eocd..eocd + 4] == [0x50, 0x4b, 0x05, 0x06] {
+                let cd_count = usize::from(u16::from_le_bytes([bytes[eocd + 10], bytes[eocd + 11]]));
+                let cd_size = u32::from_le_bytes([
+                    bytes[eocd + 12],
+                    bytes[eocd + 13],
+                    bytes[eocd + 14],
+                    bytes[eocd + 15],
+                ]) as usize;
+                let cd_off = u32::from_le_bytes([
+                    bytes[eocd + 16],
+                    bytes[eocd + 17],
+                    bytes[eocd + 18],
+                    bytes[eocd + 19],
+                ]) as usize;
+                if cd_off.checked_add(cd_size).is_some_and(|end| end <= bytes.len()) {
+                    let mut entries = Vec::new();
+                    let mut total_uncomp = 0usize;
+                    let mut pos = cd_off;
+                    for _ in 0..cd_count.min(MAX_ZIP_ENTRIES) {
+                        if pos.saturating_add(46) > cd_off + cd_size
+                            || bytes[pos..pos + 4] != [0x50, 0x4b, 0x01, 0x02]
+                        {
+                            break;
+                        }
+                        let method = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]);
+                        let comp_size = u32::from_le_bytes([
+                            bytes[pos + 20],
+                            bytes[pos + 21],
+                            bytes[pos + 22],
+                            bytes[pos + 23],
+                        ]) as usize;
+                        let name_len = usize::from(u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]));
+                        let extra_len = usize::from(u16::from_le_bytes([bytes[pos + 30], bytes[pos + 31]]));
+                        let comment_len = usize::from(u16::from_le_bytes([bytes[pos + 32], bytes[pos + 33]]));
+                        let local_off = u32::from_le_bytes([
+                            bytes[pos + 42],
+                            bytes[pos + 43],
+                            bytes[pos + 44],
+                            bytes[pos + 45],
+                        ]) as usize;
+                        let name_end = pos + 46 + name_len;
+                        if name_end > bytes.len() {
+                            break;
+                        }
+                        let name = String::from_utf8_lossy(&bytes[pos + 46..name_end]).into_owned();
+                        pos = match name_end
+                            .checked_add(extra_len)
+                            .and_then(|n| n.checked_add(comment_len))
+                        {
+                            Some(next) => next,
+                            None => break,
+                        };
+                        if local_off.saturating_add(30) > bytes.len()
+                            || bytes[local_off..local_off + 4] != [0x50, 0x4b, 0x03, 0x04]
+                        {
+                            continue;
+                        }
+                        let l_name_len =
+                            usize::from(u16::from_le_bytes([bytes[local_off + 26], bytes[local_off + 27]]));
+                        let l_extra_len =
+                            usize::from(u16::from_le_bytes([bytes[local_off + 28], bytes[local_off + 29]]));
+                        let Some(data_start) = local_off
+                            .checked_add(30)
+                            .and_then(|n| n.checked_add(l_name_len))
+                            .and_then(|n| n.checked_add(l_extra_len))
+                        else {
+                            continue;
+                        };
+                        let Some(data_end) = data_start.checked_add(comp_size) else {
+                            continue;
+                        };
+                        if data_end > bytes.len() {
+                            continue;
+                        }
+                        let remaining = MAX_ZIP_TOTAL_BYTES.saturating_sub(total_uncomp);
+                        let cap = remaining.min(MAX_ZIP_ENTRY_BYTES);
+                        let payload = match method {
+                            0 if comp_size <= cap => Some(bytes[data_start..data_end].to_vec()),
+                            8 => inflate(&bytes[data_start..data_end], cap),
+                            _ => None,
+                        };
+                        if let Some(data) = payload {
+                            total_uncomp = total_uncomp.saturating_add(data.len());
+                            entries.push((name, data));
+                        }
+                    }
+                    if !entries.is_empty() {
+                        return entries;
+                    }
+                }
+            }
+            if eocd == min_eocd {
+                break;
+            }
+            eocd -= 1;
+        }
+    }
+
+    // 2. Fallback: sequential Local File Header scan
     let mut entries = Vec::new();
+    let mut total_uncomp = 0usize;
     let mut pos = 0usize;
-    while bytes.len().saturating_sub(pos) >= 30 {
+    while bytes.len().saturating_sub(pos) >= 30 && entries.len() < MAX_ZIP_ENTRIES {
         let sig = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]);
         if sig != 0x0403_4b50 {
             break;
@@ -263,8 +401,8 @@ pub(crate) fn read_stored_zip(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
             bytes[pos + 20],
             bytes[pos + 21],
         ]) as usize;
-        let name_len = u16::from_le_bytes([bytes[pos + 26], bytes[pos + 27]]) as usize;
-        let extra_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
+        let name_len = usize::from(u16::from_le_bytes([bytes[pos + 26], bytes[pos + 27]]));
+        let extra_len = usize::from(u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]));
         let name_start = pos + 30;
         let Some(data_start) = name_start.checked_add(name_len).and_then(|n| n.checked_add(extra_len)) else {
             break;
@@ -276,12 +414,105 @@ pub(crate) fn read_stored_zip(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
             break;
         }
         let name = String::from_utf8_lossy(&bytes[name_start..name_start + name_len]).into_owned();
-        if method == 0 {
-            entries.push((name, bytes[data_start..data_end].to_vec()));
+        let cap = MAX_ZIP_TOTAL_BYTES
+            .saturating_sub(total_uncomp)
+            .min(MAX_ZIP_ENTRY_BYTES);
+        let payload = match method {
+            0 if comp_size <= cap => Some(bytes[data_start..data_end].to_vec()),
+            8 => inflate(&bytes[data_start..data_end], cap),
+            _ => None,
+        };
+        if let Some(data) = payload {
+            total_uncomp = total_uncomp.saturating_add(data.len());
+            entries.push((name, data));
         }
         pos = data_end;
     }
     entries
+}
+
+/// Encodes a DEFLATE-compressed ZIP archive. When `store_first` is `true`, entry 0 is stored
+/// uncompressed (required for EPUB 3.0 `mimetype` entry).
+pub(crate) fn encode_zip_deflated(files: &[(String, &[u8])], store_first: bool) -> Vec<u8> {
+    use std::io::Write as _;
+
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+
+    for (idx, (name, data)) in files.iter().enumerate() {
+        let name_bytes = name.as_bytes();
+        let crc = crc32_ieee(data);
+        let uncomp_size = data.len() as u32;
+        let local_offset = out.len() as u32;
+
+        let should_store = (store_first && idx == 0) || data.len() < 32;
+        let (method, compressed_buf): (u16, Option<Vec<u8>>) = if should_store {
+            (0, None)
+        } else {
+            let mut enc =
+                flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+            if enc.write_all(data).is_ok()
+                && let Ok(def) = enc.finish()
+                && def.len() < data.len()
+            {
+                (8, Some(def))
+            } else {
+                (0, None)
+            }
+        };
+        let payload: &[u8] = compressed_buf.as_deref().unwrap_or(data);
+        let comp_size = payload.len() as u32;
+
+        // Local File Header
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0x0800u16.to_le_bytes());
+        out.extend_from_slice(&method.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0x5421u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&comp_size.to_le_bytes());
+        out.extend_from_slice(&uncomp_size.to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(payload);
+
+        // Central Directory File Header
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0x0800u16.to_le_bytes());
+        central.extend_from_slice(&method.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0x5421u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&comp_size.to_le_bytes());
+        central.extend_from_slice(&uncomp_size.to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&local_offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = files.len() as u16;
+    out.extend_from_slice(&central);
+
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
 }
 
 const fn make_crc32_table() -> [u32; 256] {

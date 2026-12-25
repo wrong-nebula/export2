@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -740,6 +740,34 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "copyright-tag", artist: "Studio", copyright: "Copyright 2026" }),
   },
   {
+    key: "doc-page-range",
+    label: "Slice Pages / Slides",
+    desc: "Keep a 1-based page, slide, or chapter range (PDF/PPTX/EPUB/DOCX/MD)",
+    group: "Documents",
+    create: () => ({ op: "doc-page-range", start: 1, end: 2 }),
+  },
+  {
+    key: "doc-watermark",
+    label: "Document Watermark",
+    desc: "Stamp a diagonal text watermark across every page of PDF/HTML/EPUB/SVG",
+    group: "Documents",
+    create: () => ({ op: "doc-watermark", text: "CONFIDENTIAL", opacity: 0.22, angle_deg: 38, color: "#64748b" }),
+  },
+  {
+    key: "doc-compress-images",
+    label: "Compress Embedded Images",
+    desc: "Recompress images inside DOCX, PPTX, EPUB, or PDF in place",
+    group: "Documents",
+    create: () => ({ op: "doc-compress-images", max_width: 1600, quality: 78 }),
+  },
+  {
+    key: "doc-strip-metadata",
+    label: "Strip Document Metadata",
+    desc: "Scrub author, creator, and editorial metadata from PDF/DOCX/PPTX/EPUB/RTF",
+    group: "Documents",
+    create: () => ({ op: "doc-strip-metadata" }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -952,6 +980,22 @@ const BUILTIN_RECIPES: SavedRecipePreset[] = [
       { id: "pack-cmyk-tiff", label: "CMYK Press TIFF", format: "tiff", suffix: "-cmyk", quality: 100 },
     ],
   },
+  {
+    id: "preset-doc-publish-pdf-epub",
+    name: "Publish Handbook (PDF + EPUB)",
+    description: "Strip author privacy metadata, stamp draft watermark, and fan out multi-page PDF + EPUB 3.0 + DOCX.",
+    builtin: true,
+    targetFormat: "pdf",
+    quality: 90,
+    ops: [
+      { op: "doc-strip-metadata" },
+      { op: "doc-watermark", text: "DRAFT", opacity: 0.2, angle_deg: 38, color: "#64748b" },
+    ],
+    fanout: [
+      { id: "pack-epub", label: "EPUB 3.0 Book", format: "epub", suffix: "-book", quality: 90 },
+      { id: "pack-docx", label: "Word DOCX", format: "docx", suffix: "-doc", quality: 90 },
+    ],
+  },
 ];
 
 const SAVED_RECIPES_KEY = "export2.savedRecipes";
@@ -991,6 +1035,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   palette: ["recolor", "invert", "grayscale", "optimize"],
   video: ["video-preset", "video-contact-sheet", "video-autocrop", "video-faststart"],
   subtitle: ["sub-clean", "sub-wrap", "sub-shift", "sub-style"],
+  document: ["doc-watermark", "doc-page-range", "doc-compress-images", "doc-strip-metadata"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -2337,6 +2382,7 @@ export function App() {
       palette: ["tokens", "css", "gpl", "svg", "png"],
       video: ["mp4", "gif", "png", "avi", "y4m"],
       subtitle: ["vtt", "ass", "srt", "html", "ttml"],
+      document: ["pdf", "epub", "docx", "pptx", "markdown"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -2682,7 +2728,7 @@ export function App() {
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".png,.jpg,.jpeg,.webp,.avif,.jxl,.dng,.cr2,.nef,.arw,.gif,.apng,.bmp,.qoi,.ppm,.pam,.hdr,.exr,.pcx,.fits,.fit,.fts,.ff,.pgm,.pbm,.xbm,.xpm,.sgi,.ras,.cur,.heic,.heif,.jp2,.dds,.ktx2,.tif,.tiff,.tga,.ico,.icns,.psd,.svg,.ai,.json,.lottie,.wav,.aiff,.aif,.au,.snd,.caf,.flac,.mid,.midi,.m4a,.mp3,.ogg,.opus,.mp4,.mov,.mkv,.webm,.avi,.m4v,.3gp,.flv,.ts,.ogv,.y4m,.mjpeg,.m3u8,.srt,.vtt,.ass,.ssa,.sbv,.sub,.lrc,.ttml,.scc,.ase,.gpl,.aco,.cube,.glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pcd,.ttf,.otf,.woff"
+          accept=".png,.jpg,.jpeg,.webp,.avif,.jxl,.dng,.cr2,.nef,.arw,.gif,.apng,.bmp,.qoi,.ppm,.pam,.hdr,.exr,.pcx,.fits,.fit,.fts,.ff,.pgm,.pbm,.xbm,.xpm,.sgi,.ras,.cur,.heic,.heif,.jp2,.dds,.ktx2,.tif,.tiff,.tga,.ico,.icns,.psd,.svg,.ai,.pdf,.md,.markdown,.docx,.pptx,.epub,.rtf,.json,.lottie,.wav,.aiff,.aif,.au,.snd,.caf,.flac,.mid,.midi,.m4a,.mp3,.ogg,.opus,.mp4,.mov,.mkv,.webm,.avi,.m4v,.3gp,.flv,.ts,.ogv,.y4m,.mjpeg,.m3u8,.srt,.vtt,.ass,.ssa,.sbv,.sub,.lrc,.ttml,.scc,.ase,.gpl,.aco,.cube,.glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pcd,.ttf,.otf,.woff"
           style={{ display: "none" }}
           onChange={(e) => {
             if (e.target.files) {
@@ -3533,6 +3579,55 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.document && (
+                      <div className="dock-row">
+                        <span className="dock-label">Document</span>
+                        <div className="pill-list">
+                          <Pill>
+                            {selected.inspection.document.page_count} page
+                            {selected.inspection.document.page_count === 1 ? "" : "s"} ·{" "}
+                            {selected.inspection.document.word_count} words
+                          </Pill>
+                          {selected.inspection.document.embedded_images > 0 && (
+                            <Pill
+                              title="Click to compress embedded images in place"
+                              onClick={() =>
+                                addOp({ op: "doc-compress-images", max_width: 1600, quality: 78 })
+                              }
+                            >
+                              {selected.inspection.document.embedded_images} image
+                              {selected.inspection.document.embedded_images === 1 ? "" : "s"} · Slim
+                            </Pill>
+                          )}
+                          {selected.inspection.document.author && (
+                            <Pill
+                              title="Click to strip author and editorial metadata"
+                              onClick={() => addOp({ op: "doc-strip-metadata" })}
+                            >
+                              Author: {selected.inspection.document.author} · Strip
+                            </Pill>
+                          )}
+                          {selected.inspection.document.pdf_version && (
+                            <Pill mono>PDF {selected.inspection.document.pdf_version}</Pill>
+                          )}
+                          <Pill
+                            title="Stamp a diagonal watermark across pages"
+                            onClick={() =>
+                              addOp({
+                                op: "doc-watermark",
+                                text: "CONFIDENTIAL",
+                                opacity: 0.22,
+                                angle_deg: 38,
+                                color: "#64748b",
+                              })
+                            }
+                          >
+                            + Watermark
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -3610,7 +3705,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Photo & Print", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -6658,6 +6753,108 @@ function OperationEditor({
               value={op.copyright ?? ""}
               placeholder="Copyright 2026 Studio"
               onChange={(e) => onChange({ ...op, copyright: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "doc-page-range" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Start page</span>
+            <Input
+              type="number"
+              min={1}
+              numeric
+              value={op.start}
+              onChange={(e) => onChange({ ...op, start: Math.max(1, Number(e.target.value) || 1) })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>End page</span>
+            <Input
+              type="number"
+              min={1}
+              numeric
+              value={op.end ?? ""}
+              placeholder="End"
+              onChange={(e) =>
+                onChange({ ...op, end: e.target.value ? Math.max(1, Number(e.target.value) || 1) : null })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "doc-watermark" && (
+        <>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Watermark text</span>
+              <Input
+                value={op.text}
+                placeholder="CONFIDENTIAL"
+                onChange={(e) => onChange({ ...op, text: e.target.value })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Angle ({Math.round(op.angle_deg)} deg)</span>
+              <Slider
+                ariaLabel="Watermark angle"
+                min={-90}
+                max={90}
+                step={2}
+                value={op.angle_deg}
+                onChange={(angle_deg) => onChange({ ...op, angle_deg })}
+              />
+            </label>
+          </div>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Opacity ({Math.round(op.opacity * 100)}%)</span>
+              <Slider
+                ariaLabel="Watermark opacity"
+                min={0.05}
+                max={1}
+                step={0.05}
+                value={op.opacity}
+                onChange={(opacity) => onChange({ ...op, opacity })}
+              />
+            </label>
+            <ColorPicker
+              label="Color"
+              value={op.color ?? "#64748b"}
+              assetColors={assetColors}
+              onChange={(hex) => onChange({ ...op, color: hex })}
+            />
+          </div>
+        </>
+      )}
+
+      {op.op === "doc-compress-images" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Max width (px)</span>
+            <Input
+              type="number"
+              min={128}
+              max={4096}
+              numeric
+              value={op.max_width}
+              onChange={(e) =>
+                onChange({ ...op, max_width: Math.max(128, Math.min(4096, Number(e.target.value) || 1600)) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>JPEG Quality ({op.quality})</span>
+            <Slider
+              ariaLabel="Embedded image quality"
+              min={30}
+              max={95}
+              step={1}
+              value={op.quality}
+              onChange={(quality) => onChange({ ...op, quality })}
             />
           </label>
         </div>
