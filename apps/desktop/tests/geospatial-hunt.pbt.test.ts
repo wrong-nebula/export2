@@ -276,3 +276,88 @@ propTest(
     },
   ),
 );
+
+// 7. Wave 12 Polish: Sutherland-Hodgman exact polygon clipping keeps all output coordinates strictly inside bbox
+propTest(
+  "Sutherland-Hodgman geo-clip-bbox clips polygons cleanly within exact bbox bounds without invalid rings",
+  { maxRuns: 24 },
+  property(
+    gen.constantFrom(0.25, 0.4, 0.6),
+    gen.constantFrom(1.4, 1.6, 1.8),
+    (lo, hi) => {
+      const diamond = utf8ToB64(
+        JSON.stringify({
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: { name: "Diamond" },
+              geometry: {
+                type: "Polygon",
+                coordinates: [
+                  [
+                    [0.0, 1.0],
+                    [1.0, 0.0],
+                    [2.0, 1.0],
+                    [1.0, 2.0],
+                    [0.0, 1.0],
+                  ],
+                ],
+              },
+            },
+          ],
+        }),
+      );
+      const res = callWasm<{
+        after: { geo?: GeoInfo | null };
+      }>("export2_process", {
+        bytesBase64: diamond,
+        fileName: "diamond.geojson",
+        ops: [
+          { op: "geo-clip-bbox", min_lon: lo, min_lat: lo, max_lon: hi, max_lat: hi },
+        ] satisfies Operation[],
+        targetFormat: "geojson",
+      });
+      const geo = res.after.geo!;
+      expect(geo.feature_count).toBe(1);
+      expect(geo.invalid_coord_count).toBe(0);
+      expect(geo.total_area_km2).toBeGreaterThan(0);
+      expect(geo.bbox![0]).toBeGreaterThanOrEqual(lo - 1e-5);
+      expect(geo.bbox![1]).toBeGreaterThanOrEqual(lo - 1e-5);
+      expect(geo.bbox![2]).toBeLessThanOrEqual(hi + 1e-5);
+      expect(geo.bbox![3]).toBeLessThanOrEqual(hi + 1e-5);
+    },
+  ),
+);
+
+// 8. Wave 12 Polish: KML gx:Track + DEFLATE KMZ + 3D Z Shapefile elevation preservation + SVG scale bar & elevation sparkline
+propTest(
+  "KML gx:Track, DEFLATE KMZ, 3D Z Shapefile, and cartographic SVG scale bar + elevation profile round-trip cleanly",
+  { maxRuns: 16 },
+  property(gen.constantFrom<Format>("shp", "kmz", "gpx", "svg"), (target) => {
+    const kmlSample = getSampleAssets().find((s) => s.id === "sample-kml")!;
+    const out = callWasm<{
+      outputBase64: string;
+      outputFormat: Format;
+      after: { geo?: GeoInfo | null };
+    }>("export2_process", {
+      bytesBase64: kmlSample.bytesBase64,
+      fileName: kmlSample.name,
+      ops: [],
+      targetFormat: target,
+    });
+    expect(out.outputFormat).toBe(target);
+    if (target === "svg") {
+      const svg = Buffer.from(out.outputBase64, "base64").toString("utf8");
+      expect(svg).toContain('id="scale-bar"');
+      expect(svg).toContain('id="elevation-profile"');
+    } else if (target === "kmz") {
+      const raw = Buffer.from(out.outputBase64, "base64");
+      // Local file header compression method (bytes 8..10) == 8 (DEFLATE)
+      expect(raw[8] | (raw[9] << 8)).toBe(8);
+    } else {
+      expect(out.after.geo?.has_elevation).toBe(true);
+      expect(out.after.geo?.feature_count ?? 0).toBeGreaterThanOrEqual(2);
+    }
+  }),
+);
