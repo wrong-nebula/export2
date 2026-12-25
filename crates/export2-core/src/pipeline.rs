@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    audio, codegen, data, document, font, formats_ext, glb, localization, lottie, mesh_pro,
+    audio, codegen, data, document, font, formats_ext, geo, glb, localization, lottie, mesh_pro,
     palette, photo, psd, raster, subtitle, svg, video,
 };
 use crate::error::{Error, Result};
@@ -199,6 +199,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Dotenv
         | Format::Ics
         | Format::Vcf => localization::inspect(format, bytes),
+        Format::Geojson
+        | Format::GeojsonSeq
+        | Format::Kml
+        | Format::Kmz
+        | Format::Gpx
+        | Format::Topojson
+        | Format::Wkt
+        | Format::Polyline
+        | Format::Shp => geo::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -212,7 +221,6 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Ansi
         | Format::Gcode
         | Format::Hpgl
-        | Format::Geojson
         | Format::Plist
         | Format::Xcassets
         | Format::Glsl
@@ -481,6 +489,7 @@ pub fn process_bytes_with_options(
         Format::Plist | Format::Xcassets | Format::Glsl | Format::DataUri
     ) && output_format != source_format
         && !(source_format.is_localization() && matches!(output_format, Format::Plist | Format::DataUri))
+        && !(source_format.is_geo() && matches!(output_format, Format::Plist | Format::DataUri))
     {
         let (out_bytes, op_desc) = match output_format {
             Format::Plist => (
@@ -626,6 +635,8 @@ pub fn process_bytes_with_options(
         | Format::Sql => {
             if output_format.is_localization() {
                 localization::process_from_data(source_format, bytes, output_format, ops, quality)?
+            } else if output_format.is_geo() {
+                geo::process_from_data(source_format, bytes, output_format, ops, quality)?
             } else {
                 data::process(source_format, bytes, output_format, ops, quality)?
             }
@@ -641,6 +652,15 @@ pub fn process_bytes_with_options(
         | Format::Dotenv
         | Format::Ics
         | Format::Vcf => localization::process(source_format, bytes, output_format, ops, quality)?,
+        Format::Geojson
+        | Format::GeojsonSeq
+        | Format::Kml
+        | Format::Kmz
+        | Format::Gpx
+        | Format::Topojson
+        | Format::Wkt
+        | Format::Polyline
+        | Format::Shp => geo::process(source_format, bytes, output_format, ops, quality)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -654,7 +674,6 @@ pub fn process_bytes_with_options(
         | Format::Ansi
         | Format::Gcode
         | Format::Hpgl
-        | Format::Geojson
         | Format::Plist
         | Format::Xcassets
         | Format::Glsl

@@ -13,8 +13,8 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, merge_data_to_xlsx, merge_documents_to_pdf, merge_localizations, pack_atlas,
-    probe_video_accel, process_bytes_with_options,
+    inspect_file, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo, merge_localizations,
+    pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -129,6 +129,15 @@ enum Command {
         /// Flag `.env` / config / localization files containing unmasked secrets (auto-fixable with `--fix`).
         #[arg(long)]
         forbid_secrets: bool,
+        /// Maximum allowed coordinate vertex count across geospatial features (auto-fixable via `--fix`).
+        #[arg(long)]
+        max_vertices: Option<usize>,
+        /// Flag geospatial files with invalid WGS84 coordinates or unclosed polygon rings (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_invalid_coords: bool,
+        /// Maximum allowed coordinate fractional decimal places (RFC 7946 recommends `6`; auto-fixable via `--fix`).
+        #[arg(long)]
+        max_coord_decimals: Option<u8>,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -400,6 +409,64 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Geospatial, GIS, GPS tracks & cartography: cross-convert `geojson`, `geojsonl`, `kml`, `kmz`, `gpx`, `topojson`, `wkt`, `polyline`, `shp`, `svg`, `png`, `csv`/`xlsx`.
+    Geo(Box<GeoArgs>),
+
+    /// Merge multiple geospatial layers (`geojson`, `gpx`, `kml`, `kmz`, `topojson`, `wkt`, `polyline`, `shp`, `csv`) into one unified map or layer.
+    GeoMerge {
+        /// Ordered input geospatial layers to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination unified geospatial or map output path (`.geojson`, `.kml`, `.kmz`, `.gpx`, `.topojson`, `.wkt`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+struct GeoArgs {
+    /// Input geospatial (`geojson`, `geojsonl`, `kml`, `kmz`, `gpx`, `topojson`, `wkt`, `polyline`, `shp`) or lat/lon tabular file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit output format (`geojson`, `geojsonl`, `kml`, `kmz`, `gpx`, `topojson`, `wkt`, `polyline`, `shp`, `svg`, `png`, `html`, `csv`, `xlsx`, `pdf`).
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Simplify lines and polygon rings using Ramer-Douglas-Peucker tolerance in meters.
+    #[arg(long)]
+    simplify_m: Option<f64>,
+    /// Round coordinate precision to `N` decimal places (`0..=10`).
+    #[arg(long)]
+    decimals: Option<u8>,
+    /// Clip features to bounding box `min_lon,min_lat,max_lon,max_lat`.
+    #[arg(long)]
+    clip_bbox: Option<String>,
+    /// Enforce RFC 7946 Right-Hand Rule polygon winding, close rings, and repair WGS84 bounds.
+    #[arg(long)]
+    rewind: bool,
+    /// Filter to features matching geometry type (`Point`, `LineString`, `Polygon`, etc.).
+    #[arg(long)]
+    geometry_type: Option<String>,
+    /// Filter to features containing property key.
+    #[arg(long)]
+    property_key: Option<String>,
+    /// Filter to features whose `--property-key` value contains this substring.
+    #[arg(long)]
+    property_value: Option<String>,
+    /// Strip properties (pass comma-separated keys to keep, or empty string to strip all).
+    #[arg(long)]
+    keep_properties: Option<String>,
+    /// Strip timestamps and personal/device metadata.
+    #[arg(long)]
+    strip_metadata: bool,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1050,6 +1117,9 @@ fn main() -> Result<()> {
             forbid_missing_translations,
             forbid_placeholder_mismatches,
             forbid_secrets,
+            max_vertices,
+            forbid_invalid_coords,
+            max_coord_decimals,
             fix,
             json,
         } => cmd_check(
@@ -1068,6 +1138,9 @@ fn main() -> Result<()> {
                 forbid_missing_translations,
                 forbid_placeholder_mismatches,
                 forbid_secrets,
+                max_vertices,
+                forbid_invalid_coords,
+                max_coord_decimals,
             },
             fix,
             json,
@@ -1257,6 +1330,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_loc_merge(&inputs, &output, format),
+        Command::Geo(args) => cmd_geo(*args),
+        Command::GeoMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_geo_merge(&inputs, &output, format),
     }
 }
 
@@ -1440,6 +1519,128 @@ fn cmd_loc_merge(inputs: &[PathBuf], output: &Path, explicit_format: Option<Form
         target,
         merged.len()
     );
+    Ok(())
+}
+
+fn cmd_geo_merge(inputs: &[PathBuf], output: &Path, explicit_format: Option<Format>) -> Result<()> {
+    let mut buffers = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let b = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        buffers.push(b);
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = buffers
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let target = explicit_format
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Geojson);
+    let merged = merge_geo(&refs, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² geo-merge: {} layers -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_geo(args: GeoArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.rewind {
+        ops.push(Operation::GeoRewind);
+    }
+    if let Some(tol) = args.simplify_m {
+        ops.push(Operation::GeoSimplify { tolerance_m: tol });
+    }
+    if let Some(decimals) = args.decimals {
+        ops.push(Operation::GeoRoundPrecision { decimals });
+    }
+    if let Some(bbox_str) = &args.clip_bbox {
+        let nums: Vec<f64> = bbox_str
+            .split(',')
+            .filter_map(|s| s.trim().parse::<f64>().ok())
+            .collect();
+        if nums.len() != 4 {
+            bail!("--clip-bbox expects 4 comma-separated floats: min_lon,min_lat,max_lon,max_lat");
+        }
+        ops.push(Operation::GeoClipBbox {
+            min_lon: nums[0],
+            min_lat: nums[1],
+            max_lon: nums[2],
+            max_lat: nums[3],
+        });
+    }
+    if args.geometry_type.is_some()
+        || args.property_key.is_some()
+        || args.property_value.is_some()
+    {
+        ops.push(Operation::GeoFilter {
+            geometry_type: args.geometry_type,
+            property_key: args.property_key,
+            property_value: args.property_value,
+        });
+    }
+    if let Some(keep_raw) = &args.keep_properties {
+        let keys: Vec<String> = keep_raw
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        ops.push(Operation::GeoStripProperties {
+            keep_keys: (!keys.is_empty()).then_some(keys),
+        });
+    }
+    if args.strip_metadata {
+        ops.push(Operation::StripMetadata);
+    }
+    let target = args.format.or_else(|| {
+        args.output
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| e.parse::<Format>().ok())
+    });
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "geo_after": res.after.geo,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² geo: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
     Ok(())
 }
 

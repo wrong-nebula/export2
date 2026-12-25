@@ -232,6 +232,31 @@ pub(crate) fn inspect(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         "#059669".to_owned(),
         "#f8fafc".to_owned(),
     ];
+    let has_wkt = data_info.columns.iter().any(|c| {
+        matches!(
+            c.name.trim().to_ascii_lowercase().as_str(),
+            "wkt" | "geometry" | "geom"
+        )
+    });
+    let has_lat = data_info.columns.iter().any(|c| {
+        matches!(
+            c.name.trim().to_ascii_lowercase().as_str(),
+            "lat" | "latitude" | "y" | "gps_lat"
+        )
+    });
+    let has_lon = data_info.columns.iter().any(|c| {
+        matches!(
+            c.name.trim().to_ascii_lowercase().as_str(),
+            "lon" | "lng" | "long" | "longitude" | "x" | "gps_lon"
+        )
+    });
+    if has_wkt || (has_lat && has_lon) {
+        for geo_fmt in [Format::Geojson, Format::Kml, Format::Gpx, Format::Wkt] {
+            if !info.export_targets.contains(&geo_fmt) {
+                info.export_targets.push(geo_fmt);
+            }
+        }
+    }
     info.data = Some(data_info);
     Ok(info)
 }

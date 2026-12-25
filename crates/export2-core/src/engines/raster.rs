@@ -561,6 +561,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         document: None,
         data: None,
         localization: None,
+        geo: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1198,6 +1199,12 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::LocFillMissing { .. }
             | Operation::LocNormalizePlaceholders { .. }
             | Operation::LocRedactSecrets
+            | Operation::GeoSimplify { .. }
+            | Operation::GeoRoundPrecision { .. }
+            | Operation::GeoClipBbox { .. }
+            | Operation::GeoRewind
+            | Operation::GeoFilter { .. }
+            | Operation::GeoStripProperties { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

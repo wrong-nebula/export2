@@ -145,7 +145,15 @@ export type Format =
   | "ini"
   | "env"
   | "ics"
-  | "vcf";
+  | "vcf"
+  | "geojsonl"
+  | "kml"
+  | "kmz"
+  | "gpx"
+  | "topojson"
+  | "wkt"
+  | "polyline"
+  | "shp";
 
 export type MediaKind =
   | "raster"
@@ -160,7 +168,8 @@ export type MediaKind =
   | "subtitle"
   | "document"
   | "data"
-  | "localization";
+  | "localization"
+  | "geo";
 
 export interface LayerInfo {
   name: string;
@@ -288,6 +297,30 @@ export interface LocalizationInfo {
   preview_entries: CatalogPreviewRow[];
 }
 
+export interface GeoFeaturePreview {
+  name: string;
+  geometry_type: string;
+  vertex_count: number;
+  length_km: number;
+  summary: string;
+}
+
+export interface GeoInfo {
+  feature_count: number;
+  vertex_count: number;
+  geometry_types: string[];
+  bbox?: [number, number, number, number] | null;
+  has_elevation: boolean;
+  min_elevation_m?: number | null;
+  max_elevation_m?: number | null;
+  total_length_km: number;
+  total_area_km2: number;
+  invalid_coord_count: number;
+  max_precision_decimals: number;
+  property_keys: string[];
+  preview_features: GeoFeaturePreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -304,6 +337,7 @@ export interface AssetInspection {
   document?: DocumentInfo | null;
   data?: DataInfo | null;
   localization?: LocalizationInfo | null;
+  geo?: GeoInfo | null;
   export_targets: Format[];
 }
 
@@ -509,6 +543,23 @@ export type Operation =
   | { op: "loc-fill-missing"; fallback?: string | null }
   | { op: "loc-normalize-placeholders"; style: string }
   | { op: "loc-redact-secrets" }
+  | { op: "geo-simplify"; tolerance_m: number }
+  | { op: "geo-round-precision"; decimals: number }
+  | {
+      op: "geo-clip-bbox";
+      min_lon: number;
+      min_lat: number;
+      max_lon: number;
+      max_lat: number;
+    }
+  | { op: "geo-rewind" }
+  | {
+      op: "geo-filter";
+      geometry_type?: string | null;
+      property_key?: string | null;
+      property_value?: string | null;
+    }
+  | { op: "geo-strip-properties"; keep_keys?: string[] | null }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -630,6 +681,9 @@ export interface AssetPolicy {
   forbid_missing_translations?: boolean;
   forbid_placeholder_mismatches?: boolean;
   forbid_secrets?: boolean;
+  max_vertices?: number | null;
+  forbid_invalid_coords?: boolean;
+  max_coord_decimals?: number | null;
 }
 
 export interface PolicyViolation {

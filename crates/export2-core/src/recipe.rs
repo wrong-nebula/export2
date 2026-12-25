@@ -1579,6 +1579,49 @@ pub enum Operation {
     },
     /// Redact detected unmasked secrets and credentials (`API_KEY`, `SECRET`, `TOKEN`, `PASSWORD`, DSNs) with `REDACTED`.
     LocRedactSecrets,
+    /// Simplify geospatial lines and polygon rings using Ramer-Douglas-Peucker with a meter tolerance.
+    GeoSimplify {
+        /// Simplification tolerance in meters (e.g. `10.0`).
+        #[serde(default = "default_geo_tolerance_m")]
+        tolerance_m: f64,
+    },
+    /// Round geospatial coordinates to a fixed decimal precision (`0..=10`, RFC 7946 recommends `6`).
+    GeoRoundPrecision {
+        /// Fractional decimal places (`0..=10`, default `6`).
+        #[serde(default = "default_geo_decimals")]
+        decimals: u8,
+    },
+    /// Clip and filter geospatial features to a WGS84 bounding box `[min_lon, min_lat, max_lon, max_lat]`.
+    GeoClipBbox {
+        /// Western longitude bound (`-180.0..=180.0`).
+        min_lon: f64,
+        /// Southern latitude bound (`-90.0..=90.0`).
+        min_lat: f64,
+        /// Eastern longitude bound (`-180.0..=180.0`).
+        max_lon: f64,
+        /// Northern latitude bound (`-90.0..=90.0`).
+        max_lat: f64,
+    },
+    /// Enforce RFC 7946 Right-Hand Rule polygon winding (CCW exterior, CW holes), close rings, and clamp invalid WGS84 coordinates.
+    GeoRewind,
+    /// Filter geospatial features by geometry type and/or property key/value substring.
+    GeoFilter {
+        /// Optional geometry type filter (`Point`, `LineString`, `Polygon`, `MultiLineString`, `MultiPolygon`, `MultiPoint`).
+        #[serde(default)]
+        geometry_type: Option<String>,
+        /// Optional property key that must exist on matching features.
+        #[serde(default)]
+        property_key: Option<String>,
+        /// Optional case-insensitive substring matched against `property_key`'s value.
+        #[serde(default)]
+        property_value: Option<String>,
+    },
+    /// Strip non-whitelisted properties from geospatial features (or strip all properties when `keep_keys` is empty/omitted).
+    GeoStripProperties {
+        /// Optional list of property keys to preserve (e.g. `["name", "category"]`).
+        #[serde(default)]
+        keep_keys: Option<Vec<String>>,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1633,6 +1676,14 @@ const fn default_data_limit() -> usize {
 
 fn default_loc_placeholder_style() -> String {
     "icu".to_owned()
+}
+
+const fn default_geo_tolerance_m() -> f64 {
+    10.0
+}
+
+const fn default_geo_decimals() -> u8 {
+    6
 }
 
 fn default_hdr_mode() -> String {
@@ -1795,6 +1846,7 @@ fn extract_yaml_vars(yaml: &str) -> BTreeMap<String, String> {
 impl Operation {
     /// Returns the canonical kebab-case identifier for this operation.
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "maps all 96 core operations to kebab-case names")]
     pub const fn kind_name(&self) -> &'static str {
         match self {
             Self::StripLayers { .. } => "strip-layers",
@@ -1889,6 +1941,12 @@ impl Operation {
             Self::LocFillMissing { .. } => "loc-fill-missing",
             Self::LocNormalizePlaceholders { .. } => "loc-normalize-placeholders",
             Self::LocRedactSecrets => "loc-redact-secrets",
+            Self::GeoSimplify { .. } => "geo-simplify",
+            Self::GeoRoundPrecision { .. } => "geo-round-precision",
+            Self::GeoClipBbox { .. } => "geo-clip-bbox",
+            Self::GeoRewind => "geo-rewind",
+            Self::GeoFilter { .. } => "geo-filter",
+            Self::GeoStripProperties { .. } => "geo-strip-properties",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

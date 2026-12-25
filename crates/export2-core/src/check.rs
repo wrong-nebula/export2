@@ -61,6 +61,15 @@ pub struct AssetPolicy {
     /// Flag `.env` / config / localization files containing unmasked secrets or credentials.
     #[serde(default)]
     pub forbid_secrets: bool,
+    /// Maximum allowed coordinate vertex count across geospatial features.
+    #[serde(default)]
+    pub max_vertices: Option<usize>,
+    /// Flag geospatial files containing out-of-range WGS84 coordinates, non-finite values, or unclosed polygon rings.
+    #[serde(default)]
+    pub forbid_invalid_coords: bool,
+    /// Maximum allowed coordinate fractional decimal places (RFC 7946 recommends `6`).
+    #[serde(default)]
+    pub max_coord_decimals: Option<u8>,
 }
 
 /// A single budget violation detected on an asset.
@@ -275,7 +284,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                     | Format::Docx
                     | Format::Pptx
                     | Format::Epub
-            ),
+            ) || info.format.is_geo(),
         });
     }
     if !matches!(
@@ -283,6 +292,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
         crate::format::MediaKind::Document
             | crate::format::MediaKind::Data
             | crate::format::MediaKind::Localization
+            | crate::format::MediaKind::Geo
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -299,6 +309,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
         crate::format::MediaKind::Document
             | crate::format::MediaKind::Data
             | crate::format::MediaKind::Localization
+            | crate::format::MediaKind::Geo
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -432,6 +443,45 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if let Some(max_v) = policy.max_vertices
+        && let Some(geo) = &info.geo
+        && geo.vertex_count > max_v
+    {
+        out.push(PolicyViolation {
+            code: "max-vertices".to_owned(),
+            message: format!(
+                "vertex count {} exceeds geospatial budget {max_v}",
+                geo.vertex_count
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_invalid_coords
+        && let Some(geo) = &info.geo
+        && geo.invalid_coord_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "invalid-coords".to_owned(),
+            message: format!(
+                "geospatial file has {} invalid WGS84 coordinate(s) or unclosed polygon ring(s)",
+                geo.invalid_coord_count
+            ),
+            fixable: true,
+        });
+    }
+    if let Some(max_dec) = policy.max_coord_decimals
+        && let Some(geo) = &info.geo
+        && geo.max_precision_decimals > usize::from(max_dec)
+    {
+        out.push(PolicyViolation {
+            code: "max-coord-decimals".to_owned(),
+            message: format!(
+                "coordinate precision ({} decimals) exceeds limit ({max_dec})",
+                geo.max_precision_decimals
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -486,9 +536,24 @@ fn build_fix_ops(
     if has("config-secrets") {
         ops.push(Operation::LocRedactSecrets);
     }
+    if has("invalid-coords") {
+        ops.push(Operation::GeoRewind);
+    }
+    if has("max-vertices") {
+        ops.push(Operation::GeoSimplify { tolerance_m: 25.0 });
+    }
+    if has("max-coord-decimals")
+        && let Some(max_dec) = policy.max_coord_decimals
+    {
+        ops.push(Operation::GeoRoundPrecision { decimals: max_dec });
+    }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {
             ops.push(Operation::StripMetadata);
+            ops.push(Operation::Optimize);
+        } else if info.format.is_geo() {
+            ops.push(Operation::GeoSimplify { tolerance_m: 15.0 });
+            ops.push(Operation::GeoRoundPrecision { decimals: 5 });
             ops.push(Operation::Optimize);
         } else if matches!(
             info.format,

@@ -1093,6 +1093,88 @@ export function getSampleAssets(): SampleAsset[] {
           "END:VCALENDAR\r\n",
       ),
     },
+    {
+      id: "sample-geojson",
+      label: "Map GeoJSON",
+      name: "bay-trail.geojson",
+      kindLabel: "GeoJSON · 4 features",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            type: "FeatureCollection",
+            name: "SF Bay Trail & Parklands",
+            features: [
+              {
+                type: "Feature",
+                properties: { name: "Presidio Loop", category: "park", surface: "paved" },
+                geometry: {
+                  type: "Polygon",
+                  coordinates: [
+                    [
+                      [-122.478212345678, 37.801234567891],
+                      [-122.456112345678, 37.804834567891],
+                      [-122.452412345678, 37.789534567891],
+                      [-122.476512345678, 37.787934567891],
+                      [-122.478212345678, 37.801234567891],
+                    ],
+                  ],
+                },
+              },
+              {
+                type: "Feature",
+                properties: { name: "Embarcadero Bikeway", category: "trail", difficulty: "easy" },
+                geometry: {
+                  type: "LineString",
+                  coordinates: [
+                    [-122.4771, 37.8085, 8.0],
+                    [-122.4642, 37.8069, 6.5],
+                    [-122.4488, 37.8058, 5.2],
+                    [-122.4325, 37.8062, 4.0],
+                    [-122.4162, 37.8074, 3.8],
+                    [-122.3936, 37.7955, 3.1],
+                  ],
+                },
+              },
+              {
+                type: "Feature",
+                properties: { name: "Crissy Field Overlook", category: "waypoint" },
+                geometry: { type: "Point", coordinates: [-122.4648, 37.8041, 11.4] },
+              },
+              {
+                type: "Feature",
+                properties: { name: "Ferry Building", category: "waypoint" },
+                geometry: { type: "Point", coordinates: [-122.3935, 37.7956, 4.2] },
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-gpx",
+      label: "Track GPX",
+      name: "ridge-run.gpx",
+      kindLabel: "GPX 1.1 · elevation",
+      bytesBase64: utf8ToBase64(
+        '<?xml version="1.0" encoding="UTF-8"?>\n' +
+          '<gpx version="1.1" creator="Export2" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+          "  <metadata><name>Marin Headlands Ridge Run</name></metadata>\n" +
+          '  <wpt lat="37.8271" lon="-122.4995"><ele>280.5</ele><name>Hawk Hill Summit</name></wpt>\n' +
+          "  <trk>\n" +
+          "    <name>Ridge Loop</name>\n" +
+          "    <trkseg>\n" +
+          '      <trkpt lat="37.8324" lon="-122.4796"><ele>62.0</ele><time>2026-06-15T07:00:00Z</time></trkpt>\n' +
+          '      <trkpt lat="37.8301" lon="-122.4872"><ele>148.2</ele><time>2026-06-15T07:08:00Z</time></trkpt>\n' +
+          '      <trkpt lat="37.8271" lon="-122.4995"><ele>280.5</ele><time>2026-06-15T07:19:00Z</time></trkpt>\n' +
+          '      <trkpt lat="37.8235" lon="-122.5078"><ele>195.0</ele><time>2026-06-15T07:28:00Z</time></trkpt>\n' +
+          '      <trkpt lat="37.8268" lon="-122.5224"><ele>44.0</ele><time>2026-06-15T07:40:00Z</time></trkpt>\n' +
+          "    </trkseg>\n" +
+          "  </trk>\n" +
+          "</gpx>\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

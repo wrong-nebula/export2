@@ -208,6 +208,18 @@ function summarizeOp(op: Operation): string {
       return `placeholders -> ${op.style}`;
     case "loc-redact-secrets":
       return "redact config secrets";
+    case "geo-simplify":
+      return `RDP ${op.tolerance_m}m`;
+    case "geo-round-precision":
+      return `${op.decimals} decimals`;
+    case "geo-clip-bbox":
+      return `bbox [${op.min_lon.toFixed(2)},${op.min_lat.toFixed(2)}]`;
+    case "geo-rewind":
+      return "RFC 7946 rewind";
+    case "geo-filter":
+      return op.geometry_type || op.property_key || "filter features";
+    case "geo-strip-properties":
+      return op.keep_keys && op.keep_keys.length > 0 ? `keep ${op.keep_keys.join(",")}` : "strip properties";
     case "optimize":
       return "compact output";
   }

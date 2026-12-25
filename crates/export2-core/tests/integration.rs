@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 140);
+    assert_eq!(Format::all().len(), 148);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -2666,4 +2666,213 @@ fn wave11_localization_configs_calendar_contacts() {
     let vcf_str = String::from_utf8_lossy(&vcf_rt.bytes);
     assert!(vcf_str.contains("grace@navy.mil") && vcf_str.contains("grace@compiler.org"));
     assert!(vcf_str.contains("+1-555-0101") && vcf_str.contains("+1-555-0202"));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 12 geospatial, GIS, GPS track, cartography, merge, explode, audit, and NL test"
+)]
+fn wave12_geospatial_gis_gps_tracks_and_cartography() {
+    use std::path::Path;
+
+    let geojson = br#"{
+  "type": "FeatureCollection",
+  "name": "SF Bay Trail",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "name": "Presidio Loop", "category": "park" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-122.478212345678, 37.801234567891],
+          [-122.456112345678, 37.804834567891],
+          [-122.452412345678, 37.789534567891],
+          [-122.476512345678, 37.787934567891],
+          [-122.478212345678, 37.801234567891]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "Embarcadero Bikeway", "category": "trail" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-122.4771, 37.8085, 8.0],
+          [-122.4642, 37.8069, 6.5],
+          [-122.4488, 37.8058, 5.2],
+          [-122.4325, 37.8062, 4.0],
+          [-122.4162, 37.8074, 3.8],
+          [-122.3936, 37.7955, 3.1]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "Ferry Building", "category": "waypoint" },
+      "geometry": { "type": "Point", "coordinates": [-122.3935, 37.7956, 4.2] }
+    }
+  ]
+}"#;
+
+    // 1. Inspect GeoJSON geodesy & schema
+    let info = inspect_bytes(geojson, Some(Path::new("bay-trail.geojson"))).expect("inspect geojson");
+    assert_eq!(info.format, Format::Geojson);
+    assert_eq!(info.kind, export2_core::MediaKind::Geo);
+    let geo = info.geo.as_ref().expect("geo info");
+    assert_eq!(geo.feature_count, 3);
+    assert_eq!(geo.vertex_count, 12);
+    assert!(geo.has_elevation);
+    assert!(geo.total_length_km > 5.0);
+    assert!(geo.total_area_km2 > 1.0);
+    assert!(geo.max_precision_decimals > 6);
+
+    // 2. Cross-convert across all 9 geospatial formats + SVG/PNG/HTML/Markdown/CSV/XLSX/PDF
+    for target in [
+        Format::Geojson,
+        Format::GeojsonSeq,
+        Format::Kml,
+        Format::Kmz,
+        Format::Gpx,
+        Format::Topojson,
+        Format::Wkt,
+        Format::Polyline,
+        Format::Shp,
+        Format::Svg,
+        Format::Png,
+        Format::Html,
+        Format::Markdown,
+        Format::Csv,
+        Format::Xlsx,
+        Format::Pdf,
+    ] {
+        let out = process_bytes(
+            geojson,
+            Some(Path::new("bay-trail.geojson")),
+            &[],
+            Some(target),
+            None,
+        )
+        .unwrap_or_else(|e| panic!("geojson -> {target} failed: {e}"));
+        assert_eq!(out.output_format, target);
+        assert_ne!(out.bytes.len(), 0);
+        if target.is_geo() {
+            let hint_name = format!("out.{}", target.extension());
+            let reinsp = inspect_bytes(&out.bytes, Some(Path::new(&hint_name)))
+                .unwrap_or_else(|e| panic!("re-inspect {target} failed: {e}"));
+            assert_eq!(reinsp.format, target);
+            assert!(reinsp.geo.as_ref().expect("geo").feature_count >= 1);
+            if target != Format::Polyline {
+                assert_eq!(Format::sniff_bytes(&out.bytes), Some(target));
+            }
+        }
+    }
+
+    // 3. Spatial ops: Rewind + Simplify + RoundPrecision + ClipBbox + Filter + StripProperties
+    let dense_line = br#"{
+  "type": "FeatureCollection",
+  "features": [{
+    "type": "Feature",
+    "properties": { "name": "Dense Track", "secret_tag": "drop-me" },
+    "geometry": {
+      "type": "LineString",
+      "coordinates": [
+        [-122.450000123456, 37.800000123456],
+        [-122.445000123456, 37.800010123456],
+        [-122.440000123456, 37.800005123456],
+        [-122.435000123456, 37.800015123456],
+        [-122.430000123456, 37.800000123456]
+      ]
+    }
+  }]
+}"#;
+    let simplified = process_bytes(
+        dense_line,
+        Some(Path::new("dense.geojson")),
+        &[
+            Operation::GeoSimplify { tolerance_m: 50.0 },
+            Operation::GeoRoundPrecision { decimals: 5 },
+            Operation::GeoStripProperties {
+                keep_keys: Some(vec!["name".to_owned()]),
+            },
+        ],
+        Some(Format::Geojson),
+        None,
+    )
+    .expect("simplify + round + strip");
+    let simp_geo = simplified.after.geo.as_ref().expect("simp geo");
+    assert_eq!(simp_geo.vertex_count, 2);
+    assert!(simp_geo.max_precision_decimals <= 5);
+    assert!(!String::from_utf8_lossy(&simplified.bytes).contains("secret_tag"));
+
+    // 4. Policy audit & auto-fix: invalid coords + unclosed polygon ring + excess decimals
+    let bad_poly = br#"{
+  "type": "FeatureCollection",
+  "features": [{
+    "type": "Feature",
+    "properties": { "name": "Open Ring" },
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [[
+        [-122.47123456789, 37.80123456789],
+        [-122.45123456789, 37.80123456789],
+        [-122.45123456789, 37.78123456789]
+      ]]
+    }
+  }]
+}"#;
+    let policy = export2_core::AssetPolicy {
+        forbid_invalid_coords: true,
+        max_coord_decimals: Some(5),
+        max_width: Some(64),
+        ..export2_core::AssetPolicy::default()
+    };
+    let checked = export2_core::check_bytes("bad.geojson", bad_poly, &policy, true)
+        .expect("check bad geojson");
+    assert!(checked.fixed);
+    assert!(checked.violations.is_empty(), "remaining: {:?}", checked.violations);
+
+    // 5. Bidirectional Tabular CSV (lat/lon) -> GeoJSON & Multi-layer merge_geo (GeoJSON + GPX -> KMZ / SVG)
+    let latlon_csv = b"name,lat,lon,elevation_m,category\nSummit,37.8271,-122.4995,280.5,peak\nTrailhead,37.8324,-122.4796,62.0,start\n";
+    let from_csv = process_bytes(
+        latlon_csv,
+        Some(Path::new("peaks.csv")),
+        &[],
+        Some(Format::Gpx),
+        None,
+    )
+    .expect("csv -> gpx");
+    assert_eq!(from_csv.output_format, Format::Gpx);
+    assert_eq!(from_csv.after.geo.as_ref().expect("gpx geo").feature_count, 2);
+
+    let merged_kmz = export2_core::merge_geo(
+        &[
+            (geojson, Some(Path::new("bay.geojson"))),
+            (&from_csv.bytes, Some(Path::new("peaks.gpx"))),
+        ],
+        Format::Kmz,
+    )
+    .expect("merge geojson + gpx -> kmz");
+    assert_eq!(Format::sniff_bytes(&merged_kmz), Some(Format::Kmz));
+    let merged_info = inspect_bytes(&merged_kmz, Some(Path::new("merged.kmz"))).expect("inspect merged kmz");
+    assert_eq!(merged_info.geo.as_ref().expect("merged geo").feature_count, 5);
+
+    // 6. Explode GeoJSON -> layers/*.geojson + features.csv + map.svg + manifest.json + SHA-256 receipt
+    let exploded = export2_core::explode_bytes(geojson, Some(Path::new("bay-trail.geojson")))
+        .expect("explode geojson");
+    assert_eq!(exploded.source_format, Format::Geojson);
+    assert!(exploded.receipt.file_count >= 6);
+    assert!(exploded.receipt.files.iter().any(|f| f.path.ends_with("map.svg")));
+    assert!(exploded.receipt.files.iter().any(|f| f.path.ends_with("features.csv")));
+
+    // 7. NL compiler for geospatial pipelines
+    let nl = export2_core::compile_natural_language_recipe(
+        "rewind and simplify 20m round coordinates 5 decimals to topojson",
+    );
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::Topojson));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GeoRewind)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GeoSimplify { .. })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GeoRoundPrecision { decimals: 5 })));
 }

@@ -19,7 +19,7 @@ use export2_core::{
     AssetInspection, AssetPolicy, BundleEntry, CombineInput, Format, Operation, Rgba,
     assemble_apng_bytes, assemble_gif_bytes, check_bytes, compile_natural_language_recipe,
     contact_sheet_bytes, create_zip_bundle, diff_bytes, explode_bytes, inspect_bytes,
-    merge_data_to_xlsx, merge_documents_to_pdf, merge_localizations, pack_atlas_bytes,
+    merge_data_to_xlsx, merge_documents_to_pdf, merge_geo, merge_localizations, pack_atlas_bytes,
     process_bytes,
 };
 use serde::{Deserialize, Serialize};
@@ -419,7 +419,16 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
         | Format::Ini
         | Format::Dotenv
         | Format::Ics
-        | Format::Vcf => {
+        | Format::Vcf
+        | Format::Geojson
+        | Format::GeojsonSeq
+        | Format::Kml
+        | Format::Kmz
+        | Format::Gpx
+        | Format::Topojson
+        | Format::Wkt
+        | Format::Polyline
+        | Format::Shp => {
             let fallback = format!("preview.{}", format.extension());
             let effective_hint = hint.unwrap_or_else(|| Path::new(&fallback));
             process_bytes(bytes, Some(effective_hint), &[], Some(Format::Png), None)
@@ -500,7 +509,16 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::Ini
         | Format::Dotenv
         | Format::Ics
-        | Format::Vcf => {
+        | Format::Vcf
+        | Format::Geojson
+        | Format::GeojsonSeq
+        | Format::Kml
+        | Format::Kmz
+        | Format::Gpx
+        | Format::Topojson
+        | Format::Wkt
+        | Format::Polyline
+        | Format::Shp => {
             let fallback = format!("preview.{}", format.extension());
             process_bytes(
                 bytes,
@@ -1287,6 +1305,77 @@ fn loc_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
 pub extern "C" fn export2_loc_merge(ptr: *const u8, len: usize) {
     dispatch_c_abi(ptr, len, |s| {
         let v = loc_merge_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// Merges multiple geospatial layers into one unified target map/layer with a live cartographic preview PNG.
+#[must_use]
+pub fn geo_merge_json(request_json: &str) -> String {
+    match geo_merge_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+fn geo_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmLocMergeRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid request JSON: {e}"))?;
+    if req.items.is_empty() {
+        return Err("geo_merge requires at least one geospatial item".to_owned());
+    }
+    let target = req.target_format.unwrap_or(Format::Geojson);
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.items.len());
+    for item in req.items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.name))?;
+        decoded.push((item.name, bytes));
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = decoded
+        .iter()
+        .map(|(name, bytes)| (bytes.as_slice(), Some(Path::new(name.as_str()))))
+        .collect();
+    let merged_bytes = merge_geo(&refs, target).map_err(|e| e.to_string())?;
+    let fallback_name = format!("merged.{}", target.extension());
+    let info = inspect_bytes(&merged_bytes, Some(Path::new(&fallback_name)))
+        .map_err(|e| e.to_string())?;
+    let preview_png = if target == Format::Png {
+        Some(base64::engine::general_purpose::STANDARD.encode(&merged_bytes))
+    } else if target == Format::Svg {
+        process_bytes(
+            &merged_bytes,
+            Some(Path::new("merged.svg")),
+            &[],
+            Some(Format::Png),
+            None,
+        )
+        .ok()
+        .map(|p| base64::engine::general_purpose::STANDARD.encode(p.bytes))
+    } else {
+        preview_png_for_output(target, &merged_bytes)
+            .map(|png| base64::engine::general_purpose::STANDARD.encode(png))
+    };
+    let geo = info.geo.as_ref();
+    Ok(serde_json::json!({
+        "format": target,
+        "outputBase64": base64::engine::general_purpose::STANDARD.encode(&merged_bytes),
+        "previewPngBase64": preview_png,
+        "byteSize": merged_bytes.len(),
+        "inputCount": decoded.len(),
+        "featureCount": geo.map_or(0, |g| g.feature_count),
+        "vertexCount": geo.map_or(0, |g| g.vertex_count),
+        "totalLengthKm": geo.map_or(0.0, |g| g.total_length_km),
+        "totalAreaKm2": geo.map_or(0.0, |g| g.total_area_km2),
+    }))
+}
+
+/// C-ABI WASM entrypoint for `merge_geo` (N-to-1 multi-layer geospatial merge).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_geo_merge(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = geo_merge_inner(s)?;
         serde_json::to_string(&v).map_err(|e| e.to_string())
     });
 }

@@ -40,6 +40,8 @@ pub enum MediaKind {
     Data,
     /// Localization catalogs, app configs, calendars, and contacts (XCSTRINGS, STRINGS, Android XML, ARB, PO, XLIFF, PROPERTIES, INI, ENV, ICS, VCF).
     Localization,
+    /// Geospatial vector datasets, GPS tracks, and cartographic formats (`GeoJSON`, `GeoJSONSeq`, KML, KMZ, GPX, `TopoJSON`, WKT, Polyline, Shapefile).
+    Geo,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -331,10 +333,27 @@ pub enum Format {
     Ics,
     /// RFC 6350 vCard contacts bundle (`.vcf`).
     Vcf,
+    /// RFC 8142 Newline-Delimited `GeoJSON` Feature Sequence (`.geojsonl`, `.geojsons`).
+    #[serde(rename = "geojsonl")]
+    GeojsonSeq,
+    /// OGC Keyhole Markup Language 2.2 (`.kml`).
+    Kml,
+    /// Compressed Google Earth KMZ Archive (`.kmz`).
+    Kmz,
+    /// GPS Exchange Format 1.1 tracks, routes, and waypoints (`.gpx`).
+    Gpx,
+    /// Quantized shared-arc `TopoJSON` v1 topology (`.topojson`).
+    Topojson,
+    /// OGC Simple Features Well-Known Text / EWKT (`.wkt`).
+    Wkt,
+    /// Google / Mapbox / Strava Encoded Polyline5 (`.polyline`).
+    Polyline,
+    /// ESRI Binary Shapefile geometry (`.shp`).
+    Shp,
 }
 
 impl Format {
-    /// Returns a slice of all 140 core media formats supported by `export2-core`.
+    /// Returns a slice of all 148 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -358,7 +377,8 @@ impl Format {
             Self::Epub, Self::Rtf, Self::Csv, Self::Tsv, Self::Xlsx, Self::JsonData, Self::Jsonl,
             Self::Yaml, Self::Toml, Self::XmlData, Self::Sql, Self::Xcstrings, Self::AppleStrings,
             Self::AndroidXml, Self::Arb, Self::Po, Self::Xliff, Self::Properties, Self::Ini,
-            Self::Dotenv, Self::Ics, Self::Vcf,
+            Self::Dotenv, Self::Ics, Self::Vcf, Self::GeojsonSeq, Self::Kml, Self::Kmz, Self::Gpx,
+            Self::Topojson, Self::Wkt, Self::Polyline, Self::Shp,
         ]
     }
 }
@@ -708,6 +728,37 @@ const LOCALIZATION_EXPORT_TARGETS: &[Format] = &[
     Format::DataUri,
 ];
 
+const GEO_EXPORT_TARGETS: &[Format] = &[
+    Format::Geojson,
+    Format::GeojsonSeq,
+    Format::Kml,
+    Format::Kmz,
+    Format::Gpx,
+    Format::Topojson,
+    Format::Wkt,
+    Format::Polyline,
+    Format::Shp,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Html,
+    Format::Markdown,
+    Format::Pdf,
+    Format::Csv,
+    Format::Tsv,
+    Format::Xlsx,
+    Format::JsonData,
+    Format::Jsonl,
+    Format::Yaml,
+    Format::Toml,
+    Format::XmlData,
+    Format::Sql,
+    Format::Ascii,
+    Format::Plist,
+    Format::DataUri,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -852,6 +903,14 @@ impl Format {
             Self::Dotenv => "env",
             Self::Ics => "ics",
             Self::Vcf => "vcf",
+            Self::GeojsonSeq => "geojsonl",
+            Self::Kml => "kml",
+            Self::Kmz => "kmz",
+            Self::Gpx => "gpx",
+            Self::Topojson => "topojson",
+            Self::Wkt => "wkt",
+            Self::Polyline => "polyline",
+            Self::Shp => "shp",
         }
     }
 
@@ -913,7 +972,6 @@ impl Format {
             | Self::SwiftUi
             | Self::Gcode
             | Self::Hpgl
-            | Self::Geojson
             | Self::Ascii
             | Self::Ansi => MediaKind::Vector,
             Self::Lottie | Self::DotLottie | Self::Smil => MediaKind::Animation,
@@ -990,6 +1048,15 @@ impl Format {
             | Self::Dotenv
             | Self::Ics
             | Self::Vcf => MediaKind::Localization,
+            Self::Geojson
+            | Self::GeojsonSeq
+            | Self::Kml
+            | Self::Kmz
+            | Self::Gpx
+            | Self::Topojson
+            | Self::Wkt
+            | Self::Polyline
+            | Self::Shp => MediaKind::Geo,
         }
     }
 
@@ -1035,6 +1102,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Localization)
     }
 
+    /// Returns `true` when this format is a geospatial, GIS, GPS track, or cartographic format.
+    #[must_use]
+    pub const fn is_geo(self) -> bool {
+        matches!(self.kind(), MediaKind::Geo)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -1076,6 +1149,7 @@ impl Format {
             | Self::Lottie
             | Self::Xcassets
             | Self::Geojson
+            | Self::Topojson
             | Self::SubJson
             | Self::JsonData
             | Self::Xcstrings
@@ -1111,10 +1185,12 @@ impl Format {
             | Self::Po
             | Self::Properties
             | Self::Ini
-            | Self::Dotenv => "text/plain",
+            | Self::Dotenv
+            | Self::Wkt
+            | Self::Polyline => "text/plain",
             Self::Stl => "model/stl",
             Self::Usdz => "model/vnd.usdz+zip",
-            Self::Ase | Self::Aco => "application/octet-stream",
+            Self::Ase | Self::Aco | Self::Shp => "application/octet-stream",
             Self::Ttf => "font/ttf",
             Self::Otf => "font/otf",
             Self::Woff => "font/woff",
@@ -1176,6 +1252,10 @@ impl Format {
             Self::Sql => "application/sql",
             Self::Ics => "text/calendar",
             Self::Vcf => "text/vcard",
+            Self::GeojsonSeq => "application/geo+json-seq",
+            Self::Kml => "application/vnd.google-earth.kml+xml",
+            Self::Kmz => "application/vnd.google-earth.kmz",
+            Self::Gpx => "application/gpx+xml",
         }
     }
 
@@ -1239,7 +1319,15 @@ impl Format {
             Self::Ansi => &[Self::Ansi],
             Self::Gcode => &[Self::Gcode],
             Self::Hpgl => &[Self::Hpgl],
-            Self::Geojson => &[Self::Geojson],
+            Self::Geojson
+            | Self::GeojsonSeq
+            | Self::Kml
+            | Self::Kmz
+            | Self::Gpx
+            | Self::Topojson
+            | Self::Wkt
+            | Self::Polyline
+            | Self::Shp => GEO_EXPORT_TARGETS,
             Self::Plist => &[Self::Plist],
             Self::Xcassets => &[Self::Xcassets],
             Self::Glsl => &[Self::Glsl],
@@ -1385,6 +1473,15 @@ impl Format {
                     "env" => return Ok(Self::Dotenv),
                     "ics" => return Ok(Self::Ics),
                     "vcf" | "vcard" => return Ok(Self::Vcf),
+                    "geojson" => return Ok(Self::Geojson),
+                    "geojsonl" | "geojsons" => return Ok(Self::GeojsonSeq),
+                    "kml" => return Ok(Self::Kml),
+                    "kmz" => return Ok(Self::Kmz),
+                    "gpx" => return Ok(Self::Gpx),
+                    "topojson" => return Ok(Self::Topojson),
+                    "wkt" | "ewkt" => return Ok(Self::Wkt),
+                    "polyline" | "poly" => return Ok(Self::Polyline),
+                    "shp" => return Ok(Self::Shp),
                     _ => {}
                 }
             }
@@ -1648,9 +1745,23 @@ impl Format {
                 }
             }
         }
-        // ZIP container sniffing (.xlsx / .docx / .pptx / .epub / .usdz / .lottie)
+        // ESRI Shapefile binary header: 4-byte BE magic 9994 (0x0000270A) + LE version 1000
+        if bytes.len() >= 100
+            && bytes[0..4] == [0x00, 0x00, 0x27, 0x0A]
+            && i32::from_le_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]) == 1000
+        {
+            return Some(Self::Shp);
+        }
+        // ZIP container sniffing (.xlsx / .docx / .pptx / .epub / .kmz / .usdz / .lottie)
         if bytes.starts_with(b"PK\x03\x04") {
             let entries = read_zip_entries(bytes);
+            if entries.iter().any(|(n, _)| {
+                Path::new(n)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("kml"))
+            }) {
+                return Some(Self::Kmz);
+            }
             if entries.iter().any(|(n, _)| n == "xl/workbook.xml") {
                 return Some(Self::Xlsx);
             }
@@ -1833,8 +1944,25 @@ impl Format {
                 if val.get("cues").and_then(|c| c.as_array()).is_some() {
                     return Some(Self::SubJson);
                 }
+                if val.get("type").and_then(|t| t.as_str()) == Some("Topology")
+                    && val.get("objects").is_some()
+                    && val.get("arcs").is_some()
+                {
+                    return Some(Self::Topojson);
+                }
                 if val.get("type").and_then(|t| t.as_str()).is_some_and(|t| {
-                    matches!(t, "FeatureCollection" | "Feature" | "GeometryCollection")
+                    matches!(
+                        t,
+                        "FeatureCollection"
+                            | "Feature"
+                            | "GeometryCollection"
+                            | "Point"
+                            | "MultiPoint"
+                            | "LineString"
+                            | "MultiLineString"
+                            | "Polygon"
+                            | "MultiPolygon"
+                    )
                 }) {
                     return Some(Self::Geojson);
                 }
@@ -1847,18 +1975,42 @@ impl Format {
                 if val.is_array() || val.is_object() {
                     return Some(Self::JsonData);
                 }
-            } else if trimmed.starts_with('{') {
-                // Multi-line NDJSON / JSONL sniffing: first 2 non-empty lines parse as JSON objects
-                let mut non_empty = trimmed.lines().map(str::trim).filter(|l| !l.is_empty());
-                if let (Some(l1), Some(l2)) = (non_empty.next(), non_empty.next())
+            } else if trimmed.starts_with('{') || trimmed.starts_with('\u{001e}') {
+                // Multi-line GeoJSONSeq / NDJSON sniffing
+                let mut non_empty = trimmed
+                    .lines()
+                    .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{001e}'))
+                    .filter(|l| !l.is_empty());
+                if let Some(l1) = non_empty.next()
                     && l1.starts_with('{')
-                    && l2.starts_with('{')
-                    && serde_json::from_str::<serde_json::Value>(l1).is_ok()
-                    && serde_json::from_str::<serde_json::Value>(l2).is_ok()
+                    && let Ok(v1) = serde_json::from_str::<serde_json::Value>(l1)
                 {
-                    return Some(Self::Jsonl);
+                    if v1.get("type").and_then(|t| t.as_str()) == Some("Feature")
+                        && v1.get("geometry").is_some()
+                    {
+                        return Some(Self::GeojsonSeq);
+                    }
+                    if let Some(l2) = non_empty.next()
+                        && l2.starts_with('{')
+                        && serde_json::from_str::<serde_json::Value>(l2).is_ok()
+                    {
+                        return Some(Self::Jsonl);
+                    }
                 }
             }
+        }
+        if (trimmed.starts_with("<?xml") || trimmed.starts_with("<kml"))
+            && trimmed.contains("<kml")
+        {
+            return Some(Self::Kml);
+        }
+        if (trimmed.starts_with("<?xml") || trimmed.starts_with("<gpx"))
+            && trimmed.contains("<gpx")
+        {
+            return Some(Self::Gpx);
+        }
+        if looks_like_wkt(trimmed) {
+            return Some(Self::Wkt);
         }
         if (trimmed.starts_with("<?xml") || trimmed.starts_with("<xliff"))
             && trimmed.contains("<xliff")
@@ -1901,6 +2053,35 @@ impl Format {
         }
         None
     }
+}
+
+fn looks_like_wkt(s: &str) -> bool {
+    let first = s
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .unwrap_or_default();
+    let check = first
+        .strip_prefix("SRID=")
+        .or_else(|| first.strip_prefix("srid="))
+        .and_then(|rest| rest.split_once(';').map(|(_, g)| g.trim()))
+        .unwrap_or(first);
+    let upper = check.to_ascii_uppercase();
+    [
+        "POINT",
+        "LINESTRING",
+        "POLYGON",
+        "MULTIPOINT",
+        "MULTILINESTRING",
+        "MULTIPOLYGON",
+        "GEOMETRYCOLLECTION",
+    ]
+    .iter()
+    .any(|kw| {
+        upper.starts_with(kw)
+            && upper[kw.len()..].contains('(')
+            && upper.ends_with(')')
+    })
 }
 
 fn looks_like_raw_mp3(bytes: &[u8]) -> bool {
@@ -2171,6 +2352,14 @@ impl fmt::Display for Format {
             Self::Dotenv => "env",
             Self::Ics => "ics",
             Self::Vcf => "vcf",
+            Self::GeojsonSeq => "geojsonl",
+            Self::Kml => "kml",
+            Self::Kmz => "kmz",
+            Self::Gpx => "gpx",
+            Self::Topojson => "topojson",
+            Self::Wkt => "wkt",
+            Self::Polyline => "polyline",
+            Self::Shp => "shp",
         })
     }
 }
@@ -2326,6 +2515,14 @@ impl FromStr for Format {
             "env" | "dotenv" => Ok(Self::Dotenv),
             "ics" | "ical" | "icalendar" => Ok(Self::Ics),
             "vcf" | "vcard" => Ok(Self::Vcf),
+            "geojsonl" | "geojsons" | "geojsonseq" | "ndgeojson" => Ok(Self::GeojsonSeq),
+            "kml" => Ok(Self::Kml),
+            "kmz" => Ok(Self::Kmz),
+            "gpx" => Ok(Self::Gpx),
+            "topojson" | "topo" => Ok(Self::Topojson),
+            "wkt" | "ewkt" => Ok(Self::Wkt),
+            "polyline" | "poly" => Ok(Self::Polyline),
+            "shp" | "shapefile" => Ok(Self::Shp),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),
