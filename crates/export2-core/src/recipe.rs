@@ -512,6 +512,11 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: format!("bio-filter-quality min_qual must be finite and >= 0, got {min_qual}"),
                 });
             }
+            Operation::BioFindOrfs { min_aa } if *min_aa == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "bio-find-orfs min_aa must be >= 1".to_owned(),
+                });
+            }
             _ => {}
         }
     }
@@ -1678,6 +1683,12 @@ pub enum Operation {
     BioCenterMolecule,
     /// Strip descriptive headers, authors, comments, and `INFO` annotations from bio/molecular files.
     BioStripMetadata,
+    /// Scan all 6 reading frames (`+1..+3`, `-1..-3`) of DNA/RNA sequences and extract translated protein ORFs (`>= min_aa`).
+    BioFindOrfs {
+        /// Minimum amino-acid length for retained Open Reading Frames (defaults to `10`).
+        #[serde(default = "default_bio_min_aa")]
+        min_aa: usize,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1752,6 +1763,10 @@ const fn default_bio_phred() -> u8 {
 
 const fn default_bio_qual() -> f64 {
     20.0
+}
+
+const fn default_bio_min_aa() -> usize {
+    10
 }
 
 fn default_hdr_mode() -> String {
@@ -2024,6 +2039,7 @@ impl Operation {
             Self::BioStripHetatm => "bio-strip-hetatm",
             Self::BioCenterMolecule => "bio-center-molecule",
             Self::BioStripMetadata => "bio-strip-metadata",
+            Self::BioFindOrfs { .. } => "bio-find-orfs",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

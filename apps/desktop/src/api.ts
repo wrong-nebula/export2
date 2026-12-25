@@ -1509,6 +1509,9 @@ export function buildCliCommand(
         case "strip-metadata":
           parts.push("--strip-metadata");
           break;
+        case "bio-find-orfs":
+          parts.push(`--find-orfs ${op.min_aa}`);
+          break;
       }
       continue;
     }
@@ -2200,6 +2203,8 @@ export function buildYamlRecipe(
         if (op.max_len != null) lines.push(`        max_len: ${op.max_len}`);
       } else if (op.op === "bio-filter-quality") {
         lines.push(`        min_qual: ${op.min_qual}`);
+      } else if (op.op === "bio-find-orfs") {
+        lines.push(`        min_aa: ${op.min_aa}`);
       }
     }
   }

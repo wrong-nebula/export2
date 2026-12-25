@@ -478,6 +478,7 @@ fn apply_3d_op(
         | Operation::BioStripHetatm
         | Operation::BioCenterMolecule
         | Operation::BioStripMetadata
+        | Operation::BioFindOrfs { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

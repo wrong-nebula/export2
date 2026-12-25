@@ -534,6 +534,11 @@ impl BioDocument {
                 } else {
                     None
                 };
+                let melting_temp_c = if is_protein {
+                    None
+                } else {
+                    seqs.first().and_then(|s| compute_melting_temp_c(&s.seq))
+                };
 
                 BioInfo {
                     domain: "sequence".to_owned(),
@@ -551,6 +556,9 @@ impl BioDocument {
                     molecular_formula: None,
                     molecular_weight_da: mw,
                     has_water_or_hetatm: false,
+                    melting_temp_c,
+                    ring_count: None,
+                    secondary_structure_summary: None,
                     preview_records: preview,
                 }
             }
@@ -606,6 +614,9 @@ impl BioDocument {
                     molecular_formula: None,
                     molecular_weight_da: None,
                     has_water_or_hetatm: false,
+                    melting_temp_c: None,
+                    ring_count: None,
+                    secondary_structure_summary: None,
                     preview_records: preview,
                 }
             }
@@ -661,6 +672,9 @@ impl BioDocument {
                     molecular_formula: None,
                     molecular_weight_da: None,
                     has_water_or_hetatm: false,
+                    melting_temp_c: None,
+                    ring_count: None,
+                    secondary_structure_summary: None,
                     preview_records: preview,
                 }
             }
@@ -717,6 +731,13 @@ impl BioDocument {
                 let is_macro = !residues.is_empty();
                 let formula = format_hill_formula(&elem_counts);
                 let elements: Vec<String> = elem_counts.keys().cloned().collect();
+                let total_rings: usize = mols.iter().map(compute_ring_count).sum();
+                let ring_count = if atom_count > 0 { Some(total_rings) } else { None };
+                let rama_angles: Vec<(f64, f64)> = mols
+                    .iter()
+                    .flat_map(compute_ramachandran_angles)
+                    .collect();
+                let secondary_structure_summary = summarize_secondary_structure(&rama_angles);
 
                 BioInfo {
                     domain: "structure".to_owned(),
@@ -738,6 +759,9 @@ impl BioDocument {
                     molecular_formula: if formula.is_empty() { None } else { Some(formula) },
                     molecular_weight_da: if mw > 0.0 { Some(round2(mw)) } else { None },
                     has_water_or_hetatm,
+                    melting_temp_c: None,
+                    ring_count,
+                    secondary_structure_summary,
                     preview_records: preview,
                 }
             }
@@ -1010,6 +1034,16 @@ fn apply_ops(doc: &mut BioDocument, ops: &[Operation]) -> Vec<String> {
                     }
                 }
                 log.push("bio-strip-metadata".to_owned());
+            }
+            Operation::BioFindOrfs { min_aa } => {
+                if let BioPayload::Sequences(seqs) = &mut doc.payload {
+                    let found = find_six_frame_orfs(seqs, (*min_aa).max(1));
+                    let count = found.len();
+                    if !found.is_empty() {
+                        *seqs = found;
+                    }
+                    log.push(format!("bio-find-orfs (6-frame, min {min_aa} aa -> {count} ORFs)"));
+                }
             }
             Operation::Optimize => {
                 match &mut doc.payload {
@@ -2655,6 +2689,24 @@ fn build_molecule_mesh(doc: &BioDocument) -> Result<TriangleMesh> {
                 [base, base + 3, base + 5],
             ]);
         }
+        // Connect covalent bonds as 6-sided 3D prisms for true ball-and-stick 3D-printable meshes.
+        let atom_limit = mol.atoms.len().min(4000);
+        for bond in mol.bonds.iter().take(6000) {
+            if bond.a >= atom_limit || bond.b >= atom_limit {
+                continue;
+            }
+            let p0 = [
+                mol.atoms[bond.a].x as f32,
+                mol.atoms[bond.a].y as f32,
+                mol.atoms[bond.a].z as f32,
+            ];
+            let p1 = [
+                mol.atoms[bond.b].x as f32,
+                mol.atoms[bond.b].y as f32,
+                mol.atoms[bond.b].z as f32,
+            ];
+            append_bond_prism(&mut verts, &mut tris, p0, p1, 0.14);
+        }
     }
     if verts.is_empty() {
         return Err(Error::codec("bio", "no atoms available for 3D mesh export"));
@@ -3106,12 +3158,61 @@ fn render_bio_svg(doc: &BioDocument, width: u32, height: u32) -> String {
                     );
                     lx += 42.0;
                 }
+
+                // Mini Ramachandran (phi/psi) backbone scatter inset when polypeptide dihedrals exist.
+                let rama = compute_ramachandran_angles(mol);
+                if !rama.is_empty() {
+                    let rx = 776.0;
+                    let ry = 44.0;
+                    let size = 140.0;
+                    let half = size * 0.5;
+                    svg.push_str(r#"<g id="bio-ramachandran">"#);
+                    let _ = writeln!(
+                        svg,
+                        r##"<rect x="{rx:.0}" y="{ry:.0}" width="{size:.0}" height="{size:.0}" rx="8" fill="#0f172a" fill-opacity="0.92" stroke="#334155" stroke-width="1"/>"##
+                    );
+                    let _ = writeln!(
+                        svg,
+                        r##"<line x1="{:.1}" y1="{ry:.0}" x2="{:.1}" y2="{:.1}" stroke="#334155" stroke-dasharray="3 3"/><line x1="{rx:.0}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="#334155" stroke-dasharray="3 3"/>"##,
+                        rx + half,
+                        rx + half,
+                        ry + size,
+                        ry + half,
+                        rx + size,
+                        ry + half
+                    );
+                    let _ = writeln!(
+                        svg,
+                        r##"<text x="{:.1}" y="{:.1}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9">Ramachandran phi/psi</text>"##,
+                        rx + 8.0,
+                        ry + 13.0
+                    );
+                    for &(phi, psi) in rama.iter().take(500) {
+                        let px = rx + ((phi + 180.0) / 360.0).clamp(0.0, 1.0) * size;
+                        let py = ry + (1.0 - ((psi + 180.0) / 360.0).clamp(0.0, 1.0)) * size;
+                        let col = if (-90.0..=-35.0).contains(&phi) && (-70.0..=-10.0).contains(&psi) {
+                            "#38bdf8"
+                        } else if (-170.0..=-70.0).contains(&phi) && (90.0..=170.0).contains(&psi) {
+                            "#34d399"
+                        } else {
+                            "#f59e0b"
+                        };
+                        let _ = writeln!(
+                            svg,
+                            r#"<circle cx="{px:.1}" cy="{py:.1}" r="2.8" fill="{col}" opacity="0.92"/>"#
+                        );
+                    }
+                    svg.push_str("</g>");
+                }
             }
         }
         BioPayload::Sequences(seqs) => {
             let gc_str = info
                 .gc_content_pct
                 .map_or_else(String::new, |g| format!(" | GC {g:.1}%"));
+            let tm_str = info
+                .melting_temp_c
+                .map_or_else(String::new, |t| format!(" | Tm {t:.1} C"));
             let q_str = info
                 .mean_phred_quality
                 .map_or_else(String::new, |q| format!(" | Mean Q{q:.1}"));
@@ -3123,7 +3224,7 @@ fn render_bio_svg(doc: &BioDocument, width: u32, height: u32) -> String {
             );
             let _ = writeln!(
                 svg,
-                r##"<text x="36" y="72" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">{} records | {} bp/aa{gc_str}{q_str}</text>"##,
+                r##"<text x="36" y="72" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">{} records | {} bp/aa{gc_str}{tm_str}{q_str}</text>"##,
                 info.record_count, info.total_bp_or_aa
             );
 
@@ -3742,4 +3843,286 @@ fn sanitize_piece(raw: &str) -> String {
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
+}
+
+fn compute_melting_temp_c(seq: &str) -> Option<f64> {
+    let mut at = 0usize;
+    let mut gc = 0usize;
+    for b in seq.bytes() {
+        match b.to_ascii_uppercase() {
+            b'A' | b'T' | b'U' => at += 1,
+            b'G' | b'C' => gc += 1,
+            _ => {}
+        }
+    }
+    let n = at + gc;
+    if !(6..=200).contains(&n) {
+        return None;
+    }
+    let tm = if n < 14 {
+        (2 * at + 4 * gc) as f64
+    } else {
+        64.9 + 41.0 * (gc as f64 - 16.4) / (n as f64)
+    };
+    Some(round2(tm))
+}
+
+fn compute_ring_count(mol: &BioMolecule) -> usize {
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    let v = mol.atoms.len();
+    if v == 0 || mol.bonds.is_empty() {
+        return 0;
+    }
+    let mut parent: Vec<usize> = (0..v).collect();
+    let mut unique_edges = BTreeSet::new();
+    for b in &mol.bonds {
+        if b.a < v && b.b < v && b.a != b.b {
+            let edge = if b.a < b.b { (b.a, b.b) } else { (b.b, b.a) };
+            if unique_edges.insert(edge) {
+                let ra = find(&mut parent, edge.0);
+                let rb = find(&mut parent, edge.1);
+                if ra != rb {
+                    parent[rb] = ra;
+                }
+            }
+        }
+    }
+    let mut roots = BTreeSet::new();
+    for i in 0..v {
+        roots.insert(find(&mut parent, i));
+    }
+    let e = unique_edges.len();
+    let c = roots.len();
+    (e + c).saturating_sub(v)
+}
+
+#[derive(Default, Clone, Copy)]
+struct BackboneCoords {
+    n: [f64; 3],
+    ca: [f64; 3],
+    c: [f64; 3],
+    mask: u8,
+}
+
+fn compute_ramachandran_angles(mol: &BioMolecule) -> Vec<(f64, f64)> {
+    // Group backbone N, CA, C coordinates by (chain, res_seq).
+    let mut chains: BTreeMap<&str, BTreeMap<i32, BackboneCoords>> = BTreeMap::new();
+    for atom in &mol.atoms {
+        if atom.is_hetatm {
+            continue;
+        }
+        let slot = match atom.name.trim() {
+            "N" => 0u8,
+            "CA" => 1u8,
+            "C" => 2u8,
+            _ => continue,
+        };
+        let entry = chains
+            .entry(atom.chain.as_str())
+            .or_default()
+            .entry(atom.res_seq)
+            .or_default();
+        let pt = [atom.x, atom.y, atom.z];
+        match slot {
+            0 => {
+                entry.n = pt;
+                entry.mask |= 1;
+            }
+            1 => {
+                entry.ca = pt;
+                entry.mask |= 2;
+            }
+            _ => {
+                entry.c = pt;
+                entry.mask |= 4;
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for res_map in chains.values() {
+        let list: Vec<(i32, BackboneCoords)> = res_map
+            .iter()
+            .filter(|(_, v)| v.mask == 7)
+            .map(|(&seq, &bb)| (seq, bb))
+            .collect();
+        for win in list.windows(3) {
+            if win[1].0 == win[0].0 + 1
+                && win[2].0 == win[1].0 + 1
+                && let (Some(phi), Some(psi)) = (
+                    dihedral_deg(win[0].1.c, win[1].1.n, win[1].1.ca, win[1].1.c),
+                    dihedral_deg(win[1].1.n, win[1].1.ca, win[1].1.c, win[2].1.n),
+                )
+            {
+                out.push((phi, psi));
+            }
+        }
+    }
+    out
+}
+
+fn dihedral_deg(p0: [f64; 3], p1: [f64; 3], p2: [f64; 3], p3: [f64; 3]) -> Option<f64> {
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let norm = |a: [f64; 3]| dot(a, a).sqrt();
+
+    let b0 = sub(p0, p1);
+    let b1 = sub(p2, p1);
+    let b2 = sub(p3, p2);
+    let b1_len = norm(b1);
+    if b1_len < 1e-6 {
+        return None;
+    }
+    let u1 = [b1[0] / b1_len, b1[1] / b1_len, b1[2] / b1_len];
+    let v = sub(b0, [u1[0] * dot(b0, u1), u1[1] * dot(b0, u1), u1[2] * dot(b0, u1)]);
+    let w = sub(b2, [u1[0] * dot(b2, u1), u1[1] * dot(b2, u1), u1[2] * dot(b2, u1)]);
+    let x = dot(v, w);
+    let y = dot(cross(u1, v), w);
+    if x.abs() < 1e-9 && y.abs() < 1e-9 {
+        return None;
+    }
+    Some(y.atan2(x).to_degrees())
+}
+
+fn summarize_secondary_structure(angles: &[(f64, f64)]) -> Option<String> {
+    if angles.is_empty() {
+        return None;
+    }
+    let mut alpha = 0usize;
+    let mut beta = 0usize;
+    for &(phi, psi) in angles {
+        if (-90.0..=-35.0).contains(&phi) && (-70.0..=-10.0).contains(&psi) {
+            alpha += 1;
+        } else if (-170.0..=-70.0).contains(&phi) && (90.0..=170.0).contains(&psi) {
+            beta += 1;
+        }
+    }
+    let total = angles.len();
+    let coil = total.saturating_sub(alpha + beta);
+    let pct = |k: usize| ((k as f64 / total as f64) * 100.0).round() as usize;
+    Some(format!(
+        "alpha {}% / beta {}% / coil {}% ({total} dihedrals)",
+        pct(alpha),
+        pct(beta),
+        pct(coil)
+    ))
+}
+
+fn append_bond_prism(
+    verts: &mut Vec<[f32; 3]>,
+    tris: &mut Vec<[usize; 3]>,
+    p0: [f32; 3],
+    p1: [f32; 3],
+    radius: f32,
+) {
+    let dx = p1[0] - p0[0];
+    let dy = p1[1] - p0[1];
+    let dz = p1[2] - p0[2];
+    let len = (dx * dx + dy * dy + dz * dz).sqrt();
+    if len < 1e-4 {
+        return;
+    }
+    let axis = [dx / len, dy / len, dz / len];
+    let up = if axis[1].abs() < 0.9 {
+        [0.0f32, 1.0, 0.0]
+    } else {
+        [1.0f32, 0.0, 0.0]
+    };
+    let u_raw = [
+        axis[1] * up[2] - axis[2] * up[1],
+        axis[2] * up[0] - axis[0] * up[2],
+        axis[0] * up[1] - axis[1] * up[0],
+    ];
+    let u_len = (u_raw[0] * u_raw[0] + u_raw[1] * u_raw[1] + u_raw[2] * u_raw[2])
+        .sqrt()
+        .max(1e-6);
+    let u = [u_raw[0] / u_len, u_raw[1] / u_len, u_raw[2] / u_len];
+    let v = [
+        axis[1] * u[2] - axis[2] * u[1],
+        axis[2] * u[0] - axis[0] * u[2],
+        axis[0] * u[1] - axis[1] * u[0],
+    ];
+
+    let sides = 6usize;
+    let base = verts.len();
+    for s in 0..sides {
+        let ang = (s as f32) * std::f32::consts::TAU / (sides as f32);
+        let (ca, sa) = (ang.cos() * radius, ang.sin() * radius);
+        let ox = u[0] * ca + v[0] * sa;
+        let oy = u[1] * ca + v[1] * sa;
+        let oz = u[2] * ca + v[2] * sa;
+        verts.push([p0[0] + ox, p0[1] + oy, p0[2] + oz]);
+        verts.push([p1[0] + ox, p1[1] + oy, p1[2] + oz]);
+    }
+    for s in 0..sides {
+        let next = (s + 1) % sides;
+        let a0 = base + s * 2;
+        let a1 = a0 + 1;
+        let b0 = base + next * 2;
+        let b1 = b0 + 1;
+        tris.push([a0, b0, b1]);
+        tris.push([a0, b1, a1]);
+    }
+}
+
+fn find_six_frame_orfs(seqs: &[BioSequence], min_aa: usize) -> Vec<BioSequence> {
+    let mut out = Vec::new();
+    for s in seqs {
+        let fwd = s.seq.to_ascii_uppercase();
+        let rev = reverse_complement(&fwd, fwd.contains('U'));
+        let strands = [('+', &fwd), ('-', &rev)];
+        let mut orf_idx = 1usize;
+
+        for (strand, strand_seq) in strands {
+            let len_bp = strand_seq.len();
+            for frame_off in 0..3usize {
+                let translated = translate_dna_or_rna(strand_seq, frame_off);
+                let aa_bytes = translated.as_bytes();
+                let mut i = 0usize;
+                while i < aa_bytes.len() {
+                    if aa_bytes[i] == b'M' {
+                        let mut end = i + 1;
+                        while end < aa_bytes.len() && aa_bytes[end] != b'*' {
+                            end += 1;
+                        }
+                        let orf_len = end - i;
+                        if orf_len >= min_aa {
+                            let nt_start = frame_off + i * 3 + 1;
+                            let nt_end = (frame_off + end * 3).min(len_bp);
+                            let prot = String::from_utf8_lossy(&aa_bytes[i..end]).into_owned();
+                            out.push(BioSequence {
+                                id: format!("{}_ORF{orf_idx}", s.id),
+                                description: format!(
+                                    "frame={strand}{} range={nt_start}..{nt_end} len={orf_len}aa",
+                                    frame_off + 1
+                                ),
+                                seq: prot,
+                                qual: None,
+                                features: Vec::new(),
+                            });
+                            orf_idx += 1;
+                        }
+                        i = end + 1;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| b.seq.len().cmp(&a.seq.len()).then_with(|| a.id.cmp(&b.id)));
+    out
 }

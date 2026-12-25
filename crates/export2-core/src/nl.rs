@@ -640,6 +640,11 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("center molecule") || lower.contains("center atoms") || lower.contains("center pdb") {
         ops.push(Operation::BioCenterMolecule);
     }
+    if lower.contains("find orf") || lower.contains("open reading frame") || lower.contains("orfs") {
+        let min_aa = extract_number_with_prefix(&lower, "min ")
+            .map_or(10usize, |n| (n as usize).clamp(3, 500));
+        ops.push(Operation::BioFindOrfs { min_aa });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),

@@ -354,6 +354,9 @@ export interface BioInfo {
   molecular_formula?: string | null;
   molecular_weight_da?: number | null;
   has_water_or_hetatm: boolean;
+  melting_temp_c?: number | null;
+  ring_count?: number | null;
+  secondary_structure_summary?: string | null;
   preview_records: BioRecordPreview[];
 }
 
@@ -606,6 +609,7 @@ export type Operation =
   | { op: "bio-strip-hetatm" }
   | { op: "bio-center-molecule" }
   | { op: "bio-strip-metadata" }
+  | { op: "bio-find-orfs"; min_aa: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {

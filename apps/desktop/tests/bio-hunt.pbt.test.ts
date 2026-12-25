@@ -261,3 +261,81 @@ propTest(
     },
   ),
 );
+
+// 8. Wave 13 Polish: 6-frame ORF finder detects forward and reverse-strand ORFs and DNA Tm is finite
+propTest(
+  "bio-find-orfs scans all 6 reading frames on forward and reverse-complement strands and reports DNA Tm",
+  { maxRuns: 24 },
+  property(
+    gen.constantFrom(
+      "ATGGTGAGCAAGGGCGAGGAGCTGTTCACCTAA",
+      "CCCATGGCTGCTAAAGGTGAAGAACTGTTCTAA",
+      "TTAGGTGAACAGCTCCTCGCCCTTGCTCACCAT",
+    ),
+    (dna) => {
+      const fasta = `>orf_probe\n${dna}\n`;
+      const insp = callWasm<{ inspection: { bio?: BioInfo | null } }>("export2_inspect", {
+        bytesBase64: utf8ToB64(fasta),
+        fileName: "orf.fasta",
+      });
+      expect(insp.inspection.bio?.melting_temp_c).toBeGreaterThan(20);
+      expect(insp.inspection.bio?.melting_temp_c).toBeLessThan(120);
+
+      const res = callWasm<{ outputBase64: string; after: { bio?: BioInfo | null } }>(
+        "export2_process",
+        {
+          bytesBase64: utf8ToB64(fasta),
+          fileName: "orf.fasta",
+          ops: [{ op: "bio-find-orfs", min_aa: 8 }],
+          targetFormat: "fasta",
+        },
+      );
+      const out = b64ToUtf8(res.outputBase64);
+      expect(res.after.bio?.molecule_type).toBe("protein");
+      expect(out).toContain("frame=");
+      expect(out).toContain("M");
+    },
+  ),
+);
+
+// 9. Wave 13 Polish: Caffeine SDF Euler ring count (2), ball-and-stick 3D OBJ prisms, and BioVCF panel quality filter
+propTest(
+  "Caffeine SDF computes exact 2-ring topology + ball-and-stick OBJ prisms and BioVCF fixture filters LowQual variants",
+  { maxRuns: 12 },
+  property(gen.constantFrom<Format>("obj", "stl", "pdb", "mmcif", "svg"), (molTarget) => {
+    const samples = getSampleAssets();
+    const sdf = samples.find((s) => s.id === "sample-sdf");
+    const vcf = samples.find((s) => s.id === "sample-biovcf");
+    expect(sdf).toBeDefined();
+    expect(vcf).toBeDefined();
+
+    const sdfInsp = callWasm<{ inspection: { bio?: BioInfo | null } }>("export2_inspect", {
+      bytesBase64: sdf!.bytesBase64,
+      fileName: sdf!.name,
+    });
+    expect(sdfInsp.inspection.bio?.ring_count).toBe(2);
+    expect(sdfInsp.inspection.bio?.bond_count).toBe(15);
+
+    const out = callWasm<{ outputBase64: string; outputBytes: number }>("export2_process", {
+      bytesBase64: sdf!.bytesBase64,
+      fileName: sdf!.name,
+      ops: [{ op: "bio-center-molecule" }],
+      targetFormat: molTarget,
+    });
+    expect(out.outputBytes).toBeGreaterThan(100);
+    if (molTarget === "obj") {
+      const obj = b64ToUtf8(out.outputBase64);
+      const vCount = obj.split("\n").filter((l) => l.startsWith("v ")).length;
+      expect(vCount).toBeGreaterThanOrEqual(260);
+    }
+
+    const filteredVcf = callWasm<{ after: { bio?: BioInfo | null } }>("export2_process", {
+      bytesBase64: vcf!.bytesBase64,
+      fileName: vcf!.name,
+      ops: [{ op: "bio-filter-quality", min_qual: 30 }],
+      targetFormat: "biovcf",
+    });
+    expect(filteredVcf.after.bio?.record_count).toBe(3);
+  }),
+);
+

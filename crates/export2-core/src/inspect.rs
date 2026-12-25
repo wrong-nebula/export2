@@ -456,6 +456,15 @@ pub struct BioInfo {
     pub molecular_weight_da: Option<f64>,
     /// Whether `PDB`/`mmCIF` contains solvent water (`HOH`) or non-polymer `HETATM` ligands.
     pub has_water_or_hetatm: bool,
+    /// Estimated DNA oligonucleotide melting temperature (`Tm`) in Celsius when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub melting_temp_c: Option<f64>,
+    /// Topological ring count (Euler cyclomatic number `E - V + C`) for molecular graphs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ring_count: Option<usize>,
+    /// Ramachandran backbone secondary-structure summary (`alpha`/`beta`/`coil`) for polypeptide chains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_structure_summary: Option<String>,
     /// Up to 12 leading records for instant inspection and UI preview.
     #[serde(default)]
     pub preview_records: Vec<BioRecordPreview>,

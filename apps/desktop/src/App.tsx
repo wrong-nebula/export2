@@ -968,6 +968,13 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "bio-strip-metadata" }),
   },
   {
+    key: "bio-find-orfs",
+    label: "Find 6-Frame ORFs",
+    desc: "Scan all 6 reading frames (+1..+3, -1..-3) and extract translated protein ORFs",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-find-orfs", min_aa: 10 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -4089,6 +4096,9 @@ export function App() {
                           {selected.inspection.bio.gc_content_pct != null && (
                             <Pill mono>GC {selected.inspection.bio.gc_content_pct.toFixed(1)}%</Pill>
                           )}
+                          {selected.inspection.bio.melting_temp_c != null && (
+                            <Pill mono>Tm {selected.inspection.bio.melting_temp_c.toFixed(1)} °C</Pill>
+                          )}
                           {selected.inspection.bio.mean_phred_quality != null && (
                             <Pill
                               mono
@@ -4105,6 +4115,15 @@ export function App() {
                                 ? ` · ${selected.inspection.bio.molecular_weight_da.toFixed(1)} Da`
                                 : ""}
                             </Pill>
+                          )}
+                          {selected.inspection.bio.ring_count != null && selected.inspection.bio.ring_count > 0 && (
+                            <Pill mono>
+                              {selected.inspection.bio.ring_count}{" "}
+                              {selected.inspection.bio.ring_count === 1 ? "ring" : "rings"}
+                            </Pill>
+                          )}
+                          {selected.inspection.bio.secondary_structure_summary && (
+                            <Pill mono>{selected.inspection.bio.secondary_structure_summary}</Pill>
                           )}
                           {selected.inspection.bio.atom_count > 0 && (
                             <Pill mono>
@@ -4127,12 +4146,22 @@ export function App() {
                               + Center 3D
                             </Pill>
                           ) : (
-                            <Pill
-                              title="Reverse-complement DNA/RNA sequences"
-                              onClick={() => addOp({ op: "bio-reverse-complement" })}
-                            >
-                              + RevComp
-                            </Pill>
+                            <>
+                              <Pill
+                                title="Reverse-complement DNA/RNA sequences"
+                                onClick={() => addOp({ op: "bio-reverse-complement" })}
+                              >
+                                + RevComp
+                              </Pill>
+                              {selected.inspection.bio.domain === "sequence" && (
+                                <Pill
+                                  title="Scan all 6 reading frames (+1..-3) for protein ORFs"
+                                  onClick={() => addOp({ op: "bio-find-orfs", min_aa: 10 })}
+                                >
+                                  + Find ORFs
+                                </Pill>
+                              )}
+                            </>
                           )}
                         </div>
                       </div>
@@ -7785,6 +7814,27 @@ function OperationEditor({
               value={op.min_qual}
               onChange={(e) =>
                 onChange({ ...op, min_qual: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "bio-find-orfs" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Min ORF Length (aa)</span>
+            <Input
+              type="number"
+              min={1}
+              step={5}
+              numeric
+              value={op.min_aa}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  min_aa: Math.max(1, Math.round(Number(e.target.value) || 10)),
+                })
               }
             />
           </label>

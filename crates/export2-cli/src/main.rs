@@ -496,6 +496,9 @@ struct BioArgs {
     /// Strip descriptive headers, authors, comments, and `INFO` annotations.
     #[arg(long)]
     strip_metadata: bool,
+    /// Scan all 6 reading frames and extract translated protein ORFs with at least `MIN_AA` residues.
+    #[arg(long)]
+    find_orfs: Option<usize>,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -1797,6 +1800,9 @@ fn cmd_bio(args: &BioArgs) -> Result<()> {
     }
     if args.strip_metadata {
         ops.push(Operation::BioStripMetadata);
+    }
+    if let Some(min_aa) = args.find_orfs {
+        ops.push(Operation::BioFindOrfs { min_aa });
     }
     let target = args.format.or_else(|| {
         args.output
