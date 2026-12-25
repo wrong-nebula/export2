@@ -11,12 +11,10 @@ use crate::inspect::AssetInspection;
 #[must_use]
 pub(crate) fn svg_to_tsx(svg: &str, component_name: &str) -> String {
     let comp = to_pascal_case(component_name);
-    let mut body = svg.trim().to_owned();
-    // Strip XML declaration if present
-    if let Some(rest) = body.strip_prefix("<?xml")
-        && let Some(end) = rest.find("?>")
-    {
-        body = rest[end + 2..].trim().to_owned();
+    let mut body = strip_xml_comments(svg.trim());
+    // Strip XML declaration and DOCTYPE prologue if present, jumping straight to `<svg`
+    if let Some(svg_start) = body.find("<svg") {
+        body = body[svg_start..].trim().to_owned();
     }
     // Convert common SVG kebab-case attributes to React camelCase
     for (kebab, camel) in [
@@ -34,14 +32,35 @@ pub(crate) fn svg_to_tsx(svg: &str, component_name: &str) -> String {
     ] {
         body = body.replace(kebab, camel);
     }
-    // Spread `{...props}` into the opening `<svg ...>` tag
+    // Spread `{...props}` into the opening `<svg ...>` tag (preserving self-closing `/>`)
     if let Some(gt) = body.find('>') {
-        body.insert_str(gt, " {...props}");
+        let insert_at = if gt > 0 && body.as_bytes()[gt - 1] == b'/' {
+            gt - 1
+        } else {
+            gt
+        };
+        body.insert_str(insert_at, " {...props}");
     }
 
     format!(
         "import type {{ SVGProps }} from \"react\";\n\nexport function {comp}(props: SVGProps<SVGSVGElement>) {{\n  return (\n    {body}\n  );\n}}\n\nexport default {comp};\n"
     )
+}
+
+fn strip_xml_comments(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 4..];
+        if let Some(end) = after.find("-->") {
+            rest = &after[end + 3..];
+        } else {
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Converts an SVG markup string into an Android `VectorDrawable` XML resource.
@@ -222,7 +241,10 @@ pub(crate) fn inspection_to_w3c_tokens(info: &AssetInspection, asset_name: &str)
 #[must_use]
 pub(crate) fn inspection_to_css_tokens(info: &AssetInspection, asset_name: &str) -> Vec<u8> {
     let mut out = String::new();
-    let _ = writeln!(out, "/* Export2 Design Tokens for {asset_name} ({}) */", info.format);
+    let safe_name = asset_name
+        .replace("*/", "* /")
+        .replace(['\r', '\n'], " ");
+    let _ = writeln!(out, "/* Export2 Design Tokens for {safe_name} ({}) */", info.format);
     let _ = writeln!(out, ":root {{");
     for (idx, hex) in info.colors.iter().take(16).enumerate() {
         let _ = writeln!(out, "  --e2-color-{}: {hex};", idx + 1);
@@ -298,15 +320,22 @@ fn extract_svg_viewport(svg: &str) -> (f32, f32) {
             .split(|c: char| c.is_whitespace() || c == ',')
             .filter_map(|t| t.parse::<f32>().ok())
             .collect();
-        if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+        if nums.len() == 4
+            && nums[2].is_finite()
+            && nums[3].is_finite()
+            && nums[2] > 0.0
+            && nums[3] > 0.0
+        {
             return (nums[2], nums[3]);
         }
     }
     let w = extract_attr(svg, "width")
         .and_then(|v| v.trim_end_matches("px").parse::<f32>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or(24.0);
     let h = extract_attr(svg, "height")
         .and_then(|v| v.trim_end_matches("px").parse::<f32>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or(24.0);
     (w, h)
 }

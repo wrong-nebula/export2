@@ -31,9 +31,10 @@ pub(crate) fn inspect(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
             if let Some(rest) = trimmed.strip_prefix("TITLE") {
                 rest.trim().trim_matches('"').clone_into(&mut title);
             } else if let Some(rest) = trimmed.strip_prefix("LUT_3D_SIZE") {
-                size = rest.trim().parse::<u32>().unwrap_or(17);
+                size = rest.trim().parse::<u32>().unwrap_or(17).clamp(2, 256);
             }
         }
+        let entries = u64::from(size) * u64::from(size) * u64::from(size);
         info.width = Some(size);
         info.height = Some(size);
         info.colors = vec!["#1e293b".to_owned(), "#2563eb".to_owned(), "#f59e0b".to_owned()];
@@ -44,7 +45,7 @@ pub(crate) fn inspect(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
                 layer_type: "lut-title".to_owned(),
             },
             LayerInfo {
-                name: format!("Grid: {size}x{size}x{size} ({} entries)", size * size * size),
+                name: format!("Grid: {size}x{size}x{size} ({entries} entries)"),
                 visible: true,
                 layer_type: "lut-grid".to_owned(),
             },
