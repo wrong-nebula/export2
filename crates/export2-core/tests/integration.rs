@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 120);
+    assert_eq!(Format::all().len(), 129);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -2263,5 +2263,103 @@ fn wave9_documents_pdf_ooxml_epub_markdown_rtf() {
     let exploded = export2_core::explode_bytes(&pptx.bytes, Some(Path::new("deck.pptx")))
         .expect("explode pptx");
     assert_eq!(exploded.source_format, Format::Pptx);
+    assert!(exploded.receipt.file_count >= 3);
+}
+
+#[test]
+fn wave10_data_spreadsheets_xlsx_csv_jsonl_yaml_toml_xml_sql() {
+    use std::path::Path;
+    let csv = b"id,name,email,phone,revenue,region\n\
+1,Alice,alice@acme.io,+1-555-234-5678,4200,US\n\
+2,Bob,bob@beta.dev,+1-555-876-5432,1850,EU\n\
+2,Bob,bob@beta.dev,+1-555-876-5432,1850,EU\n\
+3,Cara,cara@gamma.org,+1-555-345-6789,9100,US\n";
+
+    // 1. Inspect CSV schema & PII detection
+    let info = inspect_bytes(csv, Some(Path::new("sales.csv"))).expect("inspect csv");
+    assert_eq!(info.format, Format::Csv);
+    let data = info.data.as_ref().expect("data info");
+    assert_eq!(data.row_count, 4);
+    assert_eq!(data.column_count, 6);
+    assert!(data.pii_columns.iter().any(|c| c == "email"));
+    assert!(data.pii_columns.iter().any(|c| c == "phone"));
+
+    // 2. Cross-convert across all 9 data formats + Markdown/HTML/PDF/SVG/PNG
+    for target in [
+        Format::Tsv,
+        Format::Xlsx,
+        Format::JsonData,
+        Format::Jsonl,
+        Format::Yaml,
+        Format::Toml,
+        Format::XmlData,
+        Format::Sql,
+        Format::Markdown,
+        Format::Html,
+        Format::Pdf,
+        Format::Svg,
+        Format::Png,
+    ] {
+        let out = process_bytes(csv, Some(Path::new("sales.csv")), &[], Some(target), None)
+            .unwrap_or_else(|e| panic!("csv -> {target} failed: {e}"));
+        assert_ne!(out.bytes.len(), 0);
+        if target.is_data() {
+            let hint_name = format!("out.{}", target.extension());
+            let reinsp = inspect_bytes(&out.bytes, Some(Path::new(&hint_name)))
+                .unwrap_or_else(|e| panic!("re-inspect {target} failed: {e}"));
+            assert_eq!(reinsp.format, target);
+            let rd = reinsp.data.expect("re-inspected data info");
+            assert_eq!(rd.row_count, 4, "row count mismatch for {target}");
+            assert_eq!(rd.column_count, 6, "col count mismatch for {target}");
+        }
+    }
+
+    // 3. Dedupe + Filter + Sort + Select + MaskPii -> XLSX
+    let processed = process_bytes(
+        csv,
+        Some(Path::new("sales.csv")),
+        &[
+            Operation::DataDedupe { columns: None },
+            Operation::DataFilter {
+                column: "revenue".to_owned(),
+                cmp: "gte".to_owned(),
+                value: "2000".to_owned(),
+            },
+            Operation::DataSort {
+                column: "revenue".to_owned(),
+                descending: true,
+            },
+            Operation::DataMaskPii { columns: None },
+            Operation::DataSelectColumns {
+                columns: vec!["name".to_owned(), "email".to_owned(), "revenue".to_owned()],
+            },
+        ],
+        Some(Format::Xlsx),
+        None,
+    )
+    .expect("query + mask -> xlsx");
+    let after_data = processed.after.data.as_ref().expect("xlsx data info");
+    assert_eq!(after_data.row_count, 2);
+    assert_eq!(after_data.column_count, 3);
+    assert_eq!(after_data.pii_columns.len(), 0);
+    assert_eq!(after_data.preview_rows[0][0], "Cara");
+    assert!(after_data.preview_rows[0][1].contains("***@"));
+
+    // 4. Data-aware check_bytes auto-fixes PII + row limit
+    let policy = export2_core::AssetPolicy {
+        max_width: Some(64),
+        max_rows: Some(2),
+        forbid_pii: true,
+        ..Default::default()
+    };
+    let fixed = export2_core::check_bytes("sales.csv", csv, &policy, true).expect("check csv");
+    assert!(fixed.fixed);
+    assert_eq!(fixed.violations.len(), 0);
+
+    // 5. Explode XLSX -> ZIP with sheets/sheet1.csv + schema.json + table.md
+    let exploded =
+        export2_core::explode_bytes(&processed.bytes, Some(Path::new("sales.xlsx")))
+            .expect("explode xlsx");
+    assert_eq!(exploded.source_format, Format::Xlsx);
     assert!(exploded.receipt.file_count >= 3);
 }

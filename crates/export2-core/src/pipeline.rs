@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    audio, codegen, document, font, formats_ext, glb, lottie, mesh_pro, palette, photo, psd,
+    audio, codegen, data, document, font, formats_ext, glb, lottie, mesh_pro, palette, photo, psd,
     raster, subtitle, svg, video,
 };
 use crate::error::{Error, Result};
@@ -179,6 +179,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Pptx
         | Format::Epub
         | Format::Rtf => document::inspect(format, bytes),
+        Format::Csv
+        | Format::Tsv
+        | Format::Xlsx
+        | Format::JsonData
+        | Format::Jsonl
+        | Format::Yaml
+        | Format::Toml
+        | Format::XmlData
+        | Format::Sql => data::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -594,6 +603,15 @@ pub fn process_bytes_with_options(
         | Format::Pptx
         | Format::Epub
         | Format::Rtf => document::process(source_format, bytes, output_format, ops, quality)?,
+        Format::Csv
+        | Format::Tsv
+        | Format::Xlsx
+        | Format::JsonData
+        | Format::Jsonl
+        | Format::Yaml
+        | Format::Toml
+        | Format::XmlData
+        | Format::Sql => data::process(source_format, bytes, output_format, ops, quality)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

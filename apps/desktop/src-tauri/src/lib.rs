@@ -478,9 +478,26 @@ fn build_preview_url(bytes: &[u8], format: Format) -> Option<String> {
         | Format::Docx
         | Format::Pptx
         | Format::Epub
-        | Format::Rtf => {
-            // Render studio/RAW/next-gen photo formats to PNG for instant native preview.
-            let png = process_bytes(bytes, None, &[], Some(Format::Png), None).ok()?;
+        | Format::Rtf
+        | Format::Csv
+        | Format::Tsv
+        | Format::Xlsx
+        | Format::JsonData
+        | Format::Jsonl
+        | Format::Yaml
+        | Format::Toml
+        | Format::XmlData
+        | Format::Sql => {
+            // Render studio/RAW/document/data formats to PNG for instant native preview.
+            let hint_name = format!("preview.{}", format.extension());
+            let png = process_bytes(
+                bytes,
+                Some(std::path::Path::new(&hint_name)),
+                &[],
+                Some(Format::Png),
+                None,
+            )
+            .ok()?;
             let encoded = base64::engine::general_purpose::STANDARD.encode(&png.bytes);
             Some(format!("data:image/png;base64,{encoded}"))
         }

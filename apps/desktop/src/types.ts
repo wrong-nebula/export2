@@ -125,7 +125,16 @@ export type Format =
   | "docx"
   | "pptx"
   | "epub"
-  | "rtf";
+  | "rtf"
+  | "csv"
+  | "tsv"
+  | "xlsx"
+  | "jsondata"
+  | "jsonl"
+  | "yaml"
+  | "toml"
+  | "xmldata"
+  | "sql";
 
 export type MediaKind =
   | "raster"
@@ -138,7 +147,8 @@ export type MediaKind =
   | "palette"
   | "video"
   | "subtitle"
-  | "document";
+  | "document"
+  | "data";
 
 export interface LayerInfo {
   name: string;
@@ -231,6 +241,22 @@ export interface DocumentInfo {
   preview_text?: string | null;
 }
 
+export interface DataColumnInfo {
+  name: string;
+  data_type: string;
+  null_count: number;
+  sample?: string | null;
+}
+
+export interface DataInfo {
+  row_count: number;
+  column_count: number;
+  sheet_names: string[];
+  columns: DataColumnInfo[];
+  pii_columns: string[];
+  preview_rows: string[][];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -245,6 +271,7 @@ export interface AssetInspection {
   subtitle?: SubtitleInfo | null;
   photo?: PhotoInfo | null;
   document?: DocumentInfo | null;
+  data?: DataInfo | null;
   export_targets: Format[];
 }
 
@@ -438,6 +465,12 @@ export type Operation =
   | { op: "doc-watermark"; text: string; opacity: number; angle_deg: number; color?: string | null }
   | { op: "doc-compress-images"; max_width: number; quality: number }
   | { op: "doc-strip-metadata" }
+  | { op: "data-select-columns"; columns: string[] }
+  | { op: "data-filter"; column: string; cmp: string; value: string }
+  | { op: "data-sort"; column: string; descending: boolean }
+  | { op: "data-dedupe"; columns?: string[] | null }
+  | { op: "data-limit"; offset: number; limit: number }
+  | { op: "data-mask-pii"; columns?: string[] | null }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -554,6 +587,8 @@ export interface AssetPolicy {
   max_triangles?: number | null;
   max_pages?: number | null;
   forbid_author_metadata?: boolean;
+  max_rows?: number | null;
+  forbid_pii?: boolean;
 }
 
 export interface PolicyViolation {

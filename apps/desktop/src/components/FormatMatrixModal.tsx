@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Data & Spreadsheets"
     | "Documents & Office"
     | "Photo & Camera RAW"
     | "Video & Streaming"
@@ -35,6 +36,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Data & Spreadsheets (9)
+  { format: "csv", ext: ".csv", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "RFC 4180 CSV schema inference, PII redaction, filter/sort/dedupe -> XLSX, SQL, JSONL & PNG", sampleId: "sample-csv" },
+  { format: "tsv", ext: ".tsv", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "Tab-separated values tabular data <-> CSV, XLSX, JSON, YAML, TOML & Markdown", sampleId: "sample-csv" },
+  { format: "xlsx", ext: ".xlsx", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "Pure-Rust Excel OOXML workbook (DEFLATE ZIP + sharedStrings) multi-sheet inspect, explode & write", sampleId: "sample-csv" },
+  { format: "jsondata", ext: ".json", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "Structured JSON arrays & records with type inference -> CSV, XLSX, YAML, TOML, SQL & HTML", sampleId: "sample-csv" },
+  { format: "jsonl", ext: ".jsonl", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "Newline-delimited JSON (NDJSON) streaming record feed <-> CSV, XLSX, YAML & SQL", sampleId: "sample-csv" },
+  { format: "yaml", ext: ".yaml", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "Structured YAML datasets & configs <-> JSON, TOML, CSV, XLSX & Markdown tables", sampleId: "sample-csv" },
+  { format: "toml", ext: ".toml", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "Pure-Rust TOML configs & [[table]] arrays <-> JSON, YAML, CSV & SQL", sampleId: "sample-csv" },
+  { format: "xmldata", ext: ".xml", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "Structured XML record collections <-> CSV, XLSX, JSON, YAML & SQL", sampleId: "sample-csv" },
+  { format: "sql", ext: ".sql", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "Inferred SQL CREATE TABLE + INSERT INTO batch script <-> CSV, XLSX, JSON & Markdown", sampleId: "sample-csv" },
+
   // Documents & Office (5 new + PDF upgraded)
   { format: "markdown", ext: ".md", category: "Documents & Office", io: "Read / Write", engine: "export2-wasm", summary: "Markdown AST -> multi-page PDF, EPUB 3.0, DOCX, PPTX, HTML, RTF & PNG preview", sampleId: "sample-md" },
   { format: "docx", ext: ".docx", category: "Documents & Office", io: "Read / Write", engine: "export2-wasm", summary: "Microsoft Word OOXML inspect, in-place image slimming, explode & cross-convert", sampleId: "sample-md" },
@@ -193,6 +205,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Data & Spreadsheets",
   "Documents & Office",
   "Photo & Camera RAW",
   "Video & Streaming",

@@ -37,6 +37,9 @@ pub struct AssetInspection {
     /// Document, presentation, or e-book structure metadata (PDF, DOCX, PPTX, EPUB, Markdown, RTF).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document: Option<DocumentInfo>,
+    /// Tabular / structured dataset schema and PII inspection metadata (CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<DataInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -59,6 +62,7 @@ impl AssetInspection {
             subtitle: None,
             photo: None,
             document: None,
+            data: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -255,4 +259,39 @@ pub struct DocumentInfo {
     /// Short plain-text excerpt for quick inspection and preview cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_text: Option<String>,
+}
+
+/// Inferred schema metadata for a single column inside a tabular or structured dataset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataColumnInfo {
+    /// Column header or field name.
+    pub name: String,
+    /// Inferred semantic type (`"integer"`, `"number"`, `"boolean"`, `"email"`, `"phone"`, `"ip"`, `"date"`, `"string"`, `"empty"`).
+    pub data_type: String,
+    /// Count of empty / null cells in this column.
+    pub null_count: usize,
+    /// First non-empty sample cell value (truncated for display).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<String>,
+}
+
+/// Structural summary for spreadsheets and structured data assets (`CSV`, `TSV`, `XLSX`, `JSON`, `JSONL`, `YAML`, `TOML`, `XML`, `SQL`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataInfo {
+    /// Total data rows (excluding header row).
+    pub row_count: usize,
+    /// Total columns / fields.
+    pub column_count: usize,
+    /// Worksheet names (`XLSX`) or logical table name.
+    #[serde(default)]
+    pub sheet_names: Vec<String>,
+    /// Per-column inferred schema metadata.
+    #[serde(default)]
+    pub columns: Vec<DataColumnInfo>,
+    /// Column names containing detected unmasked PII (emails, phones, SSNs, IPs, secrets).
+    #[serde(default)]
+    pub pii_columns: Vec<String>,
+    /// Up to 5 leading rows for instant inspection and preview.
+    #[serde(default)]
+    pub preview_rows: Vec<Vec<String>>,
 }

@@ -60,6 +60,17 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
         ("pptx", Format::Pptx),
         ("epub", Format::Epub),
         ("rtf", Format::Rtf),
+        ("xlsx", Format::Xlsx),
+        ("excel", Format::Xlsx),
+        ("csv", Format::Csv),
+        ("tsv", Format::Tsv),
+        ("jsonl", Format::Jsonl),
+        ("ndjson", Format::Jsonl),
+        ("yaml", Format::Yaml),
+        ("toml", Format::Toml),
+        ("sql", Format::Sql),
+        ("jsondata", Format::JsonData),
+        ("xmldata", Format::XmlData),
         ("mp4", Format::Mp4),
         ("mov", Format::Mov),
         ("mkv", Format::Mkv),
@@ -383,6 +394,22 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     }
     if lower.contains("strip doc") || lower.contains("clean metadata") {
         ops.push(Operation::DocStripMetadata);
+    }
+    if lower.contains("mask pii") || lower.contains("redact pii") || lower.contains("anonymize") {
+        ops.push(Operation::DataMaskPii { columns: None });
+    }
+    if lower.contains("dedupe") || lower.contains("deduplicate") || lower.contains("remove duplicates") {
+        ops.push(Operation::DataDedupe { columns: None });
+    }
+    if let Some(lim) = extract_number_with_prefix(&lower, "limit ")
+        .or_else(|| extract_number_with_prefix(&lower, "first "))
+    {
+        if lower.contains("row") || lower.contains("csv") || lower.contains("xlsx") || lower.contains("jsonl") || lower.contains("limit ") {
+            ops.push(Operation::DataLimit {
+                offset: 0,
+                limit: (lim as usize).clamp(1, 50_000),
+            });
+        }
     }
     if lower.contains("optimize") || lower.contains("compact") || lower.contains("minify") {
         ops.push(Operation::Optimize);
@@ -789,6 +816,17 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("pptx", Format::Pptx),
         ("epub", Format::Epub),
         ("rtf", Format::Rtf),
+        ("xlsx", Format::Xlsx),
+        ("excel", Format::Xlsx),
+        ("csv", Format::Csv),
+        ("tsv", Format::Tsv),
+        ("jsonl", Format::Jsonl),
+        ("ndjson", Format::Jsonl),
+        ("yaml", Format::Yaml),
+        ("toml", Format::Toml),
+        ("sql", Format::Sql),
+        ("jsondata", Format::JsonData),
+        ("xmldata", Format::XmlData),
         ("tiff", Format::Tiff),
         ("tga", Format::Tga),
         ("gif", Format::Gif),
@@ -872,6 +910,16 @@ fn extract_number_with_suffix(lower: &str, suffix: &str) -> Option<u32> {
         }
     }
     None
+}
+
+fn extract_number_with_prefix(lower: &str, prefix: &str) -> Option<u32> {
+    let rest = lower.split_once(prefix)?.1;
+    let digits: String = rest
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse::<u32>().ok()
 }
 
 fn parse_recolor_phrase(lower: &str) -> Option<(Rgba, Rgba)> {

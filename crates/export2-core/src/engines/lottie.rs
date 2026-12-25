@@ -71,6 +71,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         subtitle: None,
         photo: None,
         document: None,
+        data: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -284,6 +285,12 @@ pub(crate) fn process(
             | Operation::DocWatermark { .. }
             | Operation::DocCompressImages { .. }
             | Operation::DocStripMetadata
+            | Operation::DataSelectColumns { .. }
+            | Operation::DataFilter { .. }
+            | Operation::DataSort { .. }
+            | Operation::DataDedupe { .. }
+            | Operation::DataLimit { .. }
+            | Operation::DataMaskPii { .. }
             | Operation::Exec { .. } => {}
         }
     }

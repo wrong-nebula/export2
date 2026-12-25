@@ -50,11 +50,20 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         Format::Pdf | Format::Docx | Format::Pptx | Format::Epub => {
             crate::engines::document::explode_document(format, bytes, &stem)?
         }
+        Format::Csv
+        | Format::Tsv
+        | Format::Xlsx
+        | Format::JsonData
+        | Format::Jsonl
+        | Format::Yaml
+        | Format::Toml
+        | Format::XmlData
+        | Format::Sql => crate::engines::data::explode_data(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),
                 format!(
-                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, and PDF/DOCX/PPTX/EPUB documents (got {other})"
+                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, PDF/DOCX/PPTX/EPUB documents, and spreadsheet/data files (got {other})"
                 ),
             ));
         }

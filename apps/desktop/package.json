@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test:pbt": "bun test --timeout 30000 tests/*.pbt.test.ts",
-    "test:tear": "tear test tests/pipeline.tear.ts tests/engine-hunt.tear.ts tests/video-studio.tear.ts tests/subtitle-rules.tear.ts tests/bundle-explode-video.tear.ts tests/photo-print.tear.ts tests/documents.tear.ts --runs 100"
+    "test:tear": "tear test tests/pipeline.tear.ts tests/engine-hunt.tear.ts tests/video-studio.tear.ts tests/subtitle-rules.tear.ts tests/bundle-explode-video.tear.ts tests/photo-print.tear.ts tests/documents.tear.ts tests/data.tear.ts --runs 100"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.11.0",

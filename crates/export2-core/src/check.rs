@@ -20,6 +20,7 @@ use crate::recipe::{LayerTarget, Operation, ResizeMode};
 
 /// Creative asset budget & hygiene constraints enforced by [`check_path`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(clippy::struct_excessive_bools, reason = "declarative asset policy toggles map 1:1 to CLI/MCP flags")]
 pub struct AssetPolicy {
     /// Maximum allowed file size in bytes.
     #[serde(default)]
@@ -45,6 +46,12 @@ pub struct AssetPolicy {
     /// Flag documents that still contain author/creator metadata.
     #[serde(default)]
     pub forbid_author_metadata: bool,
+    /// Maximum allowed dataset row count.
+    #[serde(default)]
+    pub max_rows: Option<usize>,
+    /// Flag spreadsheets/datasets that contain unmasked PII (emails, phones, SSNs, IPs, secrets).
+    #[serde(default)]
+    pub forbid_pii: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -262,7 +269,10 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             ),
         });
     }
-    if info.kind != crate::format::MediaKind::Document
+    if !matches!(
+        info.kind,
+        crate::format::MediaKind::Document | crate::format::MediaKind::Data
+    )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
         && w > max_w
@@ -273,7 +283,10 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
-    if info.kind != crate::format::MediaKind::Document
+    if !matches!(
+        info.kind,
+        crate::format::MediaKind::Document | crate::format::MediaKind::Data
+    )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
         && h > max_h
@@ -344,6 +357,29 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if let Some(max_r) = policy.max_rows
+        && let Some(data) = &info.data
+        && data.row_count > max_r
+    {
+        out.push(PolicyViolation {
+            code: "max-rows".to_owned(),
+            message: format!("row count {} exceeds budget {max_r}", data.row_count),
+            fixable: true,
+        });
+    }
+    if policy.forbid_pii
+        && let Some(data) = &info.data
+        && !data.pii_columns.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "data-pii".to_owned(),
+            message: format!(
+                "dataset contains unmasked PII in column(s): {}",
+                data.pii_columns.join(", ")
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -380,6 +416,17 @@ fn build_fix_ops(
     }
     if has("author-metadata") {
         ops.push(Operation::DocStripMetadata);
+    }
+    if has("data-pii") {
+        ops.push(Operation::DataMaskPii { columns: None });
+    }
+    if has("max-rows")
+        && let Some(max_r) = policy.max_rows
+    {
+        ops.push(Operation::DataLimit {
+            offset: 0,
+            limit: max_r,
+        });
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

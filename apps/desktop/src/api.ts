@@ -91,7 +91,7 @@ export interface PickedFolderResult {
 }
 
 const SUPPORTED_EXT_RX =
-  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
+  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
 
 const FORMAT_MIME: Record<Format, string> = {
   png: "image/png",
@@ -221,6 +221,15 @@ const FORMAT_MIME: Record<Format, string> = {
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   epub: "application/epub+zip",
   rtf: "application/rtf",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  jsondata: "application/json",
+  jsonl: "application/x-ndjson",
+  yaml: "application/yaml",
+  toml: "application/toml",
+  xmldata: "application/xml",
+  sql: "application/sql",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -292,6 +301,13 @@ function enrichExportTargets(info: AssetInspection): AssetInspection {
   } else if (info.kind === "document") {
     for (const f of [
       "pdf", "markdown", "html", "docx", "pptx", "epub", "rtf", "svg", "png", "webp", "jpeg", "ascii", "plist", "datauri",
+    ] as Format[]) {
+      existing.add(f);
+    }
+  } else if (info.kind === "data") {
+    for (const f of [
+      "csv", "tsv", "xlsx", "jsondata", "jsonl", "yaml", "toml", "xmldata", "sql",
+      "markdown", "html", "pdf", "svg", "png", "webp", "jpeg", "ascii", "plist", "datauri",
     ] as Format[]) {
       existing.add(f);
     }
@@ -1043,6 +1059,8 @@ export function triggerBrowserDownload(
     datauri: "uri.txt",
     subjson: "sub.json",
     markdown: "md",
+    jsondata: "json",
+    xmldata: "xml",
   };
   const ext =
     targetFormat === "yaml" || targetFormat === "json" || targetFormat === "zip"
@@ -1215,14 +1233,19 @@ export function buildCliCommand(
     datauri: "uri.txt",
     subjson: "sub.json",
     markdown: "md",
+    jsondata: "json",
+    xmldata: "xml",
   };
   const ext = extMap[targetFormat] ?? targetFormat;
   const hasVideoOp = ops.some((o) => o.op.startsWith("video-"));
   const hasDocOp =
     !hasVideoOp && ops.some((o) => o.op.startsWith("doc-"));
+  const hasDataOp =
+    !hasVideoOp && !hasDocOp && ops.some((o) => o.op.startsWith("data-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
+    !hasDataOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1231,10 +1254,48 @@ export function buildCliCommand(
         o.op === "print-prep" ||
         o.op === "copyright-tag",
     );
-  const subcmd = hasVideoOp ? "video" : hasDocOp ? "doc" : hasPhotoOp ? "photo" : "convert";
+  const subcmd = hasVideoOp
+    ? "video"
+    : hasDocOp
+      ? "doc"
+      : hasDataOp
+        ? "data"
+        : hasPhotoOp
+          ? "photo"
+          : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
+    if (hasDataOp) {
+      // Emit strictly flags accepted by `export2 data` (crates/export2-cli/src/main.rs :: DataArgs)
+      switch (op.op) {
+        case "data-select-columns":
+          if (op.columns.length > 0) parts.push(`--select ${shellQuote(op.columns.join(","))}`);
+          break;
+        case "data-filter":
+          parts.push(`--filter ${shellQuote(`${op.column}:${op.cmp}:${op.value}`)}`);
+          break;
+        case "data-sort":
+          parts.push(`--sort ${shellQuote(op.column)}`);
+          if (op.descending) parts.push("--desc");
+          break;
+        case "data-dedupe":
+          parts.push(
+            op.columns && op.columns.length > 0
+              ? `--dedupe ${shellQuote(op.columns.join(","))}`
+              : "--dedupe",
+          );
+          break;
+        case "data-limit":
+          parts.push(`--limit ${op.limit}`);
+          if (op.offset > 0) parts.push(`--offset ${op.offset}`);
+          break;
+        case "data-mask-pii":
+          parts.push("--mask-pii");
+          break;
+      }
+      continue;
+    }
     if (hasDocOp) {
       // Emit strictly flags accepted by `export2 doc` (crates/export2-cli/src/main.rs :: DocArgs)
       switch (op.op) {
@@ -1774,6 +1835,26 @@ export function buildYamlRecipe(
       } else if (op.op === "doc-compress-images") {
         lines.push(`        max_width: ${op.max_width}`);
         lines.push(`        quality: ${op.quality}`);
+      } else if (op.op === "data-select-columns") {
+        lines.push(`        columns: [${op.columns.map(yamlScalar).join(", ")}]`);
+      } else if (op.op === "data-filter") {
+        lines.push(`        column: ${yamlScalar(op.column)}`);
+        lines.push(`        cmp: ${yamlScalar(op.cmp)}`);
+        lines.push(`        value: ${yamlScalar(op.value)}`);
+      } else if (op.op === "data-sort") {
+        lines.push(`        column: ${yamlScalar(op.column)}`);
+        lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "data-dedupe") {
+        if (op.columns && op.columns.length > 0) {
+          lines.push(`        columns: [${op.columns.map(yamlScalar).join(", ")}]`);
+        }
+      } else if (op.op === "data-limit") {
+        lines.push(`        offset: ${op.offset}`);
+        lines.push(`        limit: ${op.limit}`);
+      } else if (op.op === "data-mask-pii") {
+        if (op.columns && op.columns.length > 0) {
+          lines.push(`        columns: [${op.columns.map(yamlScalar).join(", ")}]`);
+        }
       }
     }
   }

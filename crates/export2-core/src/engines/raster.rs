@@ -559,6 +559,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         subtitle: None,
         photo: None,
         document: None,
+        data: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1184,6 +1185,12 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::DocWatermark { .. }
             | Operation::DocCompressImages { .. }
             | Operation::DocStripMetadata
+            | Operation::DataSelectColumns { .. }
+            | Operation::DataFilter { .. }
+            | Operation::DataSort { .. }
+            | Operation::DataDedupe { .. }
+            | Operation::DataLimit { .. }
+            | Operation::DataMaskPii { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }
