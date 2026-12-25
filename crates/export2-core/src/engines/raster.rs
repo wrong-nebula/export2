@@ -558,6 +558,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         video: None,
         subtitle: None,
         photo: None,
+        document: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1179,6 +1180,10 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::SubWrap { .. }
             | Operation::SubStyle { .. }
             | Operation::AutoOrient
+            | Operation::DocPageRange { .. }
+            | Operation::DocWatermark { .. }
+            | Operation::DocCompressImages { .. }
+            | Operation::DocStripMetadata
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

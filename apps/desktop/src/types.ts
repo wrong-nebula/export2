@@ -120,7 +120,12 @@ export type Format =
   | "dng"
   | "cr2"
   | "nef"
-  | "arw";
+  | "arw"
+  | "markdown"
+  | "docx"
+  | "pptx"
+  | "epub"
+  | "rtf";
 
 export type MediaKind =
   | "raster"
@@ -132,7 +137,8 @@ export type MediaKind =
   | "audio"
   | "palette"
   | "video"
-  | "subtitle";
+  | "subtitle"
+  | "document";
 
 export interface LayerInfo {
   name: string;
@@ -214,6 +220,17 @@ export interface PhotoInfo {
   has_xmp: boolean;
 }
 
+export interface DocumentInfo {
+  title?: string | null;
+  author?: string | null;
+  page_count: number;
+  word_count: number;
+  embedded_images: number;
+  pdf_version?: string | null;
+  headings: string[];
+  preview_text?: string | null;
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -227,6 +244,7 @@ export interface AssetInspection {
   video?: VideoInfo | null;
   subtitle?: SubtitleInfo | null;
   photo?: PhotoInfo | null;
+  document?: DocumentInfo | null;
   export_targets: Format[];
 }
 
@@ -416,6 +434,10 @@ export type Operation =
       ink_limit_pct: number;
     }
   | { op: "copyright-tag"; artist?: string | null; copyright?: string | null }
+  | { op: "doc-page-range"; start: number; end?: number | null }
+  | { op: "doc-watermark"; text: string; opacity: number; angle_deg: number; color?: string | null }
+  | { op: "doc-compress-images"; max_width: number; quality: number }
+  | { op: "doc-strip-metadata" }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {

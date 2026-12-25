@@ -1466,6 +1466,40 @@ pub enum Operation {
         #[serde(default)]
         copyright: Option<String>,
     },
+    /// Extract a 1-based inclusive page, slide, or chapter range from a document (`PDF`/`PPTX`/`EPUB`/`DOCX`/`MD`/`RTF`).
+    DocPageRange {
+        /// First page/slide/chapter to keep (1-based, defaults to `1`).
+        #[serde(default = "default_doc_start")]
+        start: usize,
+        /// Optional inclusive last page/slide/chapter to keep (omit for end of document).
+        #[serde(default)]
+        end: Option<usize>,
+    },
+    /// Stamp a text watermark across every page or slide of a document (`PDF`/`HTML`/`EPUB`/`SVG`/`PNG`).
+    DocWatermark {
+        /// Watermark text (e.g. `"CONFIDENTIAL"` or `"DRAFT"`).
+        text: String,
+        /// Opacity in `0.05..=1.0` (defaults to `0.22`).
+        #[serde(default = "default_doc_watermark_opacity")]
+        opacity: f32,
+        /// Rotation angle in degrees (defaults to `38.0`).
+        #[serde(default = "default_doc_watermark_angle")]
+        angle_deg: f32,
+        /// Optional watermark color (defaults to cool slate gray).
+        #[serde(default)]
+        color: Option<Rgba>,
+    },
+    /// Compress embedded images inside `DOCX`, `PPTX`, `EPUB`, or `PDF` containers in place to slash file size.
+    DocCompressImages {
+        /// Maximum width in pixels for embedded images (defaults to `1600`).
+        #[serde(default = "default_doc_max_width")]
+        max_width: u32,
+        /// Target JPEG quality `1..=100` for recompressed embedded images (defaults to `78`).
+        #[serde(default = "default_doc_quality")]
+        quality: u8,
+    },
+    /// Strip author, creator, company, and editorial privacy metadata from `PDF`, `DOCX`, `PPTX`, `EPUB`, or `RTF`.
+    DocStripMetadata,
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1488,6 +1522,26 @@ const fn default_bleed_mm() -> f32 {
 
 const fn default_ink_limit() -> u16 {
     300
+}
+
+const fn default_doc_start() -> usize {
+    1
+}
+
+const fn default_doc_watermark_opacity() -> f32 {
+    0.22
+}
+
+const fn default_doc_watermark_angle() -> f32 {
+    38.0
+}
+
+const fn default_doc_max_width() -> u32 {
+    1600
+}
+
+const fn default_doc_quality() -> u8 {
+    78
 }
 
 fn default_hdr_mode() -> String {
@@ -1728,6 +1782,10 @@ impl Operation {
             Self::StripGps => "strip-gps",
             Self::PrintPrep { .. } => "print-prep",
             Self::CopyrightTag { .. } => "copyright-tag",
+            Self::DocPageRange { .. } => "doc-page-range",
+            Self::DocWatermark { .. } => "doc-watermark",
+            Self::DocCompressImages { .. } => "doc-compress-images",
+            Self::DocStripMetadata => "doc-strip-metadata",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

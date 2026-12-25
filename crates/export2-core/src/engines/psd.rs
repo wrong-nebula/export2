@@ -44,6 +44,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         video: None,
         subtitle: None,
         photo: None,
+        document: None,
         export_targets: Format::Psd.export_targets().to_vec(),
     })
 }

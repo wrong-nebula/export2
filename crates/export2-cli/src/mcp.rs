@@ -11,8 +11,9 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, pack_atlas, probe_video_accel, process_file_with_options_and_progress,
-    run_recipe_with_options, split_video_segments, transcode_video_chunked,
+    measure_video_quality, merge_pdfs, pack_atlas, probe_video_accel,
+    process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
+    transcode_video_chunked,
 };
 use serde_json::{Value, json};
 
@@ -184,6 +185,7 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "video_sprites_vtt" => tool_video_sprites_vtt(args),
         "video_chunked_transcode" => tool_video_chunked_transcode(args),
         "photo_metadata" => tool_photo_metadata(args),
+        "doc_merge" => tool_doc_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -559,6 +561,26 @@ fn tool_photo_metadata(args: &Value) -> Result<Value, String> {
     }))
 }
 
+fn tool_doc_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let mut bufs = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        bufs.push(std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?);
+    }
+    let slices: Vec<&[u8]> = bufs.iter().map(Vec::as_slice).collect();
+    let merged = merge_pdfs(&slices).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
 fn tool_list_formats() -> Value {
     let formats: Vec<Value> = Format::all()
         .iter()
@@ -648,6 +670,10 @@ fn tool_list_formats() -> Value {
             "strip-gps",
             "print-prep",
             "copyright-tag",
+            "doc-page-range",
+            "doc-watermark",
+            "doc-compress-images",
+            "doc-strip-metadata",
             "optimize",
             "exec"
         ]
@@ -943,6 +969,18 @@ fn tool_definitions() -> Value {
                     "path": { "type": "string", "description": "Path to photo or Camera RAW file." }
                 },
                 "required": ["path"]
+            }
+        },
+        {
+            "name": "doc_merge",
+            "description": "Merge two or more PDF documents into a single multi-page PDF file in pure Rust.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input PDF paths." },
+                    "output": { "type": "string", "description": "Output merged PDF path." }
+                },
+                "required": ["inputs", "output"]
             }
         }
     ])

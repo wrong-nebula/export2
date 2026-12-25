@@ -71,6 +71,7 @@ export async function pickFiles(): Promise<string[]> {
         extensions: [
           "png", "jpg", "jpeg", "webp", "avif", "jxl", "dng", "cr2", "nef", "arw",
           "heic", "tiff", "tif", "gif", "psd", "svg", "json", "glb", "gltf",
+          "pdf", "md", "markdown", "docx", "pptx", "epub", "rtf",
           "mp4", "mov", "mkv", "webm", "y4m", "srt", "vtt", "ass",
         ],
       },
@@ -89,7 +90,7 @@ export interface PickedFolderResult {
 }
 
 const SUPPORTED_EXT_RX =
-  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
+  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
 
 const FORMAT_MIME: Record<Format, string> = {
   png: "image/png",
@@ -214,6 +215,11 @@ const FORMAT_MIME: Record<Format, string> = {
   cr2: "image/x-canon-cr2",
   nef: "image/x-nikon-nef",
   arw: "image/x-sony-arw",
+  markdown: "text/markdown",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  epub: "application/epub+zip",
+  rtf: "application/rtf",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -279,6 +285,12 @@ function enrichExportTargets(info: AssetInspection): AssetInspection {
     for (const f of [
       "ase", "gpl", "aco", "cube", "tokens", "css", "plist", "xcassets", "glsl", "svg", "png",
       "webp", "html", "datauri",
+    ] as Format[]) {
+      existing.add(f);
+    }
+  } else if (info.kind === "document") {
+    for (const f of [
+      "pdf", "markdown", "html", "docx", "pptx", "epub", "rtf", "svg", "png", "ascii", "plist", "datauri",
     ] as Format[]) {
       existing.add(f);
     }
@@ -774,6 +786,8 @@ export async function previewPipeline(params: {
         "ttml",
         "scc",
         "subjson",
+        "markdown",
+        "rtf",
       ]);
       const snippet = textFormats.has(w.outputFormat)
         ? new TextDecoder().decode(base64ToUint8Array(w.outputBase64)).slice(0, 1800)
@@ -1027,6 +1041,7 @@ export function triggerBrowserDownload(
     xcassets: "xcassets.json",
     datauri: "uri.txt",
     subjson: "sub.json",
+    markdown: "md",
   };
   const ext =
     targetFormat === "yaml" || targetFormat === "json" || targetFormat === "zip"
@@ -1173,11 +1188,15 @@ export function buildCliCommand(
     xcassets: "xcassets.json",
     datauri: "uri.txt",
     subjson: "sub.json",
+    markdown: "md",
   };
   const ext = extMap[targetFormat] ?? targetFormat;
   const hasVideoOp = ops.some((o) => o.op.startsWith("video-"));
+  const hasDocOp =
+    !hasVideoOp && ops.some((o) => o.op.startsWith("doc-"));
   const hasPhotoOp =
     !hasVideoOp &&
+    !hasDocOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1186,10 +1205,32 @@ export function buildCliCommand(
         o.op === "print-prep" ||
         o.op === "copyright-tag",
     );
-  const subcmd = hasVideoOp ? "video" : hasPhotoOp ? "photo" : "convert";
+  const subcmd = hasVideoOp ? "video" : hasDocOp ? "doc" : hasPhotoOp ? "photo" : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
+    if (hasDocOp) {
+      // Emit strictly flags accepted by `export2 doc` (crates/export2-cli/src/main.rs :: DocArgs)
+      switch (op.op) {
+        case "doc-page-range":
+          parts.push(`--pages ${shellQuote(op.end != null ? `${op.start}-${op.end}` : `${op.start}-`)}`);
+          break;
+        case "doc-watermark":
+          parts.push(`--watermark ${shellQuote(op.text)}`);
+          if (Math.abs(op.opacity - 0.22) > 0.01) parts.push(`--watermark-opacity ${op.opacity.toFixed(2)}`);
+          if (Math.abs(op.angle_deg - 38) > 0.5) parts.push(`--watermark-angle ${Math.round(op.angle_deg)}`);
+          break;
+        case "doc-compress-images":
+          parts.push("--compress-images");
+          if (op.max_width !== 1600) parts.push(`--max-width ${op.max_width}`);
+          if (op.quality !== 78) parts.push(`--quality ${op.quality}`);
+          break;
+        case "doc-strip-metadata":
+          parts.push("--strip-metadata");
+          break;
+      }
+      continue;
+    }
     if (hasPhotoOp) {
       // Emit strictly flags accepted by `export2 photo` (crates/export2-cli/src/main.rs :: PhotoArgs)
       switch (op.op) {
@@ -1696,6 +1737,17 @@ export function buildYamlRecipe(
       } else if (op.op === "copyright-tag") {
         if (op.artist) lines.push(`        artist: ${yamlScalar(op.artist)}`);
         if (op.copyright) lines.push(`        copyright: ${yamlScalar(op.copyright)}`);
+      } else if (op.op === "doc-page-range") {
+        lines.push(`        start: ${op.start}`);
+        if (op.end != null) lines.push(`        end: ${op.end}`);
+      } else if (op.op === "doc-watermark") {
+        lines.push(`        text: ${yamlScalar(op.text)}`);
+        lines.push(`        opacity: ${op.opacity}`);
+        lines.push(`        angle_deg: ${op.angle_deg}`);
+        if (op.color) lines.push(`        color: ${yamlScalar(op.color)}`);
+      } else if (op.op === "doc-compress-images") {
+        lines.push(`        max_width: ${op.max_width}`);
+        lines.push(`        quality: ${op.quality}`);
       }
     }
   }

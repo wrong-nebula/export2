@@ -53,6 +53,13 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
         ("cr2", Format::Cr2),
         ("nef", Format::Nef),
         ("arw", Format::Arw),
+        ("pdf", Format::Pdf),
+        ("markdown", Format::Markdown),
+        ("md", Format::Markdown),
+        ("docx", Format::Docx),
+        ("pptx", Format::Pptx),
+        ("epub", Format::Epub),
+        ("rtf", Format::Rtf),
         ("mp4", Format::Mp4),
         ("mov", Format::Mov),
         ("mkv", Format::Mkv),
@@ -355,6 +362,27 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             cmyk_softproof: lower.contains("cmyk") || lower.contains("prepress") || lower.contains("print prep") || lower.contains("print-prep"),
             ink_limit_pct: 300,
         });
+    }
+    if lower.contains("compress images") || lower.contains("slim deck") || lower.contains("shrink pdf") {
+        ops.push(Operation::DocCompressImages {
+            max_width: 1600,
+            quality: 76,
+        });
+    }
+    if lower.contains("confidential") || (lower.contains("watermark") && (lower.contains("pdf") || lower.contains("doc") || lower.contains("epub") || lower.contains("markdown"))) {
+        ops.push(Operation::DocWatermark {
+            text: if lower.contains("draft") {
+                "DRAFT".to_owned()
+            } else {
+                "CONFIDENTIAL".to_owned()
+            },
+            opacity: 0.22,
+            angle_deg: 38.0,
+            color: None,
+        });
+    }
+    if lower.contains("strip doc") || lower.contains("clean metadata") {
+        ops.push(Operation::DocStripMetadata);
     }
     if lower.contains("optimize") || lower.contains("compact") || lower.contains("minify") {
         ops.push(Operation::Optimize);
@@ -756,6 +784,11 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("favicon", Format::Ico),
         ("ico", Format::Ico),
         ("pdf", Format::Pdf),
+        ("markdown", Format::Markdown),
+        ("docx", Format::Docx),
+        ("pptx", Format::Pptx),
+        ("epub", Format::Epub),
+        ("rtf", Format::Rtf),
         ("tiff", Format::Tiff),
         ("tga", Format::Tga),
         ("gif", Format::Gif),

@@ -34,6 +34,9 @@ pub struct AssetInspection {
     /// Camera EXIF, GPS, ICC color profile, and XMP photography metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photo: Option<PhotoInfo>,
+    /// Document, presentation, or e-book structure metadata (PDF, DOCX, PPTX, EPUB, Markdown, RTF).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<DocumentInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -55,6 +58,7 @@ impl AssetInspection {
             video: None,
             subtitle: None,
             photo: None,
+            document: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -225,4 +229,30 @@ pub struct PhotoInfo {
     pub icc_profile: Option<String>,
     /// Whether an XMP XML metadata packet is embedded.
     pub has_xmp: bool,
+}
+
+/// Structural summary for documents, slide decks, and e-books (PDF, DOCX, PPTX, EPUB, Markdown, RTF).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentInfo {
+    /// Document title from PDF `/Info`, OOXML `docProps/core.xml`, EPUB OPF, or leading `# ` heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Document author or creator metadata when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Total pages (PDF), slides (PPTX), chapters (EPUB), or estimated pages (DOCX/MD/RTF).
+    pub page_count: usize,
+    /// Extracted word count across all readable sections.
+    pub word_count: usize,
+    /// Number of embedded images discovered inside the document container.
+    pub embedded_images: usize,
+    /// PDF header version when applicable (e.g. `"1.4"`, `"1.7"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_version: Option<String>,
+    /// Leading headings, slide titles, or chapter titles (up to 12).
+    #[serde(default)]
+    pub headings: Vec<String>,
+    /// Short plain-text excerpt for quick inspection and preview cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_text: Option<String>,
 }

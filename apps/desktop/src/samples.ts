@@ -631,6 +631,31 @@ const SAMPLE_SRT = `1
 Convert SRT, WebVTT, ASS, TTML, and CEA-608 SCC in milliseconds.
 `;
 
+const SAMPLE_MARKDOWN = `# Export2 Launch Handbook
+
+Deterministic local media and publishing pipelines in pure Rust and WebAssembly.
+
+- 120 core formats across photo, video, audio, 3D, vector, and documents
+- Zero unsafe Rust, zero cloud upload, instant Web Worker execution
+
+---
+
+## Prepress & Photo Workflows
+
+Develop Camera RAW files, strip private GPS tags while keeping copyright rights, and export CMYK PDF/TIFF.
+
+> Tip: Slice pages, stamp watermarks, or convert this guide directly to PDF, EPUB 3.0, DOCX, PPTX, or RTF.
+
+---
+
+## Automation CLI
+
+\`\`\`bash
+export2 doc product-handbook.md -o handbook.pdf --watermark "DRAFT"
+export2 doc deck.pptx -o slim.pptx --compress-images --strip-metadata
+\`\`\`
+`;
+
 function buildSampleDngBase64(): string {
   // Valid little-endian Adobe DNG (96x64 RGB) with real EXIF Make/Model/ISO/f-stop/shutter/focal + GPS tags
   const w = 96;
@@ -925,6 +950,13 @@ export function getSampleAssets(): SampleAsset[] {
       name: "studio-shot.dng",
       kindLabel: "DNG · EXIF + GPS",
       bytesBase64: buildSampleDngBase64(),
+    },
+    {
+      id: "sample-md",
+      label: "Guide MD",
+      name: "product-handbook.md",
+      kindLabel: "MD · 3 pages",
+      bytesBase64: utf8ToBase64(SAMPLE_MARKDOWN),
     },
   ];
   return cachedSamples;

@@ -850,6 +850,7 @@ name = "export2-core"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "image",
  "notify",
  "psd",

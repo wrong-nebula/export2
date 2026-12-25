@@ -176,6 +176,14 @@ function summarizeOp(op: Operation): string {
       return `${op.dpi} DPI · ${op.bleed_mm}mm${op.cmyk_softproof ? " CMYK" : ""}`;
     case "copyright-tag":
       return op.copyright || op.artist || "EXIF/XMP rights";
+    case "doc-page-range":
+      return op.end != null ? `pages ${op.start}..${op.end}` : `from page ${op.start}`;
+    case "doc-watermark":
+      return `"${op.text}" (${Math.round(op.opacity * 100)}%)`;
+    case "doc-compress-images":
+      return `<=${op.max_width}px q${op.quality}`;
+    case "doc-strip-metadata":
+      return "strip author/info";
     case "optimize":
       return "compact output";
   }

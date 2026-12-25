@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 115);
+    assert_eq!(Format::all().len(), 120);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -2163,4 +2163,80 @@ fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     assert!(pdf_str.contains("/DeviceCMYK"), "expected /DeviceCMYK in PDF");
     assert!(pdf_str.contains("/BleedBox"), "expected /BleedBox in PDF");
     assert!(pdf_str.contains("/TrimBox"), "expected /TrimBox in PDF");
+}
+
+#[test]
+fn wave9_documents_pdf_ooxml_epub_markdown_rtf() {
+    use std::path::Path;
+
+    let md = b"# Export2 Field Guide\n\nPure Rust documents and publishing.\n\n- Zero unsafe\n- Full WASM\n\n---\n\n## Chapter Two\n\nMulti-page PDF, DOCX, PPTX, EPUB 3.0, and RTF.\n";
+    let md_info = inspect_bytes(md, Some(Path::new("guide.md"))).expect("inspect markdown");
+    assert_eq!(md_info.format, Format::Markdown);
+    let doc = md_info.document.as_ref().expect("document info");
+    assert_eq!(doc.page_count, 2);
+    assert_eq!(doc.title.as_deref(), Some("Export2 Field Guide"));
+
+    // Cross-convert Markdown -> DOCX, PPTX, EPUB, RTF, PDF, HTML, SVG, PNG
+    for target in [
+        Format::Docx,
+        Format::Pptx,
+        Format::Epub,
+        Format::Rtf,
+        Format::Pdf,
+        Format::Html,
+        Format::Svg,
+        Format::Png,
+    ] {
+        let out = process_bytes(md, Some(Path::new("guide.md")), &[], Some(target), None)
+            .unwrap_or_else(|e| panic!("markdown -> {target} failed: {e}"));
+        assert_ne!(out.bytes.len(), 0);
+        if target.is_document() {
+            let reinsp = inspect_bytes(&out.bytes, None)
+                .unwrap_or_else(|e| panic!("re-inspect {target} failed: {e}"));
+            assert_eq!(reinsp.format, target);
+            let rd = reinsp.document.expect("re-inspected doc info");
+            assert!(rd.page_count >= 1);
+            assert!(rd.word_count >= 5, "word_count too low for {target}: {}", rd.word_count);
+        }
+    }
+
+    // Page slicing + watermark + metadata strip -> PDF
+    let sliced = process_bytes(
+        md,
+        Some(Path::new("guide.md")),
+        &[
+            Operation::DocPageRange {
+                start: 1,
+                end: Some(1),
+            },
+            Operation::DocWatermark {
+                text: "CONFIDENTIAL".to_owned(),
+                opacity: 0.25,
+                angle_deg: 35.0,
+                color: None,
+            },
+            Operation::DocStripMetadata,
+        ],
+        Some(Format::Pdf),
+        None,
+    )
+    .expect("slice + watermark pdf");
+    let sliced_info = inspect_bytes(&sliced.bytes, None).expect("inspect sliced pdf");
+    assert_eq!(sliced_info.document.as_ref().expect("doc").page_count, 1);
+    assert!(sliced_info.document.as_ref().expect("doc").author.is_none());
+    let pdf_txt = String::from_utf8_lossy(&sliced.bytes);
+    assert!(pdf_txt.contains("CONFIDENTIAL"));
+
+    // Merge two PDFs -> combined multi-page PDF
+    let merged = export2_core::merge_pdfs(&[&sliced.bytes, &sliced.bytes]).expect("merge pdfs");
+    let merged_info = inspect_bytes(&merged, None).expect("inspect merged pdf");
+    assert_eq!(merged_info.document.as_ref().expect("doc").page_count, 2);
+
+    // Explode PPTX -> ZIP with content.md + slide_01.md + slide_02.md
+    let pptx = process_bytes(md, Some(Path::new("deck.md")), &[], Some(Format::Pptx), None)
+        .expect("md -> pptx");
+    let exploded = export2_core::explode_bytes(&pptx.bytes, Some(Path::new("deck.pptx")))
+        .expect("explode pptx");
+    assert_eq!(exploded.source_format, Format::Pptx);
+    assert!(exploded.receipt.file_count >= 3);
 }

@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    audio, codegen, font, formats_ext, glb, lottie, mesh_pro, palette, photo, psd, raster,
-    subtitle, svg, video,
+    audio, codegen, document, font, formats_ext, glb, lottie, mesh_pro, palette, photo, psd,
+    raster, subtitle, svg, video,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -174,7 +174,12 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Nef
         | Format::Arw => raster::inspect(bytes, format),
         Format::Pdf
-        | Format::Eps
+        | Format::Markdown
+        | Format::Docx
+        | Format::Pptx
+        | Format::Epub
+        | Format::Rtf => document::inspect(format, bytes),
+        Format::Eps
         | Format::Ps
         | Format::Tsx
         | Format::Vue
@@ -584,7 +589,12 @@ pub fn process_bytes_with_options(
             (encoded, pre_log)
         }
         Format::Pdf
-        | Format::Eps
+        | Format::Markdown
+        | Format::Docx
+        | Format::Pptx
+        | Format::Epub
+        | Format::Rtf => document::process(source_format, bytes, output_format, ops, quality)?,
+        Format::Eps
         | Format::Ps
         | Format::Tsx
         | Format::Vue
