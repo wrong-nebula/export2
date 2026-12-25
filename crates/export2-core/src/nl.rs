@@ -350,6 +350,75 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("contact sheet") || lower.contains("storyboard") {
         ops.push(Operation::VideoContactSheet { cols: 4, rows: 3 });
     }
+    if lower.contains("hdr to sdr") || lower.contains("hdr->sdr") || lower.contains("tonemap video") {
+        ops.push(Operation::VideoHdrToSdr {
+            mode: "hable".to_owned(),
+        });
+    }
+    if lower.contains("stabilize") || lower.contains("deshake") {
+        ops.push(Operation::VideoCleanup {
+            denoise: 0.0,
+            sharpen: 0.0,
+            stabilize: true,
+        });
+    } else if lower.contains("denoise") || lower.contains("sharpen") {
+        ops.push(Operation::VideoCleanup {
+            denoise: if lower.contains("denoise") { 3.0 } else { 0.0 },
+            sharpen: if lower.contains("sharpen") { 1.0 } else { 0.0 },
+            stabilize: false,
+        });
+    }
+    if lower.contains("boomerang") {
+        ops.push(Operation::VideoReverse { boomerang: true });
+    } else if lower.contains("reverse video") {
+        ops.push(Operation::VideoReverse { boomerang: false });
+    }
+    if lower.contains("rotate 90") || lower.contains("rotate 180") || lower.contains("rotate 270") || lower.contains("flip horizontal") || lower.contains("flip vertical") {
+        let degrees = if lower.contains("rotate 270") {
+            270
+        } else if lower.contains("rotate 180") {
+            180
+        } else if lower.contains("rotate 90") {
+            90
+        } else {
+            0
+        };
+        ops.push(Operation::VideoRotate {
+            degrees,
+            flip_h: lower.contains("flip horizontal"),
+            flip_v: lower.contains("flip vertical"),
+        });
+    }
+    if lower.contains("fade in") || lower.contains("fade out") {
+        ops.push(Operation::VideoFade {
+            fade_in_secs: if lower.contains("fade in") { 0.5 } else { 0.0 },
+            fade_out_secs: if lower.contains("fade out") { 0.5 } else { 0.0 },
+            fade_audio: true,
+        });
+    }
+    if lower.contains("10-bit") || lower.contains("10bit") || lower.contains("2-pass") || lower.contains("two-pass") || lower.contains("hwaccel") || lower.contains("cfr") {
+        ops.push(Operation::VideoEncodeOpts {
+            pix_fmt: None,
+            ten_bit: lower.contains("10-bit") || lower.contains("10bit"),
+            gop: None,
+            two_pass: lower.contains("2-pass") || lower.contains("two-pass"),
+            hwaccel_decode: lower.contains("hwaccel"),
+            vsync_cfr: lower.contains("cfr"),
+            tune: None,
+            lossless_copy: lower.contains("lossless copy"),
+        });
+    }
+    if lower.contains("stereo") && (lower.contains("video") || lower.contains("mp4") || lower.contains("mkv") || lower.contains("mov")) {
+        ops.push(Operation::VideoTracks {
+            audio_track: None,
+            subtitle_track: None,
+            keep_all_audio: false,
+            keep_chapters: true,
+            audio_codec: None,
+            audio_bitrate_kbps: None,
+            downmix_stereo: true,
+        });
+    }
     if lower.contains("clean sub") || lower.contains("strip sdh") || lower.contains("fix overlap") {
         ops.push(Operation::SubClean {
             strip_sdh: true,

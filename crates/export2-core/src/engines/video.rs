@@ -24,7 +24,11 @@ use crate::engines::{raster, raster_pro, subtitle};
 use crate::error::{Error, Result};
 use crate::format::{Format, MediaKind};
 use crate::inspect::{AnimationInfo, AssetInspection, VideoInfo};
-use crate::recipe::{Operation, VideoPreset};
+#[cfg(feature = "native")]
+use crate::recipe::Anchor;
+#[cfg(all(feature = "native", target_os = "macos"))]
+use crate::recipe::VideoCodec;
+use crate::recipe::{Operation, TonemapMode, VideoPreset};
 
 const MAX_PURE_FRAMES: usize = 360;
 const MAX_VIDEO_DIM: u32 = 4096;
@@ -114,6 +118,72 @@ pub(crate) fn process(
                 crate::engines::video_native::process_native(source, bytes, target, ops, quality)
             {
                 return Ok(native_res);
+            }
+        }
+    }
+
+    // 2b. Zero-FFmpeg macOS AVFoundation / VideoToolbox hardware fallback for MP4/MOV/M4V
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    {
+        let avf_supported = matches!(source, Format::Mp4 | Format::Mov | Format::M4v)
+            && matches!(target, Format::Mp4 | Format::Mov | Format::M4v)
+            && !crate::engines::video_native::probe_video_accel().ffmpeg_available
+            && ops.iter().all(|op| {
+                matches!(
+                    op,
+                    Operation::VideoTrim { .. }
+                        | Operation::VideoMute
+                        | Operation::VideoFaststart
+                        | Operation::VideoCodec { .. }
+                        | Operation::Optimize
+                )
+            });
+        if avf_supported {
+            let codec_str = ops
+                .iter()
+                .find_map(|op| match op {
+                    Operation::VideoCodec { codec, .. } => Some(match codec {
+                        VideoCodec::H265 => "hevc",
+                        VideoCodec::Prores => "prores",
+                        _ => "h264",
+                    }),
+                    _ => None,
+                })
+                .unwrap_or("h264");
+            let (start_s, dur_s) = ops
+                .iter()
+                .find_map(|op| match op {
+                    Operation::VideoTrim {
+                        start_secs,
+                        end_secs,
+                        duration_secs,
+                    } => {
+                        let d = duration_secs
+                            .or_else(|| end_secs.map(|e| (e - *start_secs).max(0.05)));
+                        Some((Some(*start_secs), d))
+                    }
+                    _ => None,
+                })
+                .unwrap_or((None, None));
+            let mute = ops.iter().any(|op| matches!(op, Operation::VideoMute));
+            let faststart = ops.iter().any(|op| matches!(op, Operation::VideoFaststart))
+                || matches!(target, Format::Mp4 | Format::M4v);
+            if let Ok(avf_bytes) = crate::macos::avfoundation_transcode_video(
+                bytes,
+                source.extension(),
+                target.extension(),
+                codec_str,
+                start_s,
+                dur_s,
+                mute,
+                faststart,
+            ) {
+                return Ok((
+                    avf_bytes,
+                    vec![format!(
+                        "transcode {source} -> {target} via Apple AVFoundation/VideoToolbox ({codec_str})"
+                    )],
+                ));
             }
         }
     }
@@ -1548,6 +1618,210 @@ fn apply_pure_video_ops(seq: &mut VideoSequence, ops: &[Operation], log: &mut Ve
             }
             Operation::VideoFaststart => {
                 log.push("enable ISOBMFF web faststart".to_owned());
+            }
+            Operation::VideoRotate {
+                degrees,
+                flip_h,
+                flip_v,
+            } => {
+                let norm = (*degrees).rem_euclid(360);
+                let do_rot = norm == 90 || norm == 180 || norm == 270;
+                if do_rot || *flip_h || *flip_v {
+                    for frame in &mut seq.frames {
+                        if norm == 90 {
+                            *frame = image::imageops::rotate90(frame);
+                        } else if norm == 180 {
+                            *frame = image::imageops::rotate180(frame);
+                        } else if norm == 270 {
+                            *frame = image::imageops::rotate270(frame);
+                        }
+                        if *flip_h {
+                            image::imageops::flip_horizontal_in_place(frame);
+                        }
+                        if *flip_v {
+                            image::imageops::flip_vertical_in_place(frame);
+                        }
+                    }
+                    log.push(format!(
+                        "rotate/flip video ({norm}deg, flip_h={flip_h}, flip_v={flip_v})"
+                    ));
+                }
+            }
+            Operation::VideoCrop {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                if let Some(first) = seq.frames.first() {
+                    let (fw, fh) = first.dimensions();
+                    let cx = (*x).min(fw.saturating_sub(2));
+                    let cy = (*y).min(fh.saturating_sub(2));
+                    let cw = (*width).max(2).min(fw.saturating_sub(cx));
+                    let ch = (*height).max(2).min(fh.saturating_sub(cy));
+                    for frame in &mut seq.frames {
+                        *frame = image::imageops::crop_imm(frame, cx, cy, cw, ch).to_image();
+                    }
+                    log.push(format!("crop video to {cw}x{ch}+{cx}+{cy}"));
+                }
+            }
+            Operation::VideoFade {
+                fade_in_secs,
+                fade_out_secs,
+                ..
+            } => {
+                let fi = f64::from((*fade_in_secs).max(0.0));
+                let fo = f64::from((*fade_out_secs).max(0.0));
+                if (fi > 0.0 || fo > 0.0) && !seq.frames.is_empty() {
+                    let total_dur = seq.frames.len() as f64 / seq.fps.max(1.0);
+                    for (idx, frame) in seq.frames.iter_mut().enumerate() {
+                        let t = idx as f64 / seq.fps.max(1.0);
+                        let mut alpha = 1.0f64;
+                        if fi > 0.0 && t < fi {
+                            alpha = alpha.min((t / fi).clamp(0.0, 1.0));
+                        }
+                        if fo > 0.0 && t > total_dur - fo {
+                            alpha = alpha.min(((total_dur - t) / fo).clamp(0.0, 1.0));
+                        }
+                        if alpha < 0.999 {
+                            let scale = (alpha * 256.0).round() as u32;
+                            for px in frame.pixels_mut() {
+                                px[0] = ((u32::from(px[0]) * scale) >> 8) as u8;
+                                px[1] = ((u32::from(px[1]) * scale) >> 8) as u8;
+                                px[2] = ((u32::from(px[2]) * scale) >> 8) as u8;
+                            }
+                        }
+                    }
+                    log.push(format!("apply video fade (in={fi:.2}s, out={fo:.2}s)"));
+                }
+            }
+            Operation::VideoCleanup {
+                denoise,
+                sharpen,
+                stabilize,
+            } => {
+                let d = (*denoise).clamp(0.0, 10.0);
+                let s = (*sharpen).clamp(0.0, 3.0);
+                if d > 0.01 {
+                    let sigma = 0.4 + (d / 10.0) * 1.8;
+                    for frame in &mut seq.frames {
+                        *frame = image::imageops::blur(frame, sigma);
+                    }
+                    log.push(format!("denoise video frames (strength={d:.2})"));
+                }
+                if s > 0.01 {
+                    let norm_s = (s / 3.0).clamp(0.0, 1.0);
+                    let sigma = 0.8 + norm_s * 1.2;
+                    let threshold = ((1.0_f32 - norm_s) * 12.0_f32).round() as i32;
+                    for frame in &mut seq.frames {
+                        *frame = image::imageops::unsharpen(frame, sigma, threshold);
+                    }
+                    log.push(format!("sharpen video frames (strength={s:.2})"));
+                }
+                if *stabilize {
+                    log.push("stabilize requires native FFmpeg vidstab/deshake (skipped in pure-Rust mode)".to_owned());
+                }
+            }
+            Operation::VideoReverse { boomerang } => {
+                if seq.frames.len() > 1 {
+                    if *boomerang {
+                        let tail_len = seq.frames.len().saturating_sub(2);
+                        let cap = MAX_PURE_FRAMES.saturating_sub(seq.frames.len());
+                        let take = tail_len.min(cap);
+                        let mut tail = Vec::with_capacity(take);
+                        for i in 0..take {
+                            let idx = seq.frames.len() - 2 - i;
+                            tail.push(seq.frames[idx].clone());
+                        }
+                        seq.frames.extend(tail);
+                        log.push(format!("create boomerang loop ({} frames)", seq.frames.len()));
+                    } else {
+                        seq.frames.reverse();
+                        log.push(format!("reverse video ({} frames)", seq.frames.len()));
+                    }
+                }
+            }
+            Operation::VideoHdrToSdr { mode } => {
+                let tm = match mode.to_ascii_lowercase().as_str() {
+                    "reinhard" => TonemapMode::Reinhard,
+                    "mobius" | "agx" => TonemapMode::Agx,
+                    _ => TonemapMode::Aces,
+                };
+                for frame in &mut seq.frames {
+                    raster_pro::apply_tonemap(frame, tm, 0.0);
+                }
+                log.push(format!("HDR->SDR tonemap ({mode}) across {} frames", seq.frames.len()));
+            }
+            Operation::VideoOverlay {
+                overlay_path,
+                anchor,
+                scale,
+                opacity,
+                margin,
+            } => {
+                #[cfg(feature = "native")]
+                if let Ok(ov_bytes) = std::fs::read(overlay_path)
+                    && let Ok(ov_fmt) = Format::detect(Some(std::path::Path::new(overlay_path)), &ov_bytes)
+                    && let Ok(ov_rgba) = raster::decode_rgba(&ov_bytes, ov_fmt)
+                    && let Some(first) = seq.frames.first()
+                {
+                    let (fw, fh) = first.dimensions();
+                    let target_w = ((fw as f32) * scale.clamp(0.05, 1.0)).round().max(4.0) as u32;
+                    let target_h = ((ov_rgba.height() as f32) * (target_w as f32 / ov_rgba.width().max(1) as f32))
+                        .round()
+                        .max(4.0) as u32;
+                    let resized = image::imageops::resize(
+                        &ov_rgba,
+                        target_w,
+                        target_h,
+                        image::imageops::FilterType::Triangle,
+                    );
+                    let m = (*margin).min(fw.min(fh) / 2);
+                    let (ox, oy) = match anchor {
+                        Anchor::TopLeft => (m, m),
+                        Anchor::TopRight => (fw.saturating_sub(target_w + m), m),
+                        Anchor::BottomLeft => (m, fh.saturating_sub(target_h + m)),
+                        Anchor::BottomRight => (
+                            fw.saturating_sub(target_w + m),
+                            fh.saturating_sub(target_h + m),
+                        ),
+                        Anchor::Center => (
+                            fw.saturating_sub(target_w) / 2,
+                            fh.saturating_sub(target_h) / 2,
+                        ),
+                    };
+                    let op_f = opacity.clamp(0.0, 1.0);
+                    for frame in &mut seq.frames {
+                        for y in 0..target_h {
+                            let dy = oy + y;
+                            if dy >= fh {
+                                break;
+                            }
+                            for x in 0..target_w {
+                                let dx = ox + x;
+                                if dx >= fw {
+                                    break;
+                                }
+                                let src = resized.get_pixel(x, y);
+                                let a = (f32::from(src[3]) / 255.0) * op_f;
+                                if a <= 0.001 {
+                                    continue;
+                                }
+                                let dst = frame.get_pixel_mut(dx, dy);
+                                let inv = 1.0 - a;
+                                dst[0] = (f32::from(src[0]) * a + f32::from(dst[0]) * inv).round() as u8;
+                                dst[1] = (f32::from(src[1]) * a + f32::from(dst[1]) * inv).round() as u8;
+                                dst[2] = (f32::from(src[2]) * a + f32::from(dst[2]) * inv).round() as u8;
+                            }
+                        }
+                    }
+                    log.push(format!("composite overlay {overlay_path} ({target_w}x{target_h})"));
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = (overlay_path, anchor, scale, opacity, margin);
+                    log.push("video overlay from file path requires native filesystem".to_owned());
+                }
             }
             Operation::VideoBurnSubtitles {
                 subtitle_text,

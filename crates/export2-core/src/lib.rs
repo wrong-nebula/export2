@@ -62,8 +62,8 @@ pub use crate::pipeline::{
 };
 #[cfg(feature = "native")]
 pub use crate::pipeline::{
-    BatchReport, FileFailure, FileReport, inspect_file, process_file, run_adhoc, run_recipe,
-    run_recipe_on_file, run_recipe_on_file_fanout, run_recipe_with_options,
+    BatchReport, FileFailure, FileReport, inspect_file, process_file, process_file_with_progress,
+    run_adhoc, run_recipe, run_recipe_on_file, run_recipe_on_file_fanout, run_recipe_with_options,
 };
 pub use crate::recipe::{
     Anchor, AspectFrameMode, ChannelPackMode, ColorSwap, DEFAULT_COLOR_TOLERANCE, DitherMode,
@@ -71,7 +71,11 @@ pub use crate::recipe::{
     TonemapMode, VideoCodec, VideoPreset,
 };
 #[cfg(feature = "native")]
-pub use crate::engines::video_native::{VideoAccelInfo, probe_video_accel};
+pub use crate::engines::video_native::{
+    HlsLadderReport, VideoAccelInfo, VideoProgress, VideoQualityMetrics, concat_videos,
+    export_hls_ladder, measure_video_quality, probe_video_accel, process_video_file_native,
+    split_video_segments,
+};
 #[cfg(feature = "native")]
 pub use crate::watch::{
     MultiWatchConfig, MultiWatchEntry, WatchEvent, watch_folder, watch_multiple,

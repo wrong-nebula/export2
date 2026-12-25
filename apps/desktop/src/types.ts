@@ -325,6 +325,43 @@ export type Operation =
   | { op: "video-extract-frame"; at_secs: number }
   | { op: "video-contact-sheet"; cols: number; rows: number }
   | { op: "video-burn-subtitles"; subtitle_text: string; font_size?: number | null; color?: string | null }
+  | {
+      op: "video-tracks";
+      audio_track?: number | null;
+      subtitle_track?: number | null;
+      keep_all_audio: boolean;
+      keep_chapters: boolean;
+      audio_codec?: string | null;
+      audio_bitrate_kbps?: number | null;
+      downmix_stereo: boolean;
+    }
+  | { op: "video-mux-subtitle"; subtitle_text: string; language?: string | null; title?: string | null }
+  | { op: "video-hdr-to-sdr"; mode: string }
+  | {
+      op: "video-encode-opts";
+      pix_fmt?: string | null;
+      ten_bit: boolean;
+      gop?: number | null;
+      two_pass: boolean;
+      hwaccel_decode: boolean;
+      vsync_cfr: boolean;
+      tune?: string | null;
+      lossless_copy: boolean;
+    }
+  | { op: "video-rotate"; degrees: number; flip_h: boolean; flip_v: boolean }
+  | { op: "video-crop"; x: number; y: number; width: number; height: number }
+  | { op: "video-fade"; fade_in_secs: number; fade_out_secs: number; fade_audio: boolean }
+  | { op: "video-cleanup"; denoise: number; sharpen: number; stabilize: boolean }
+  | { op: "video-reverse"; boomerang: boolean }
+  | { op: "video-replace-audio"; audio_path: string; mix_original: number }
+  | {
+      op: "video-overlay";
+      overlay_path: string;
+      anchor: Anchor;
+      scale: number;
+      opacity: number;
+      margin: number;
+    }
   | { op: "sub-shift"; offset_ms: number }
   | { op: "sub-speed"; factor: number }
   | { op: "sub-clean"; strip_sdh: boolean; fix_overlaps: boolean; strip_formatting: boolean }

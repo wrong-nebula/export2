@@ -2,7 +2,9 @@
 // Compiled directly with `/usr/bin/swiftc -O` (zero external dependencies).
 
 import AppKit
+import AVFoundation
 import CoreImage
+import CoreMedia
 import CoreML
 import Foundation
 import Vision
@@ -522,10 +524,105 @@ func runAneInfer(modelPath: String, inputPath: String, outputPath: String, compu
     ))
 }
 
+func runVideoTranscode(
+    inputPath: String,
+    outputPath: String,
+    codec: String,
+    startSecs: Double?,
+    durationSecs: Double?,
+    mute: Bool,
+    faststart: Bool
+) {
+    let inUrl = URL(fileURLWithPath: inputPath)
+    let outUrl = URL(fileURLWithPath: outputPath)
+    let asset = AVURLAsset(url: inUrl)
+
+    let exportAsset: AVAsset
+    if mute {
+        let comp = AVMutableComposition()
+        let videoTracks = asset.tracks(withMediaType: .video)
+        guard let srcVideo = videoTracks.first,
+              let dstVideo = comp.addMutableTrack(
+                  withMediaType: .video,
+                  preferredTrackID: kCMPersistentTrackID_Invalid
+              ) else {
+            fail("no video track found in \(inputPath)")
+        }
+        let fullRange = CMTimeRange(start: .zero, duration: asset.duration)
+        do {
+            try dstVideo.insertTimeRange(fullRange, of: srcVideo, at: .zero)
+            dstVideo.preferredTransform = srcVideo.preferredTransform
+        } catch {
+            fail("failed muting composition: \(error.localizedDescription)")
+        }
+        exportAsset = comp
+    } else {
+        exportAsset = asset
+    }
+
+    let preset: String
+    switch codec.lowercased() {
+    case "hevc", "h265":
+        preset = AVAssetExportPresetHEVCHighestQuality
+    case "prores":
+        preset = AVAssetExportPresetAppleProRes422LPCM
+    default:
+        preset = AVAssetExportPresetHighestQuality
+    }
+
+    guard let session = AVAssetExportSession(asset: exportAsset, presetName: preset) else {
+        fail("failed initializing AVAssetExportSession with preset \(preset)")
+    }
+
+    try? FileManager.default.removeItem(at: outUrl)
+    try? FileManager.default.createDirectory(
+        at: outUrl.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+
+    session.outputURL = outUrl
+    let ext = outUrl.pathExtension.lowercased()
+    if ext == "mov" {
+        session.outputFileType = .mov
+    } else if ext == "m4v" {
+        session.outputFileType = .m4v
+    } else {
+        session.outputFileType = .mp4
+    }
+    session.shouldOptimizeForNetworkUse = faststart
+
+    if let s = startSecs {
+        let startTime = CMTime(seconds: max(0.0, s), preferredTimescale: 600)
+        let durTime: CMTime
+        if let d = durationSecs, d > 0 {
+            durTime = CMTime(seconds: d, preferredTimescale: 600)
+        } else {
+            durTime = CMTimeSubtract(exportAsset.duration, startTime)
+        }
+        session.timeRange = CMTimeRange(start: startTime, duration: durTime)
+    } else if let d = durationSecs, d > 0 {
+        session.timeRange = CMTimeRange(
+            start: .zero,
+            duration: CMTime(seconds: d, preferredTimescale: 600)
+        )
+    }
+
+    let sem = DispatchSemaphore(value: 0)
+    session.exportAsynchronously {
+        sem.signal()
+    }
+    sem.wait()
+
+    if session.status != .completed {
+        let msg = session.error?.localizedDescription ?? "status \(session.status.rawValue)"
+        fail("AVFoundation export failed: \(msg)")
+    }
+}
+
 // Entrypoint dispatch
 let args = CommandLine.arguments
 guard args.count >= 2 else {
-    fail("usage: export2-apple-ml <probe|cutout|smart-crop|ocr|classify|redact|deskew|ane-infer>")
+    fail("usage: export2-apple-ml <probe|cutout|smart-crop|ocr|classify|redact|deskew|ane-infer|video-transcode>")
 }
 
 switch args[1] {
@@ -572,6 +669,25 @@ case "ane-infer":
     guard args.count >= 5 else { fail("usage: ane-infer <model> <in> <out> [compute]") }
     let compute = args.count >= 6 ? args[5] : "ane"
     runAneInfer(modelPath: args[2], inputPath: args[3], outputPath: args[4], computeStr: compute)
+case "video-transcode":
+    guard args.count >= 4 else {
+        fail("usage: video-transcode <in> <out> [--codec h264|hevc|prores] [--start s] [--duration s] [--mute] [--faststart]")
+    }
+    var codec = "h264"
+    var startS: Double? = nil
+    var durS: Double? = nil
+    if let i = args.firstIndex(of: "--codec"), i + 1 < args.count { codec = args[i + 1] }
+    if let i = args.firstIndex(of: "--start"), i + 1 < args.count { startS = Double(args[i + 1]) }
+    if let i = args.firstIndex(of: "--duration"), i + 1 < args.count { durS = Double(args[i + 1]) }
+    runVideoTranscode(
+        inputPath: args[2],
+        outputPath: args[3],
+        codec: codec,
+        startSecs: startS,
+        durationSecs: durS,
+        mute: args.contains("--mute"),
+        faststart: args.contains("--faststart")
+    )
 default:
     fail("unknown subcommand: \(args[1])")
 }

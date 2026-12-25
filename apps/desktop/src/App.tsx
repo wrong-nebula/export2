@@ -59,6 +59,9 @@ const CommandPalette = lazy(() =>
 const DesignSystemView = lazy(() =>
   import("./components/DesignSystemView").then((m) => ({ default: m.DesignSystemView })),
 );
+const VideoStudioPreview = lazy(() =>
+  import("./components/VideoStudioPreview").then((m) => ({ default: m.VideoStudioPreview })),
+);
 const FormatMatrixModal = lazy(() =>
   import("./components/FormatMatrixModal").then((m) => ({ default: m.FormatMatrixModal })),
 );
@@ -527,6 +530,114 @@ const OP_CATALOG: OpCatalogItem[] = [
       subtitle_text: "1\n00:00:00,000 --> 00:00:05,000\nExport2 Video Studio\n",
       font_size: 2,
       color: "#ffffff",
+    }),
+  },
+  {
+    key: "video-mux-subtitle",
+    label: "Mux Soft Subtitle",
+    desc: "Embed selectable non-burned subtitle track (mov_text/SRT/WebVTT)",
+    group: "Video",
+    create: () => ({
+      op: "video-mux-subtitle",
+      subtitle_text: "1\n00:00:00,000 --> 00:00:04,000\nSelectable subtitle track\n",
+      language: "eng",
+      title: "English",
+    }),
+  },
+  {
+    key: "video-tracks",
+    label: "Audio & Subtitle Tracks",
+    desc: "Pick tracks, preserve chapters, configure audio codec or 5.1 -> stereo",
+    group: "Video",
+    create: () => ({
+      op: "video-tracks",
+      audio_track: 0,
+      subtitle_track: null,
+      keep_all_audio: false,
+      keep_chapters: true,
+      audio_codec: "aac",
+      audio_bitrate_kbps: 192,
+      downmix_stereo: false,
+    }),
+  },
+  {
+    key: "video-encode-opts",
+    label: "Pro Encode Options",
+    desc: "10-bit color, true 2-pass ABR, HW decode, GOP, CFR, or lossless copy",
+    group: "Video",
+    create: () => ({
+      op: "video-encode-opts",
+      pix_fmt: null,
+      ten_bit: false,
+      gop: null,
+      two_pass: false,
+      hwaccel_decode: true,
+      vsync_cfr: false,
+      tune: null,
+      lossless_copy: false,
+    }),
+  },
+  {
+    key: "video-hdr-to-sdr",
+    label: "HDR to SDR Tonemap",
+    desc: "Convert HDR10/HLG BT.2020 footage to Rec.709 SDR (Hable/Mobius/Reinhard)",
+    group: "Video",
+    create: () => ({ op: "video-hdr-to-sdr", mode: "hable" }),
+  },
+  {
+    key: "video-rotate",
+    label: "Rotate & Flip Video",
+    desc: "Rotate 90/180/270 degrees or mirror horizontally/vertically",
+    group: "Video",
+    create: () => ({ op: "video-rotate", degrees: 90, flip_h: false, flip_v: false }),
+  },
+  {
+    key: "video-crop",
+    label: "Crop Video Frame",
+    desc: "Crop exact pixel rectangle (x, y, width, height)",
+    group: "Video",
+    create: () => ({ op: "video-crop", x: 0, y: 0, width: 1280, height: 720 }),
+  },
+  {
+    key: "video-fade",
+    label: "Fade In / Out",
+    desc: "Smooth black video + audio fade ramps at clip start and end",
+    group: "Video",
+    create: () => ({ op: "video-fade", fade_in_secs: 0.5, fade_out_secs: 0.5, fade_audio: true }),
+  },
+  {
+    key: "video-cleanup",
+    label: "Denoise / Sharpen / Stabilize",
+    desc: "Temporal denoise (hqdn3d), unsharp mask, and 2-pass camera stabilization",
+    group: "Video",
+    create: () => ({ op: "video-cleanup", denoise: 2, sharpen: 0.6, stabilize: false }),
+  },
+  {
+    key: "video-reverse",
+    label: "Reverse / Boomerang",
+    desc: "Reverse video playback or build a seamless forward+reverse boomerang loop",
+    group: "Video",
+    create: () => ({ op: "video-reverse", boomerang: true }),
+  },
+  {
+    key: "video-replace-audio",
+    label: "Replace / Mix Audio",
+    desc: "Swap soundtrack or duck original audio behind a new track",
+    group: "Video",
+    create: () => ({ op: "video-replace-audio", audio_path: "music.mp3", mix_original: 0 }),
+  },
+  {
+    key: "video-overlay",
+    label: "Watermark / PiP Overlay",
+    desc: "Composite an image or video overlay at any corner with opacity & scale",
+    group: "Video",
+    create: () => ({
+      op: "video-overlay",
+      overlay_path: "logo.png",
+      anchor: "bottom-right",
+      scale: 0.22,
+      opacity: 0.9,
+      margin: 16,
     }),
   },
   {
@@ -2937,6 +3048,66 @@ export function App() {
                         </div>
                       </div>
                     </div>
+                  ) : selected.inspection.kind === "video" ? (
+                    <Suspense fallback={<div className="empty-stage">Loading video studio…</div>}>
+                      {(() => {
+                        const trimStep = steps.find((s) => s.op.op === "video-trim");
+                        const trimOp =
+                          trimStep?.op.op === "video-trim" ? trimStep.op : null;
+                        return (
+                          <VideoStudioPreview
+                            fileName={selected.name}
+                            sourceFormat={selected.inspection.format}
+                            sourceBase64={selected.bytesBase64}
+                            outputFormat={preview?.outputFormat}
+                            outputBase64={preview?.outputBase64}
+                            afterDataUrl={preview?.afterDataUrl}
+                            videoInfo={selected.inspection.video}
+                            trimStart={trimOp?.start_secs ?? 0}
+                            trimEnd={
+                              trimOp?.end_secs ??
+                              (trimOp?.duration_secs != null
+                                ? trimOp.start_secs + trimOp.duration_secs
+                                : null)
+                            }
+                            onSyncTrim={(startSecs, endSecs) => {
+                              const durationSecs = Math.max(0.1, Number((endSecs - startSecs).toFixed(2)));
+                              if (trimStep) {
+                                updateStepOp(trimStep.id, {
+                                  op: "video-trim",
+                                  start_secs: startSecs,
+                                  end_secs: endSecs,
+                                  duration_secs: durationSecs,
+                                });
+                              } else {
+                                addOp({
+                                  op: "video-trim",
+                                  start_secs: startSecs,
+                                  end_secs: endSecs,
+                                  duration_secs: durationSecs,
+                                });
+                              }
+                              toast.push(`Synced trim ${startSecs.toFixed(2)}s -> ${endSecs.toFixed(2)}s`, { tone: "ok" });
+                            }}
+                            onCaptureFrame={(atSecs) => {
+                              addOp({ op: "video-extract-frame", at_secs: atSecs });
+                              toast.push(`Added frame capture at ${atSecs.toFixed(2)}s`, { tone: "ok" });
+                            }}
+                            onLocalExport={(blob, suggestedName) => {
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement("a");
+                              a.href = url;
+                              a.download = suggestedName;
+                              document.body.appendChild(a);
+                              a.click();
+                              a.remove();
+                              setTimeout(() => URL.revokeObjectURL(url), 4000);
+                              toast.push(`Exported ${suggestedName} locally`, { tone: "ok" });
+                            }}
+                          />
+                        );
+                      })()}
+                    </Suspense>
                   ) : hasVisualCompare && previewLayout === "compare" ? (
                     <ComparisonSlider
                       beforeSrc={preview?.beforeDataUrl ?? selected.previewDataUrl ?? ""}
@@ -5595,6 +5766,393 @@ function OperationEditor({
           value={op.subtitle_text}
           onChange={(e) => onChange({ ...op, subtitle_text: e.target.value })}
         />
+      )}
+
+      {op.op === "video-mux-subtitle" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Lang</span>
+              <Input
+                value={op.language ?? "eng"}
+                onChange={(e) => onChange({ ...op, language: e.target.value || "eng" })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Title</span>
+              <Input
+                value={op.title ?? ""}
+                placeholder="English"
+                onChange={(e) => onChange({ ...op, title: e.target.value || null })}
+              />
+            </label>
+          </div>
+          <textarea
+            className="e2-input mono"
+            rows={3}
+            aria-label="Soft subtitle track text"
+            style={{ width: "100%", height: "auto", padding: "6px 8px", resize: "vertical", lineHeight: 1.45 }}
+            value={op.subtitle_text}
+            onChange={(e) => onChange({ ...op, subtitle_text: e.target.value })}
+          />
+        </div>
+      )}
+
+      {op.op === "video-tracks" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Audio #</span>
+              <Input
+                type="number"
+                min={0}
+                numeric
+                value={op.audio_track ?? 0}
+                onChange={(e) => onChange({ ...op, audio_track: Math.max(0, Number(e.target.value) || 0) })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Codec</span>
+              <Input
+                value={op.audio_codec ?? "aac"}
+                onChange={(e) => onChange({ ...op, audio_codec: e.target.value || null })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>kbps</span>
+              <Input
+                type="number"
+                min={32}
+                max={640}
+                numeric
+                value={op.audio_bitrate_kbps ?? 192}
+                onChange={(e) => onChange({ ...op, audio_bitrate_kbps: Number(e.target.value) || 192 })}
+              />
+            </label>
+          </div>
+          <div className="pill-list" style={{ gap: 6 }}>
+            <Button
+              size="sm"
+              variant={op.keep_all_audio ? "primary" : "default"}
+              onClick={() => onChange({ ...op, keep_all_audio: !op.keep_all_audio })}
+            >
+              Keep All Audio
+            </Button>
+            <Button
+              size="sm"
+              variant={op.downmix_stereo ? "primary" : "default"}
+              onClick={() => onChange({ ...op, downmix_stereo: !op.downmix_stereo })}
+            >
+              5.1 -&gt; Stereo
+            </Button>
+            <Button
+              size="sm"
+              variant={op.keep_chapters ? "primary" : "default"}
+              onClick={() => onChange({ ...op, keep_chapters: !op.keep_chapters })}
+            >
+              Chapters
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {op.op === "video-encode-opts" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="pill-list" style={{ gap: 6 }}>
+            <Button
+              size="sm"
+              variant={op.ten_bit ? "primary" : "default"}
+              onClick={() => onChange({ ...op, ten_bit: !op.ten_bit })}
+            >
+              10-bit
+            </Button>
+            <Button
+              size="sm"
+              variant={op.two_pass ? "primary" : "default"}
+              onClick={() => onChange({ ...op, two_pass: !op.two_pass })}
+            >
+              2-Pass ABR
+            </Button>
+            <Button
+              size="sm"
+              variant={op.hwaccel_decode ? "primary" : "default"}
+              onClick={() => onChange({ ...op, hwaccel_decode: !op.hwaccel_decode })}
+            >
+              HW Decode
+            </Button>
+            <Button
+              size="sm"
+              variant={op.vsync_cfr ? "primary" : "default"}
+              onClick={() => onChange({ ...op, vsync_cfr: !op.vsync_cfr })}
+            >
+              CFR
+            </Button>
+            <Button
+              size="sm"
+              variant={op.lossless_copy ? "primary" : "default"}
+              onClick={() => onChange({ ...op, lossless_copy: !op.lossless_copy })}
+            >
+              Lossless Copy
+            </Button>
+          </div>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>GOP</span>
+              <Input
+                type="number"
+                min={1}
+                numeric
+                placeholder="auto"
+                value={op.gop ?? ""}
+                onChange={(e) => {
+                  const raw = e.target.value.trim();
+                  onChange({ ...op, gop: raw ? Math.max(1, Number(raw) || 60) : null });
+                }}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Tune</span>
+              <Input
+                placeholder="film / animation"
+                value={op.tune ?? ""}
+                onChange={(e) => onChange({ ...op, tune: e.target.value.trim() || null })}
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {op.op === "video-hdr-to-sdr" && (
+        <Select
+          ariaLabel="HDR to SDR tonemap mode"
+          value={op.mode}
+          onChange={(mode) => onChange({ ...op, mode })}
+          options={[
+            { value: "hable", label: "Hable Filmic (Default)" },
+            { value: "mobius", label: "Mobius Smooth" },
+            { value: "reinhard", label: "Reinhard Soft" },
+          ]}
+        />
+      )}
+
+      {op.op === "video-rotate" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <Select
+            ariaLabel="Video rotation degrees"
+            value={String(op.degrees)}
+            onChange={(v) => onChange({ ...op, degrees: Number(v) })}
+            options={[
+              { value: "0", label: "0 deg (No Rotate)" },
+              { value: "90", label: "90 deg Clockwise" },
+              { value: "180", label: "180 deg Upside Down" },
+              { value: "270", label: "270 deg (90 CCW)" },
+            ]}
+          />
+          <div className="pill-list" style={{ gap: 6 }}>
+            <Button
+              size="sm"
+              variant={op.flip_h ? "primary" : "default"}
+              onClick={() => onChange({ ...op, flip_h: !op.flip_h })}
+            >
+              Flip Horizontal
+            </Button>
+            <Button
+              size="sm"
+              variant={op.flip_v ? "primary" : "default"}
+              onClick={() => onChange({ ...op, flip_v: !op.flip_v })}
+            >
+              Flip Vertical
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {op.op === "video-crop" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>X</span>
+            <Input type="number" min={0} numeric value={op.x} onChange={(e) => onChange({ ...op, x: Math.max(0, Number(e.target.value) || 0) })} />
+          </label>
+          <label className="op-mini-field">
+            <span>Y</span>
+            <Input type="number" min={0} numeric value={op.y} onChange={(e) => onChange({ ...op, y: Math.max(0, Number(e.target.value) || 0) })} />
+          </label>
+          <label className="op-mini-field">
+            <span>W</span>
+            <Input type="number" min={2} numeric value={op.width} onChange={(e) => onChange({ ...op, width: Math.max(2, Number(e.target.value) || 2) })} />
+          </label>
+          <label className="op-mini-field">
+            <span>H</span>
+            <Input type="number" min={2} numeric value={op.height} onChange={(e) => onChange({ ...op, height: Math.max(2, Number(e.target.value) || 2) })} />
+          </label>
+        </div>
+      )}
+
+      {op.op === "video-fade" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>In (s)</span>
+            <Input
+              type="number"
+              step={0.1}
+              min={0}
+              numeric
+              value={op.fade_in_secs}
+              onChange={(e) => onChange({ ...op, fade_in_secs: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Out (s)</span>
+            <Input
+              type="number"
+              step={0.1}
+              min={0}
+              numeric
+              value={op.fade_out_secs}
+              onChange={(e) => onChange({ ...op, fade_out_secs: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </label>
+          <Button
+            size="sm"
+            variant={op.fade_audio ? "primary" : "default"}
+            onClick={() => onChange({ ...op, fade_audio: !op.fade_audio })}
+          >
+            Audio
+          </Button>
+        </div>
+      )}
+
+      {op.op === "video-cleanup" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Denoise</span>
+              <Input
+                type="number"
+                step={0.5}
+                min={0}
+                max={10}
+                numeric
+                value={op.denoise}
+                onChange={(e) => onChange({ ...op, denoise: Math.max(0, Math.min(10, Number(e.target.value) || 0)) })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Sharpen</span>
+              <Input
+                type="number"
+                step={0.2}
+                min={0}
+                max={3}
+                numeric
+                value={op.sharpen}
+                onChange={(e) => onChange({ ...op, sharpen: Math.max(0, Math.min(3, Number(e.target.value) || 0)) })}
+              />
+            </label>
+            <Button
+              size="sm"
+              variant={op.stabilize ? "primary" : "default"}
+              onClick={() => onChange({ ...op, stabilize: !op.stabilize })}
+            >
+              Stabilize
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {op.op === "video-reverse" && (
+        <div className="pill-list" style={{ gap: 6 }}>
+          <Button
+            size="sm"
+            variant={!op.boomerang ? "primary" : "default"}
+            onClick={() => onChange({ ...op, boomerang: false })}
+          >
+            Reverse Clip
+          </Button>
+          <Button
+            size="sm"
+            variant={op.boomerang ? "primary" : "default"}
+            onClick={() => onChange({ ...op, boomerang: true })}
+          >
+            Boomerang Loop
+          </Button>
+        </div>
+      )}
+
+      {op.op === "video-replace-audio" && (
+        <div className="op-row">
+          <label className="op-mini-field" style={{ flex: 2 }}>
+            <span>Audio Path</span>
+            <Input
+              value={op.audio_path}
+              onChange={(e) => onChange({ ...op, audio_path: e.target.value })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Mix Orig</span>
+            <Input
+              type="number"
+              step={0.05}
+              min={0}
+              max={1}
+              numeric
+              value={op.mix_original}
+              onChange={(e) => onChange({ ...op, mix_original: Math.max(0, Math.min(1, Number(e.target.value) || 0)) })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "video-overlay" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="op-row">
+            <label className="op-mini-field" style={{ flex: 2 }}>
+              <span>Overlay Path</span>
+              <Input
+                value={op.overlay_path}
+                onChange={(e) => onChange({ ...op, overlay_path: e.target.value })}
+              />
+            </label>
+            <Select
+              ariaLabel="Overlay corner"
+              value={op.anchor}
+              onChange={(anchor) => onChange({ ...op, anchor: anchor as Anchor })}
+              options={[
+                { value: "top-left", label: "Top-Left" },
+                { value: "top-right", label: "Top-Right" },
+                { value: "bottom-left", label: "Bottom-Left" },
+                { value: "bottom-right", label: "Bottom-Right" },
+                { value: "center", label: "Center" },
+              ]}
+            />
+          </div>
+          <div className="op-row">
+            <label className="op-mini-field">
+              <span>Scale</span>
+              <Input
+                type="number"
+                step={0.05}
+                min={0.05}
+                max={1}
+                numeric
+                value={op.scale}
+                onChange={(e) => onChange({ ...op, scale: Math.max(0.05, Math.min(1, Number(e.target.value) || 0.2)) })}
+              />
+            </label>
+            <label className="op-mini-field">
+              <span>Opacity</span>
+              <Input
+                type="number"
+                step={0.05}
+                min={0.05}
+                max={1}
+                numeric
+                value={op.opacity}
+                onChange={(e) => onChange({ ...op, opacity: Math.max(0.05, Math.min(1, Number(e.target.value) || 0.9)) })}
+              />
+            </label>
+          </div>
+        </div>
       )}
 
       {op.op === "sub-shift" && (

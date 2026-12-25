@@ -937,6 +937,77 @@ pub fn ane_infer_png(_model: &str, _png: &[u8], _compute: &str) -> Result<(Vec<u
     Err(Error::codec("coreml", "Apple Neural Engine Core ML requires macOS"))
 }
 
+/// Hardware-accelerated zero-FFmpeg macOS `AVFoundation` / `VideoToolbox` transcode helper
+/// via `export2-apple-ml video-transcode`.
+#[cfg(target_os = "macos")]
+#[expect(clippy::too_many_arguments, reason = "mirrors AVFoundation export session parameters")]
+pub fn avfoundation_transcode_video(
+    input_bytes: &[u8],
+    source_ext: &str,
+    target_ext: &str,
+    codec: &str,
+    start_secs: Option<f64>,
+    duration_secs: Option<f64>,
+    mute: bool,
+    faststart: bool,
+) -> Result<Vec<u8>> {
+    let bin = find_apple_ml_bin()
+        .ok_or_else(|| Error::codec("avfoundation", "export2-apple-ml helper not found"))?;
+    let stem = unique_tmp_stem("avf");
+    let in_path = std::env::temp_dir().join(format!("{stem}_in.{source_ext}"));
+    let out_path = std::env::temp_dir().join(format!("{stem}_out.{target_ext}"));
+    std::fs::write(&in_path, input_bytes).map_err(|e| Error::codec("avfoundation", e.to_string()))?;
+    let mut cmd = std::process::Command::new(bin);
+    cmd.arg("video-transcode")
+        .arg(&in_path)
+        .arg(&out_path)
+        .args(["--codec", codec]);
+    if let Some(s) = start_secs {
+        cmd.args(["--start", &format!("{s:.3}")]);
+    }
+    if let Some(d) = duration_secs {
+        cmd.args(["--duration", &format!("{d:.3}")]);
+    }
+    if mute {
+        cmd.arg("--mute");
+    }
+    if faststart {
+        cmd.arg("--faststart");
+    }
+    let output = cmd.output();
+    let _ = std::fs::remove_file(&in_path);
+    let out = output.map_err(|e| Error::codec("avfoundation", e.to_string()))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&out_path);
+        return Err(Error::codec(
+            "avfoundation",
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
+    let result = std::fs::read(&out_path).map_err(|e| Error::codec("avfoundation", e.to_string()))?;
+    let _ = std::fs::remove_file(&out_path);
+    Ok(result)
+}
+
+/// Stub on non-macOS targets.
+#[cfg(not(target_os = "macos"))]
+#[expect(clippy::too_many_arguments, reason = "mirrors AVFoundation export session parameters")]
+pub fn avfoundation_transcode_video(
+    _input_bytes: &[u8],
+    _source_ext: &str,
+    _target_ext: &str,
+    _codec: &str,
+    _start_secs: Option<f64>,
+    _duration_secs: Option<f64>,
+    _mute: bool,
+    _faststart: bool,
+) -> Result<Vec<u8>> {
+    Err(Error::codec(
+        "avfoundation",
+        "Apple AVFoundation video transcode requires macOS",
+    ))
+}
+
 #[cfg(target_os = "macos")]
 fn run_apple_ml_image_op(png: &[u8], cmd: &[&str]) -> Result<Vec<u8>> {
     run_apple_ml_image_op_tail(png, cmd[0], &cmd[1..])

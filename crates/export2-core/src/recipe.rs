@@ -414,6 +414,45 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: "video-contact-sheet cols and rows must be in 1..=16".to_owned(),
                 });
             }
+            Operation::VideoCrop { width, height, .. } if *width == 0 || *height == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "video-crop requires positive width and height".to_owned(),
+                });
+            }
+            Operation::VideoFade {
+                fade_in_secs,
+                fade_out_secs,
+                ..
+            } if !fade_in_secs.is_finite()
+                || !fade_out_secs.is_finite()
+                || *fade_in_secs < 0.0
+                || *fade_out_secs < 0.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "video-fade durations must be finite and non-negative".to_owned(),
+                });
+            }
+            Operation::VideoCleanup {
+                denoise, sharpen, ..
+            } if !denoise.is_finite()
+                || !sharpen.is_finite()
+                || *denoise < 0.0
+                || *sharpen < 0.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "video-cleanup denoise and sharpen must be finite and non-negative".to_owned(),
+                });
+            }
+            Operation::VideoReplaceAudio { audio_path, .. } if audio_path.trim().is_empty() => {
+                return Err(Error::InvalidRecipe {
+                    detail: "video-replace-audio requires a non-empty audio_path".to_owned(),
+                });
+            }
+            Operation::VideoOverlay { overlay_path, .. } if overlay_path.trim().is_empty() => {
+                return Err(Error::InvalidRecipe {
+                    detail: "video-overlay requires a non-empty overlay_path".to_owned(),
+                });
+            }
             Operation::SubSpeed { factor }
                 if !factor.is_finite() || *factor < 0.1 || *factor > 10.0 =>
             {
@@ -1124,6 +1163,154 @@ pub enum Operation {
         #[serde(default)]
         color: Option<Rgba>,
     },
+    /// Select audio/subtitle tracks, preserve chapters, configure audio codec/bitrate, or downmix 5.1 to stereo.
+    VideoTracks {
+        /// Zero-based audio stream index to select (e.g. `0` = first audio track, `1` = second).
+        #[serde(default)]
+        audio_track: Option<u32>,
+        /// Zero-based embedded subtitle stream index to keep or extract.
+        #[serde(default)]
+        subtitle_track: Option<u32>,
+        /// Preserve all audio tracks from the source container (`-map 0:a?`).
+        #[serde(default)]
+        keep_all_audio: bool,
+        /// Preserve source chapter markers (`-map_chapters 0`).
+        #[serde(default = "default_true")]
+        keep_chapters: bool,
+        /// Explicit audio codec (`copy`, `aac`, `opus`, `flac`, `ac3`, `mp3`).
+        #[serde(default)]
+        audio_codec: Option<String>,
+        /// Explicit audio bitrate in kbps (e.g. `128`, `192`, `320`).
+        #[serde(default)]
+        audio_bitrate_kbps: Option<u32>,
+        /// Downmix surround (5.1/7.1) audio cleanly to stereo (`-ac 2`).
+        #[serde(default)]
+        downmix_stereo: bool,
+    },
+    /// Mux a soft (selectable, non-burned) subtitle track into MP4/MOV/MKV/WebM.
+    VideoMuxSubtitle {
+        /// Raw subtitle text (any of the 10 supported formats) or file path on native CLI.
+        subtitle_text: String,
+        /// ISO 639-2 language code (e.g. `"eng"`, `"jpn"`, `"fra"`).
+        #[serde(default)]
+        language: Option<String>,
+        /// Optional track title shown in video players.
+        #[serde(default)]
+        title: Option<String>,
+    },
+    /// Tonemap HDR10/HLG video to Rec.709 SDR using `zscale` + filmic tonemapping (`hable`, `mobius`, `reinhard`).
+    VideoHdrToSdr {
+        /// Tonemapping curve (`"hable"`, `"mobius"`, or `"reinhard"`).
+        #[serde(default = "default_hdr_mode")]
+        mode: String,
+    },
+    /// Advanced HandBrake/FFmpeg encoding options (10-bit, 2-pass, hardware decode, pixel format, GOP, CFR, lossless copy).
+    VideoEncodeOpts {
+        /// Explicit pixel format (e.g. `"yuv420p"`, `"yuv420p10le"`, `"yuv444p"`).
+        #[serde(default)]
+        pix_fmt: Option<String>,
+        /// Encode 10-bit color (`yuv420p10le` / Main10 HEVC/AV1/ProRes).
+        #[serde(default)]
+        ten_bit: bool,
+        /// Explicit keyframe / GOP interval in frames (e.g. `48`, `60`, `120`).
+        #[serde(default)]
+        gop: Option<u32>,
+        /// Enable true 2-pass ABR encoding when targeting a bitrate or file-size budget.
+        #[serde(default)]
+        two_pass: bool,
+        /// Enable hardware-accelerated video decoding (`-hwaccel videotoolbox/cuda/qsv/vaapi`).
+        #[serde(default)]
+        hwaccel_decode: bool,
+        /// Convert variable frame rate (VFR) captures to constant frame rate (CFR).
+        #[serde(default)]
+        vsync_cfr: bool,
+        /// Encoder tune hint (`"film"`, `"animation"`, `"grain"`, `"fastdecode"`, `"zerolatency"`).
+        #[serde(default)]
+        tune: Option<String>,
+        /// Perform keyframe-aligned lossless stream-copy trim/remux (`-c copy`) without re-encoding.
+        #[serde(default)]
+        lossless_copy: bool,
+    },
+    /// Rotate video by 90/180/270 degrees and/or mirror horizontally or vertically.
+    VideoRotate {
+        /// Clockwise rotation in degrees (`0`, `90`, `180`, `270`, or `-90`).
+        #[serde(default)]
+        degrees: i32,
+        /// Mirror horizontally (`hflip`).
+        #[serde(default)]
+        flip_h: bool,
+        /// Mirror vertically (`vflip`).
+        #[serde(default)]
+        flip_v: bool,
+    },
+    /// Crop video frames to an explicit `(x, y, width, height)` rectangle.
+    VideoCrop {
+        /// Left crop offset in pixels.
+        #[serde(default)]
+        x: u32,
+        /// Top crop offset in pixels.
+        #[serde(default)]
+        y: u32,
+        /// Output crop width in pixels.
+        width: u32,
+        /// Output crop height in pixels.
+        height: u32,
+    },
+    /// Apply smooth black fade-in and/or fade-out ramps to video and optionally audio.
+    VideoFade {
+        /// Fade-in duration in seconds (`0.0` disables).
+        #[serde(default = "default_fade_secs")]
+        fade_in_secs: f32,
+        /// Fade-out duration in seconds (`0.0` disables).
+        #[serde(default = "default_fade_secs")]
+        fade_out_secs: f32,
+        /// Also fade audio in/out to match video ramps.
+        #[serde(default = "default_true")]
+        fade_audio: bool,
+    },
+    /// Video cleanup: temporal denoising (`hqdn3d`), unsharp mask sharpening, and 2-pass stabilization (`vidstab`).
+    VideoCleanup {
+        /// Denoise strength (`0.0..=10.0`, `0.0` disables).
+        #[serde(default)]
+        denoise: f32,
+        /// Sharpen strength (`0.0..=3.0`, `0.0` disables).
+        #[serde(default)]
+        sharpen: f32,
+        /// Run 2-pass camera stabilization (`vidstabdetect` + `vidstabtransform` on native `FFmpeg`).
+        #[serde(default)]
+        stabilize: bool,
+    },
+    /// Reverse video playback or create a seamless forward+reverse boomerang loop.
+    VideoReverse {
+        /// When `true`, plays forward then reversed as a seamless boomerang loop.
+        #[serde(default)]
+        boomerang: bool,
+    },
+    /// Replace a video's audio track with an external audio file (or mix with original audio).
+    VideoReplaceAudio {
+        /// Path to external audio file (`.wav`, `.mp3`, `.m4a`, `.aac`, `.opus`, `.flac`).
+        audio_path: String,
+        /// Mix ratio of original audio (`0.0` = full replace, `0.25` = duck original to 25% behind new audio).
+        #[serde(default)]
+        mix_original: f32,
+    },
+    /// Composite an image or video watermark / picture-in-picture overlay onto video frames.
+    VideoOverlay {
+        /// Path to overlay image/video (`.png`, `.svg`, `.mp4`, `.mov`, `.webm`).
+        overlay_path: String,
+        /// Placement anchor corner or center.
+        #[serde(default)]
+        anchor: Anchor,
+        /// Relative overlay width (`0.05..=1.0`, defaults to `0.22`).
+        #[serde(default = "default_overlay_scale")]
+        scale: f32,
+        /// Overlay opacity (`0.05..=1.0`, defaults to `0.95`).
+        #[serde(default = "default_overlay_opacity")]
+        opacity: f32,
+        /// Edge inset margin in pixels.
+        #[serde(default = "default_overlay_margin")]
+        margin: u32,
+    },
     /// Shift all subtitle cue timestamps by `offset_ms` milliseconds (clamped at 0).
     SubShift {
         /// Signed offset in milliseconds (e.g. `1500` or `-500`).
@@ -1178,6 +1365,10 @@ pub enum Operation {
         #[serde(default)]
         args: Vec<String>,
     },
+}
+
+fn default_hdr_mode() -> String {
+    "hable".to_owned()
 }
 
 const fn default_tolerance() -> f32 {
@@ -1371,6 +1562,17 @@ impl Operation {
             Self::VideoExtractFrame { .. } => "video-extract-frame",
             Self::VideoContactSheet { .. } => "video-contact-sheet",
             Self::VideoBurnSubtitles { .. } => "video-burn-subtitles",
+            Self::VideoTracks { .. } => "video-tracks",
+            Self::VideoMuxSubtitle { .. } => "video-mux-subtitle",
+            Self::VideoHdrToSdr { .. } => "video-hdr-to-sdr",
+            Self::VideoEncodeOpts { .. } => "video-encode-opts",
+            Self::VideoRotate { .. } => "video-rotate",
+            Self::VideoCrop { .. } => "video-crop",
+            Self::VideoFade { .. } => "video-fade",
+            Self::VideoCleanup { .. } => "video-cleanup",
+            Self::VideoReverse { .. } => "video-reverse",
+            Self::VideoReplaceAudio { .. } => "video-replace-audio",
+            Self::VideoOverlay { .. } => "video-overlay",
             Self::SubShift { .. } => "sub-shift",
             Self::SubSpeed { .. } => "sub-speed",
             Self::SubClean { .. } => "sub-clean",

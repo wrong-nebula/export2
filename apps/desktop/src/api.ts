@@ -254,7 +254,7 @@ function enrichExportTargets(info: AssetInspection): AssetInspection {
     for (const f of [
       "mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "flv", "ts", "ogv", "y4m", "mjpeg",
       "m3u8", "gif", "apng", "webp", "png", "jpeg", "wav", "mp3", "opus", "m4a", "flac",
-      "html", "ascii", "ansi", "plist", "datauri",
+      "srt", "vtt", "ass", "html", "ascii", "ansi", "plist", "datauri",
     ] as Format[]) {
       existing.add(f);
     }
@@ -1434,6 +1434,57 @@ export function buildYamlRecipe(
         lines.push(`        rows: ${op.rows}`);
       } else if (op.op === "video-burn-subtitles") {
         lines.push(`        subtitle_text: ${JSON.stringify(op.subtitle_text)}`);
+      } else if (op.op === "video-tracks") {
+        if (op.audio_track != null) lines.push(`        audio_track: ${op.audio_track}`);
+        if (op.subtitle_track != null) lines.push(`        subtitle_track: ${op.subtitle_track}`);
+        if (op.keep_all_audio) lines.push(`        keep_all_audio: true`);
+        lines.push(`        keep_chapters: ${op.keep_chapters}`);
+        if (op.audio_codec) lines.push(`        audio_codec: ${JSON.stringify(op.audio_codec)}`);
+        if (op.audio_bitrate_kbps != null) lines.push(`        audio_bitrate_kbps: ${op.audio_bitrate_kbps}`);
+        if (op.downmix_stereo) lines.push(`        downmix_stereo: true`);
+      } else if (op.op === "video-mux-subtitle") {
+        lines.push(`        subtitle_text: ${JSON.stringify(op.subtitle_text)}`);
+        if (op.language) lines.push(`        language: ${JSON.stringify(op.language)}`);
+        if (op.title) lines.push(`        title: ${JSON.stringify(op.title)}`);
+      } else if (op.op === "video-hdr-to-sdr") {
+        lines.push(`        mode: ${op.mode}`);
+      } else if (op.op === "video-encode-opts") {
+        if (op.pix_fmt) lines.push(`        pix_fmt: ${JSON.stringify(op.pix_fmt)}`);
+        if (op.ten_bit) lines.push(`        ten_bit: true`);
+        if (op.gop != null) lines.push(`        gop: ${op.gop}`);
+        if (op.two_pass) lines.push(`        two_pass: true`);
+        if (op.hwaccel_decode) lines.push(`        hwaccel_decode: true`);
+        if (op.vsync_cfr) lines.push(`        vsync_cfr: true`);
+        if (op.tune) lines.push(`        tune: ${JSON.stringify(op.tune)}`);
+        if (op.lossless_copy) lines.push(`        lossless_copy: true`);
+      } else if (op.op === "video-rotate") {
+        lines.push(`        degrees: ${op.degrees}`);
+        if (op.flip_h) lines.push(`        flip_h: true`);
+        if (op.flip_v) lines.push(`        flip_v: true`);
+      } else if (op.op === "video-crop") {
+        lines.push(`        x: ${op.x}`);
+        lines.push(`        y: ${op.y}`);
+        lines.push(`        width: ${op.width}`);
+        lines.push(`        height: ${op.height}`);
+      } else if (op.op === "video-fade") {
+        lines.push(`        fade_in_secs: ${op.fade_in_secs}`);
+        lines.push(`        fade_out_secs: ${op.fade_out_secs}`);
+        lines.push(`        fade_audio: ${op.fade_audio}`);
+      } else if (op.op === "video-cleanup") {
+        lines.push(`        denoise: ${op.denoise}`);
+        lines.push(`        sharpen: ${op.sharpen}`);
+        if (op.stabilize) lines.push(`        stabilize: true`);
+      } else if (op.op === "video-reverse") {
+        lines.push(`        boomerang: ${op.boomerang}`);
+      } else if (op.op === "video-replace-audio") {
+        lines.push(`        audio_path: ${JSON.stringify(op.audio_path)}`);
+        lines.push(`        mix_original: ${op.mix_original}`);
+      } else if (op.op === "video-overlay") {
+        lines.push(`        overlay_path: ${JSON.stringify(op.overlay_path)}`);
+        lines.push(`        anchor: ${op.anchor}`);
+        lines.push(`        scale: ${op.scale}`);
+        lines.push(`        opacity: ${op.opacity}`);
+        lines.push(`        margin: ${op.margin}`);
       } else if (op.op === "sub-shift") {
         lines.push(`        offset_ms: ${op.offset_ms}`);
       } else if (op.op === "sub-speed") {
