@@ -82,22 +82,32 @@ impl PcmAudio {
         for op in ops {
             match op {
                 Operation::AudioNormalize { target_db } => {
+                    let db = if target_db.is_finite() {
+                        target_db.clamp(-24.0, 0.0)
+                    } else {
+                        -1.0
+                    };
                     let peak = self.samples.iter().fold(0.0f32, |a, &s| a.max(s.abs()));
                     if peak > 1e-6 {
-                        let target_lin = 10.0f32.powf(target_db.clamp(-24.0, 0.0) / 20.0);
+                        let target_lin = 10.0f32.powf(db / 20.0);
                         let gain = target_lin / peak;
                         for s in &mut self.samples {
                             *s = (*s * gain).clamp(-1.0, 1.0);
                         }
                     }
-                    log.push(format!("audio-normalize ({target_db:+.1} dBFS)"));
+                    log.push(format!("audio-normalize ({db:+.1} dBFS)"));
                 }
                 Operation::AudioGain { gain_db } => {
-                    let gain = 10.0f32.powf(gain_db.clamp(-36.0, 24.0) / 20.0);
+                    let db = if gain_db.is_finite() {
+                        gain_db.clamp(-36.0, 24.0)
+                    } else {
+                        0.0
+                    };
+                    let gain = 10.0f32.powf(db / 20.0);
                     for s in &mut self.samples {
                         *s = (*s * gain).clamp(-1.0, 1.0);
                     }
-                    log.push(format!("audio-gain ({gain_db:+.1} dB)"));
+                    log.push(format!("audio-gain ({db:+.1} dB)"));
                 }
                 Operation::AudioTrim {
                     start_secs,
@@ -105,16 +115,26 @@ impl PcmAudio {
                 } => {
                     let ch = usize::from(self.channels.max(1));
                     let total_frames = self.frame_count();
-                    let start_f = ((start_secs.max(0.0) * self.sample_rate as f32).round() as usize)
-                        .min(total_frames);
-                    let end_f = match duration_secs {
-                        Some(dur) => (start_f + (dur.max(0.01) * self.sample_rate as f32).round() as usize)
-                            .min(total_frames),
-                        None => total_frames,
+                    let sr = f64::from(self.sample_rate.max(1));
+                    let start_clean = if start_secs.is_finite() {
+                        f64::from(*start_secs).max(0.0)
+                    } else {
+                        0.0
                     };
-                    self.samples = self.samples[start_f * ch..end_f * ch].to_vec();
+                    let start_f = (start_clean * sr).round().min(total_frames as f64) as usize;
+                    let end_f = match duration_secs {
+                        Some(dur) if dur.is_finite() => {
+                            let span = (f64::from(*dur).max(0.01) * sr)
+                                .round()
+                                .min(total_frames as f64) as usize;
+                            start_f.saturating_add(span).min(total_frames)
+                        }
+                        _ => total_frames,
+                    };
+                    let safe_end = end_f.max(start_f).min(total_frames);
+                    self.samples = self.samples[start_f * ch..safe_end * ch].to_vec();
                     log.push(format!(
-                        "audio-trim ({start_secs:.2}s -> {:.2}s)",
+                        "audio-trim ({start_clean:.2}s -> {:.2}s)",
                         self.duration_secs()
                     ));
                 }
@@ -124,10 +144,19 @@ impl PcmAudio {
                 } => {
                     let ch = usize::from(self.channels.max(1));
                     let frames = self.frame_count();
-                    let in_f = ((fade_in_secs.max(0.0) * self.sample_rate as f32).round() as usize)
-                        .min(frames);
-                    let out_f = ((fade_out_secs.max(0.0) * self.sample_rate as f32).round() as usize)
-                        .min(frames);
+                    let sr = f64::from(self.sample_rate.max(1));
+                    let fi = if fade_in_secs.is_finite() {
+                        f64::from(*fade_in_secs).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let fo = if fade_out_secs.is_finite() {
+                        f64::from(*fade_out_secs).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let in_f = (fi * sr).round().min(frames as f64) as usize;
+                    let out_f = (fo * sr).round().min(frames as f64) as usize;
                     for f in 0..in_f {
                         let gain = f as f32 / in_f.max(1) as f32;
                         for c in 0..ch {
@@ -141,7 +170,7 @@ impl PcmAudio {
                             self.samples[f * ch + c] *= gain;
                         }
                     }
-                    log.push(format!("audio-fade (in={fade_in_secs:.2}s, out={fade_out_secs:.2}s)"));
+                    log.push(format!("audio-fade (in={fi:.2}s, out={fo:.2}s)"));
                 }
                 Operation::AudioReverse => {
                     let ch = usize::from(self.channels.max(1));
@@ -160,7 +189,11 @@ impl PcmAudio {
                     log.push("audio-mono".to_owned());
                 }
                 Operation::AudioSpeed { factor } => {
-                    let speed = factor.clamp(0.25, 4.0);
+                    let speed = if factor.is_finite() {
+                        factor.clamp(0.25, 4.0)
+                    } else {
+                        1.0
+                    };
                     let ch = usize::from(self.channels.max(1));
                     let src_frames = self.frame_count();
                     if src_frames == 0 {

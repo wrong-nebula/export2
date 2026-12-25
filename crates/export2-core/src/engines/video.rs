@@ -1575,10 +1575,29 @@ fn apply_pure_video_ops(seq: &mut VideoSequence, ops: &[Operation], log: &mut Ve
                 end_secs,
                 duration_secs,
             } => {
-                let start_f = ((*start_secs).max(0.0) * seq.fps).round() as usize;
+                if seq.frames.is_empty() {
+                    continue;
+                }
+                let fps = if seq.fps.is_finite() && seq.fps > 0.0 {
+                    seq.fps
+                } else {
+                    24.0
+                };
+                let start_clean = if start_secs.is_finite() {
+                    (*start_secs).max(0.0)
+                } else {
+                    0.0
+                };
+                let start_f = (start_clean * fps).round().min(seq.frames.len() as f64) as usize;
                 let end_f = end_secs
-                    .map(|e| (e.max(0.0) * seq.fps).round() as usize)
-                    .or_else(|| duration_secs.map(|d| start_f + (d.max(0.0) * seq.fps).round() as usize))
+                    .filter(|e| e.is_finite())
+                    .map(|e| (e.max(0.0) * fps).round().min(seq.frames.len() as f64) as usize)
+                    .or_else(|| {
+                        duration_secs.filter(|d| d.is_finite()).map(|d| {
+                            let span = (d.max(0.0) * fps).round().min(seq.frames.len() as f64) as usize;
+                            start_f.saturating_add(span)
+                        })
+                    })
                     .unwrap_or(seq.frames.len());
                 let s = start_f.min(seq.frames.len().saturating_sub(1));
                 let e = end_f.clamp(s + 1, seq.frames.len());
@@ -1586,7 +1605,12 @@ fn apply_pure_video_ops(seq: &mut VideoSequence, ops: &[Operation], log: &mut Ve
                 log.push(format!("trim video to frames {s}..{e}"));
             }
             Operation::VideoFps { fps } => {
-                let target_fps = f64::from((*fps).clamp(1.0, 120.0));
+                let raw_fps = if fps.is_finite() {
+                    fps.clamp(1.0, 120.0)
+                } else {
+                    24.0
+                };
+                let target_fps = f64::from(raw_fps);
                 if (target_fps - seq.fps).abs() > 0.01 && seq.frames.len() > 1 {
                     let dur = seq.frames.len() as f64 / seq.fps.max(1.0);
                     let new_count = (dur * target_fps).round().clamp(1.0, MAX_PURE_FRAMES as f64) as usize;
@@ -1603,7 +1627,12 @@ fn apply_pure_video_ops(seq: &mut VideoSequence, ops: &[Operation], log: &mut Ve
                 log.push(format!("set video framerate to {target_fps:.2} fps"));
             }
             Operation::VideoSpeed { factor } => {
-                let f = f64::from((*factor).clamp(0.1, 16.0));
+                let raw_f = if factor.is_finite() {
+                    factor.clamp(0.1, 16.0)
+                } else {
+                    1.0
+                };
+                let f = f64::from(raw_f);
                 seq.fps = (seq.fps * f).clamp(1.0, 120.0);
                 log.push(format!("scale video speed x{f:.2}"));
             }
@@ -1653,16 +1682,26 @@ fn apply_pure_video_ops(seq: &mut VideoSequence, ops: &[Operation], log: &mut Ve
                 width,
                 height,
             } => {
-                if let Some(first) = seq.frames.first() {
-                    let (fw, fh) = first.dimensions();
-                    let cx = (*x).min(fw.saturating_sub(2));
-                    let cy = (*y).min(fh.saturating_sub(2));
-                    let cw = (*width).max(2).min(fw.saturating_sub(cx));
-                    let ch = (*height).max(2).min(fh.saturating_sub(cy));
+                if !seq.frames.is_empty() {
+                    let mut last_dims = (0u32, 0u32, 0u32, 0u32);
                     for frame in &mut seq.frames {
+                        let (fw, fh) = frame.dimensions();
+                        if fw == 0 || fh == 0 {
+                            continue;
+                        }
+                        let cx = (*x).min(fw.saturating_sub(1));
+                        let cy = (*y).min(fh.saturating_sub(1));
+                        let max_w = fw.saturating_sub(cx).max(1);
+                        let max_h = fh.saturating_sub(cy).max(1);
+                        let cw = (*width).max(1).min(max_w);
+                        let ch = (*height).max(1).min(max_h);
                         *frame = image::imageops::crop_imm(frame, cx, cy, cw, ch).to_image();
+                        last_dims = (cw, ch, cx, cy);
                     }
-                    log.push(format!("crop video to {cw}x{ch}+{cx}+{cy}"));
+                    log.push(format!(
+                        "crop video to {}x{}+{}+{}",
+                        last_dims.0, last_dims.1, last_dims.2, last_dims.3
+                    ));
                 }
             }
             Operation::VideoFade {
@@ -1670,8 +1709,16 @@ fn apply_pure_video_ops(seq: &mut VideoSequence, ops: &[Operation], log: &mut Ve
                 fade_out_secs,
                 ..
             } => {
-                let fi = f64::from((*fade_in_secs).max(0.0));
-                let fo = f64::from((*fade_out_secs).max(0.0));
+                let fi = f64::from(if fade_in_secs.is_finite() {
+                    fade_in_secs.max(0.0)
+                } else {
+                    0.0
+                });
+                let fo = f64::from(if fade_out_secs.is_finite() {
+                    fade_out_secs.max(0.0)
+                } else {
+                    0.0
+                });
                 if (fi > 0.0 || fo > 0.0) && !seq.frames.is_empty() {
                     let total_dur = seq.frames.len() as f64 / seq.fps.max(1.0);
                     for (idx, frame) in seq.frames.iter_mut().enumerate() {
@@ -1700,8 +1747,16 @@ fn apply_pure_video_ops(seq: &mut VideoSequence, ops: &[Operation], log: &mut Ve
                 sharpen,
                 stabilize,
             } => {
-                let d = (*denoise).clamp(0.0, 10.0);
-                let s = (*sharpen).clamp(0.0, 3.0);
+                let d = if denoise.is_finite() {
+                    denoise.clamp(0.0, 10.0)
+                } else {
+                    0.0
+                };
+                let s = if sharpen.is_finite() {
+                    sharpen.clamp(0.0, 3.0)
+                } else {
+                    0.0
+                };
                 if d > 0.01 {
                     let sigma = 0.4 + (d / 10.0) * 1.8;
                     for frame in &mut seq.frames {

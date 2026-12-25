@@ -32,19 +32,20 @@ pub struct ExplodedBundle {
 /// Returns an error when the source asset cannot be decoded or has no splittable items.
 pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedBundle> {
     let format = Format::detect(file_hint, bytes)?;
-    let stem = file_hint
+    let raw_stem = file_hint
         .and_then(|p| p.file_stem())
         .and_then(|s| s.to_str())
         .unwrap_or("asset");
+    let stem = sanitize_piece(raw_stem);
 
     let entries = match format {
-        Format::Psd => explode_psd(bytes, stem)?,
-        Format::Svg => explode_svg_groups(bytes, stem)?,
-        Format::Gif => explode_gif_frames(bytes, stem)?,
-        Format::Lottie => explode_lottie_layers(bytes, stem)?,
+        Format::Psd => explode_psd(bytes, &stem)?,
+        Format::Svg => explode_svg_groups(bytes, &stem)?,
+        Format::Gif => explode_gif_frames(bytes, &stem)?,
+        Format::Lottie => explode_lottie_layers(bytes, &stem)?,
         Format::DotLottie => {
             let json = decode_dotlottie_json(bytes)?;
-            explode_lottie_layers(&json, stem)?
+            explode_lottie_layers(&json, &stem)?
         }
         other => {
             return Err(Error::codec(
@@ -110,12 +111,10 @@ fn explode_svg_groups(bytes: &[u8], stem: &str) -> Result<Vec<BundleEntry>> {
     let mut cursor = open_end;
     let mut idx = 0usize;
 
-    while let Some(rel) = text[cursor..].find("<g") {
-        let start = cursor + rel;
-        let Some(end_rel) = text[start..].find("</g>") else {
+    while let Some(start) = find_next_g_open(text, cursor) {
+        let Some(end) = find_matching_g_close(text, start) else {
             break;
         };
-        let end = start + end_rel + 4;
         let group_xml = &text[start..end];
         let id = extract_id_attr(group_xml).unwrap_or_else(|| format!("group_{:02}", idx + 1));
         let standalone = format!("{svg_open}\n  {group_xml}\n</svg>\n");
@@ -204,6 +203,56 @@ fn encode_rgba_png(img: &RgbaImage) -> Result<Vec<u8>> {
         .write_to(&mut cursor, ImageFormat::Png)
         .map_err(|e| Error::codec("png", format!("PNG encode failed: {e}")))?;
     Ok(cursor.into_inner())
+}
+
+fn find_next_g_open(text: &str, mut from: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    while let Some(rel) = text[from..].find("<g") {
+        let pos = from + rel;
+        let next = bytes.get(pos + 2).copied();
+        if matches!(next, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')) {
+            return Some(pos);
+        }
+        from = pos + 2;
+    }
+    None
+}
+
+fn find_matching_g_close(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut pos = start;
+    let mut depth = 0usize;
+    while pos < bytes.len() {
+        let rel = text[pos..].find('<')?;
+        let tag_start = pos + rel;
+        let after = &text[tag_start..];
+        if after.starts_with("</g")
+            && matches!(bytes.get(tag_start + 3), Some(b'>' | b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            let close_end = text[tag_start..].find('>')? + tag_start + 1;
+            depth = depth.saturating_sub(1);
+            pos = close_end;
+            if depth == 0 {
+                return Some(close_end);
+            }
+            continue;
+        }
+        if after.starts_with("<g")
+            && matches!(bytes.get(tag_start + 2), Some(b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/'))
+        {
+            let tag_end = text[tag_start..].find('>')? + tag_start + 1;
+            let self_closing = tag_end >= 2 && bytes[tag_end - 2] == b'/';
+            if !self_closing {
+                depth += 1;
+            } else if depth == 0 {
+                return Some(tag_end);
+            }
+            pos = tag_end;
+            continue;
+        }
+        pos = tag_start + 1;
+    }
+    None
 }
 
 fn extract_id_attr(tag: &str) -> Option<String> {

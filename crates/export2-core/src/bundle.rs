@@ -54,17 +54,24 @@ pub fn create_zip_bundle(entries: &[BundleEntry]) -> (Vec<u8>, BundleReceipt) {
     let mut receipt_files = Vec::with_capacity(entries.len());
     let mut total_in = 0usize;
     let mut total_out = 0usize;
+    let mut used_paths = std::collections::BTreeSet::new();
+    // Reserve the manifest path so user-supplied filenames can never clobber it.
+    used_paths.insert("export2-receipt.json".to_owned());
 
+    let mut unique_paths = Vec::with_capacity(entries.len());
     for e in entries {
+        let base = sanitize_zip_path(&e.path);
+        let final_path = deduplicate_zip_path(&base, &mut used_paths);
         total_in += e.input_bytes;
         total_out += e.bytes.len();
         receipt_files.push(ReceiptFile {
-            path: sanitize_zip_path(&e.path),
+            path: final_path.clone(),
             format: e.format.clone(),
             input_bytes: e.input_bytes,
             output_bytes: e.bytes.len(),
             sha256: sha256_hex(&e.bytes),
         });
+        unique_paths.push(final_path);
     }
 
     let receipt = BundleReceipt {
@@ -78,8 +85,8 @@ pub fn create_zip_bundle(entries: &[BundleEntry]) -> (Vec<u8>, BundleReceipt) {
     let receipt_bytes = serde_json::to_vec_pretty(&receipt).unwrap_or_default();
 
     let mut all_files: Vec<(String, &[u8])> = Vec::with_capacity(entries.len() + 1);
-    for e in entries {
-        all_files.push((sanitize_zip_path(&e.path), e.bytes.as_slice()));
+    for (path, e) in unique_paths.into_iter().zip(entries.iter()) {
+        all_files.push((path, e.bytes.as_slice()));
     }
     all_files.push(("export2-receipt.json".to_owned(), receipt_bytes.as_slice()));
 
@@ -100,15 +107,51 @@ pub fn sha256_hex(data: &[u8]) -> String {
 }
 
 fn sanitize_zip_path(raw: &str) -> String {
-    let cleaned = raw
-        .replace('\\', "/")
-        .trim_start_matches('/')
-        .replace("../", "");
-    if cleaned.is_empty() {
+    let normalized = raw.replace('\\', "/");
+    // Strip Windows drive prefix (e.g. `C:/...`) before segment sanitization
+    let without_drive = if normalized.len() >= 2
+        && normalized.as_bytes()[0].is_ascii_alphabetic()
+        && normalized.as_bytes()[1] == b':'
+    {
+        &normalized[2..]
+    } else {
+        normalized.as_str()
+    };
+    let mut parts = Vec::new();
+    for seg in without_drive.split('/') {
+        let clean: String = seg.chars().filter(|c| !c.is_control()).collect();
+        let trimmed = clean.trim();
+        // Reject empty, dot, parent-traversal, and dot-only segments (`..`, `....`, etc.)
+        if trimmed.is_empty() || trimmed.chars().all(|c| c == '.') {
+            continue;
+        }
+        parts.push(trimmed.to_owned());
+    }
+    if parts.is_empty() {
         "asset.bin".to_owned()
     } else {
-        cleaned
+        parts.join("/")
     }
+}
+
+fn deduplicate_zip_path(base: &str, used: &mut std::collections::BTreeSet<String>) -> String {
+    if used.insert(base.to_owned()) {
+        return base.to_owned();
+    }
+    let (prefix, ext) = match base.rsplit_once('.') {
+        Some((p, e)) if !e.contains('/') && !p.is_empty() => (p, Some(e)),
+        _ => (base, None),
+    };
+    for n in 2usize.. {
+        let candidate = match ext {
+            Some(e) => format!("{prefix}_{n}.{e}"),
+            None => format!("{prefix}_{n}"),
+        };
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    unreachable!("unbounded counter always finds a unique path")
 }
 
 pub(crate) fn encode_stored_zip(files: &[(String, &[u8])]) -> Vec<u8> {

@@ -44,7 +44,9 @@ export2 video long.mov -o fast.mp4 --chunked-secs 30 --jobs 4
 export2 video-concat intro.mp4 main.mp4 -o cut.mp4 --transition fade --duration 0.5
 export2 video-diff master.mov launch.mp4
 export2 doctor
-export2 serve --host 0.0.0.0 --port 8080 --workers 2
+# Headless HTTP/1.1 job server (CORS, API key auth, bounded workers, webhooks) and Docker
+export2 serve --host 0.0.0.0 --port 8080 --workers 2 --api-key "$EXPORT2_API_KEY"
+docker build -f docker/Dockerfile -t export2 .
 
 # Clean SDH tags, fix overlaps, wrap to 42 chars, and convert SRT -> WebVTT
 export2 sub captions.srt -o captions.vtt --clean --wrap 42
@@ -103,7 +105,8 @@ Export² is engineered for speed without downgrading output quality (every optim
 
 - **Hardware-first streaming video & zero-copy remuxing:** streams multi-gigabyte videos directly file-to-file (`input -> output`) with live `-progress` telemetry (zero full-file RAM buffering), automatically selects `VideoToolbox` (Apple Silicon), `NVENC`, `QSV`, or `VAAPI` (plus zero-FFmpeg macOS `AVFoundation` fallback and browser `WebCodecs`), uses `-c copy` stream remuxing for lossless container changes, and relocates MP4/MOV `moov` atoms in pure Rust for instant web faststart.
 - **Multi-core & LUT-accelerated raster/shader kernels:** 256-entry channel LUTs for tonemapping and color adjustments, precomputed HSL color shifters, single-pass Sobel luma and separable seam weights, zero-clone resize/trim/deinterlace, single-decode perceptual diff, and Rayon row/frame parallelism on native.
-- **Compact footprint:** single native CLI binary (`~3.3 MB` release) and zero-import `export2_wasm.wasm` (`~3.0 MB` raw / `< 1 MB` gzip) running off the UI thread in a Web Worker over a zero-Base64 binary C-ABI.
+- **Compact footprint:** single native CLI binary (`~3.3 MB` release) and zero-import `export2_wasm.wasm` running off the UI thread in a Web Worker over a zero-Base64 binary C-ABI.
+- **Hardened & Tear-verified:** `#![forbid(unsafe_code)]`, non-blocking FFmpeg timeout watchdogs, ZIP-slip and duplicate-entry protection, HTTP API key auth / payload & header caps, and continuous property-based + concurrent stateful model testing via `@anomaly/tear`.
 
 | 1024x1024 End-to-End Workload (`--release`, PNG decode + op + QOI/PNG encode) | Time | Quality |
 | :--- | ---: | :--- |
@@ -141,7 +144,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (37 tests) and stateful fuzz tests
+# Property-based (53 tests across 16 suites) and 5 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear
