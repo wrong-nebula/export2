@@ -8,9 +8,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use export2_core::{
-    Anchor, Operation, ResizeMode, VideoCodec, VideoPreset, concat_videos, export_hls_ladder,
-    measure_video_quality, process_file_with_progress, split_video_segments,
+    Anchor, Operation, ProcessOptions, ResizeMode, VideoCodec, VideoPreset, capture_live_stream,
+    concat_videos, detect_video_scenes, export_cmaf_dash_hls, export_hls_ladder,
+    export_video_sprites_vtt, ffmpeg_bin, ffprobe_bin, is_stream_url, measure_video_quality,
+    probe_capabilities, probe_video_accel, process_file_with_options_and_progress,
+    split_video_segments, transcode_video_chunked,
 };
+use serde_json::json;
 
 /// Full `HandBrake` + `FFmpeg` parity flags for `export2 video`.
 #[derive(Debug, Args)]
@@ -186,46 +190,247 @@ pub struct VideoArgs {
     /// Export an adaptive multi-rendition HLS ladder (`1080p`/`720p`/`480p` `master.m3u8` + `.ts`) into `--output` directory.
     #[arg(long)]
     pub hls: bool,
-    /// HLS segment duration in seconds when `--hls` is active.
+    /// HLS segment duration in seconds when `--hls` or `--cmaf` is active.
     #[arg(long, default_value_t = 4)]
     pub hls_segment_secs: u32,
+    /// Package modern single-package CMAF fMP4 (MPEG-DASH `manifest.mpd` + CMAF HLS `master.m3u8`) into `--output` directory.
+    #[arg(long)]
+    pub cmaf: bool,
+    /// Normalize audio to broadcast EBU R128 loudness (2-pass `loudnorm`).
+    #[arg(long)]
+    pub loudnorm: bool,
+    /// Target integrated loudness in LUFS when `--loudnorm` is enabled (default `-14.0` web, use `-24.0` broadcast).
+    #[arg(long, default_value_t = -14.0, allow_hyphen_values = true)]
+    pub target_lufs: f32,
+    /// True-peak ceiling in dBTP for `--loudnorm` (default `-1.5`).
+    #[arg(long, default_value_t = -1.5, allow_hyphen_values = true)]
+    pub true_peak: f32,
+    /// Detect dead-air silence spans (`silencedetect`) and jump-cut them cleanly.
+    #[arg(long)]
+    pub trim_silence: bool,
+    /// Silence noise threshold in dB for `--trim-silence` (default `-35.0`).
+    #[arg(long, default_value_t = -35.0, allow_hyphen_values = true)]
+    pub silence_db: f32,
+    /// Minimum silence duration in seconds before cutting (default `0.5`).
+    #[arg(long, default_value_t = 0.5)]
+    pub min_silence: f32,
+    /// Detect scene cuts, extract keyframes, and save a hero thumbnail into this directory.
+    #[arg(long)]
+    pub scenes_dir: Option<PathBuf>,
+    /// Scene-change sensitivity threshold (`0.05..=0.95`, default `0.3`).
+    #[arg(long, default_value_t = 0.3)]
+    pub scene_threshold: f32,
+    /// Maximum scene keyframes to extract when `--scenes-dir` is set.
+    #[arg(long, default_value_t = 24)]
+    pub max_scenes: usize,
+    /// Export player-ready hover-scrub JPEG sprite sheet (`sprites.jpg`) and `thumbs.vtt` into this directory.
+    #[arg(long)]
+    pub sprites_dir: Option<PathBuf>,
+    /// Capture interval in seconds between sprite frames (default `2.0`).
+    #[arg(long, default_value_t = 2.0)]
+    pub sprite_interval: f32,
+    /// Grid columns for `--sprites-dir` (default `5`).
+    #[arg(long, default_value_t = 5)]
+    pub sprite_cols: u32,
+    /// Tile width in pixels for `--sprites-dir` (default `160`).
+    #[arg(long, default_value_t = 160)]
+    pub sprite_width: u32,
+    /// Parallel GOP-chunked transcoding: split on keyframes every N seconds, encode concurrently, and concat back.
+    #[arg(long)]
+    pub chunked_secs: Option<u32>,
+    /// Concurrent chunk workers for `--chunked-secs` (default `4`).
+    #[arg(long, default_value_t = 4)]
+    pub jobs: usize,
+    /// Cap `FFmpeg` CPU threads per process (`-threads N`).
+    #[arg(long)]
+    pub threads: Option<u32>,
+    /// Kill `ffmpeg` and fail if a transcode exceeds this wall-clock timeout in seconds.
+    #[arg(long)]
+    pub timeout: Option<u64>,
+    /// Write output to a sibling temp file and atomically rename on completion.
+    #[arg(long)]
+    pub atomic: bool,
+    /// Capture duration in seconds when ingesting a live `rtmp://`/`rtsp://`/`srt://` stream.
+    #[arg(long)]
+    pub live_duration: Option<u64>,
+    /// Pluggable headless speech-to-text command template (uses `{input}` and `{output}` `.srt` placeholders) whose output is auto-soft-muxed.
+    #[arg(long)]
+    pub transcribe_cmd: Option<String>,
+    /// Emit machine-readable NDJSON progress events to stderr.
+    #[arg(long)]
+    pub progress_json: bool,
+    /// Emit final summary as structured JSON to stdout.
+    #[arg(long)]
+    pub json: bool,
     /// Suppress live stderr progress updates.
     #[arg(long)]
     pub quiet: bool,
 }
 
-/// Runs `export2 video` with full streaming file-to-file transcode, HLS ladder, or segment split.
+/// Runs `export2 video` with full headless streaming transcode, CMAF/HLS, chunked parallel encode,
+/// scene detection, sprite VTT, live ingest, and NDJSON telemetry.
+#[expect(clippy::too_many_lines, reason = "top-level video command dispatches all headless modes cleanly")]
 pub fn run_video(args: &VideoArgs) -> Result<()> {
+    // Optional headless scene detection & sprite VTT sidecars
+    if let Some(ref scenes_dir) = args.scenes_dir {
+        let rep = detect_video_scenes(
+            &args.input,
+            scenes_dir,
+            args.scene_threshold,
+            args.max_scenes,
+        )
+        .with_context(|| format!("detecting scenes for {}", args.input.display()))?;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+        } else {
+            println!(
+                "Export² scenes: {} scene keyframe(s) -> {}",
+                rep.scene_frames.len(),
+                scenes_dir.display()
+            );
+        }
+        return Ok(());
+    }
+
+    if let Some(ref sprites_dir) = args.sprites_dir {
+        let rep = export_video_sprites_vtt(
+            &args.input,
+            sprites_dir,
+            args.sprite_interval,
+            args.sprite_cols,
+            args.sprite_width,
+        )
+        .with_context(|| format!("exporting hover-scrub sprites for {}", args.input.display()))?;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+        } else {
+            println!(
+                "Export² sprites: {} ({}x{}, {} cues) + {}",
+                rep.sprite_image.display(),
+                rep.columns,
+                rep.rows,
+                rep.cue_count,
+                rep.vtt_file.display()
+            );
+        }
+        return Ok(());
+    }
+
+    if args.cmaf {
+        let rep = export_cmaf_dash_hls(&args.input, &args.output, args.hls_segment_secs)
+            .with_context(|| format!("packaging CMAF DASH/HLS for {}", args.input.display()))?;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+        } else {
+            println!(
+                "Export² CMAF: {} -> {} ({} fMP4 segments)",
+                args.input.display(),
+                rep.dash_manifest.display(),
+                rep.segment_count
+            );
+        }
+        return Ok(());
+    }
+
     if args.hls {
         let report = export_hls_ladder(&args.input, &args.output, args.hls_segment_secs)
             .with_context(|| format!("exporting HLS ladder for {}", args.input.display()))?;
-        println!(
-            "Export² HLS: {} -> {} ({} renditions: {}, {} segments)",
-            args.input.display(),
-            report.master_playlist.display(),
-            report.renditions.len(),
-            report.renditions.join(", "),
-            report.segment_count
-        );
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            println!(
+                "Export² HLS: {} -> {} ({} renditions: {}, {} segments)",
+                args.input.display(),
+                report.master_playlist.display(),
+                report.renditions.len(),
+                report.renditions.join(", "),
+                report.segment_count
+            );
+        }
+        return Ok(());
+    }
+
+    let in_str = args.input.to_string_lossy();
+    if is_stream_url(&in_str) && (args.live_duration.is_some() || args.split_secs.is_some()) {
+        let log = capture_live_stream(
+            &in_str,
+            &args.output,
+            args.live_duration,
+            args.split_secs,
+            args.timeout,
+        )?;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&json!({ "output": args.output, "log": log }))?);
+        } else {
+            for line in log {
+                println!("Export² live: {line}");
+            }
+        }
         return Ok(());
     }
 
     if let Some(secs) = args.split_secs {
         let parts = split_video_segments(&args.input, &args.output, secs)
             .with_context(|| format!("splitting {} into {secs}s segments", args.input.display()))?;
-        println!(
-            "Export² split: {} -> {} ({} lossless segment(s))",
-            args.input.display(),
-            args.output.display(),
-            parts.len()
-        );
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&json!({ "segments": parts }))?);
+        } else {
+            println!(
+                "Export² split: {} -> {} ({} lossless segment(s))",
+                args.input.display(),
+                args.output.display(),
+                parts.len()
+            );
+        }
         return Ok(());
     }
 
-    let ops = build_video_ops(args)?;
+    let mut ops = build_video_ops(args)?;
+
+    // Optional pluggable headless speech-to-text transcription hook -> auto soft-mux subtitle track
+    if let Some(ref tmpl) = args.transcribe_cmd {
+        let sub_text = run_transcribe_hook(tmpl, &args.input)?;
+        ops.push(Operation::VideoMuxSubtitle {
+            subtitle_text: sub_text,
+            language: Some(args.sub_lang.clone()),
+            title: Some("Auto Captions".to_owned()),
+        });
+    }
+
+    if let Some(chunk_secs) = args.chunked_secs {
+        let rep = transcode_video_chunked(
+            &args.input,
+            &args.output,
+            chunk_secs,
+            args.jobs,
+            &ops,
+            args.quality,
+        )
+        .with_context(|| format!("chunked parallel transcode of {}", args.input.display()))?;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+        } else {
+            println!(
+                "Export² video (chunked): {} -> {} ({} chunks across {} workers)",
+                args.input.display(),
+                rep.output.display(),
+                rep.chunk_count,
+                rep.workers
+            );
+        }
+        return Ok(());
+    }
+
     let quiet = args.quiet;
+    let progress_json = args.progress_json;
     let mut progress_cb = |p: export2_core::VideoProgress| {
         if quiet {
+            return;
+        }
+        if progress_json {
+            if let Ok(line) = serde_json::to_string(&p) {
+                let _ = writeln!(io::stderr(), "{line}");
+            }
             return;
         }
         let pct = p
@@ -243,18 +448,46 @@ pub fn run_video(args: &VideoArgs) -> Result<()> {
         let _ = io::stderr().flush();
     };
 
-    let res = process_file_with_progress(
+    let options = ProcessOptions {
+        allow_exec: false,
+        max_jobs: Some(args.jobs),
+        skip_existing: false,
+        atomic_write: args.atomic,
+        timeout_secs: args.timeout,
+        video_threads: args.threads,
+    };
+
+    let res = process_file_with_options_and_progress(
         &args.input,
         &args.output,
         &ops,
         None,
         args.quality,
+        options,
         Some(&mut progress_cb),
     )
     .with_context(|| format!("converting video {}", args.input.display()))?;
 
-    if !quiet {
+    if !quiet && !progress_json {
         let _ = writeln!(io::stderr());
+    }
+
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "sourceFormat": res.source_format,
+                "outputFormat": res.output_format,
+                "inputBytes": res.before.byte_size,
+                "outputBytes": res.after.byte_size,
+                "appliedOps": res.applied_ops,
+                "elapsedMs": res.elapsed_ms,
+                "after": res.after,
+            }))?
+        );
+        return Ok(());
     }
 
     println!(
@@ -269,6 +502,77 @@ pub fn run_video(args: &VideoArgs) -> Result<()> {
     );
     for step in &res.applied_ops {
         println!("  • {step}");
+    }
+    Ok(())
+}
+
+fn run_transcribe_hook(template: &str, input: &Path) -> Result<String> {
+    let tmp_srt = std::env::temp_dir().join(format!("export2_stt_{}.srt", std::process::id()));
+    let cmd_str = template
+        .replace("{input}", &input.to_string_lossy())
+        .replace("{output}", &tmp_srt.to_string_lossy());
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", &cmd_str])
+        .output()
+        .with_context(|| format!("running --transcribe-cmd `{cmd_str}`"))?;
+    if !output.status.success() {
+        let _ = fs::remove_file(&tmp_srt);
+        bail!(
+            "--transcribe-cmd failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let srt = if tmp_srt.exists() {
+        let text = fs::read_to_string(&tmp_srt)?;
+        let _ = fs::remove_file(&tmp_srt);
+        text
+    } else {
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    if srt.trim().is_empty() {
+        bail!("--transcribe-cmd produced empty subtitle output");
+    }
+    Ok(srt)
+}
+
+/// Runs `export2 doctor` to diagnose host video encoders, `FFmpeg`/`ffprobe` paths, CPU cores, and Apple ML.
+pub fn run_doctor(as_json: bool) -> Result<()> {
+    let accel = probe_video_accel();
+    let mac = probe_capabilities();
+    let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let payload = json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "cpuCores": cpus,
+        "ffmpegBin": ffmpeg_bin(),
+        "ffprobeBin": ffprobe_bin(),
+        "video": accel,
+        "macos": mac,
+    });
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    println!(
+        "Export² doctor ({} {} | {} CPU cores)",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        cpus
+    );
+    println!("  FFmpeg binary : {} (available: {})", ffmpeg_bin(), accel.ffmpeg_available);
+    println!("  FFprobe binary: {}", ffprobe_bin());
+    println!("  HW backend    : {}", accel.backend);
+    println!("  H.264 encoder : {}", accel.h264_encoder.as_deref().unwrap_or("none"));
+    println!("  HEVC encoder  : {}", accel.hevc_encoder.as_deref().unwrap_or("none"));
+    println!("  AV1 encoder   : {}", accel.av1_encoder.as_deref().unwrap_or("none"));
+    println!("  ProRes encoder: {}", accel.prores_encoder.as_deref().unwrap_or("none"));
+    println!("  VP9 encoder   : {}", accel.vp9_encoder.as_deref().unwrap_or("none"));
+    if mac.is_macos {
+        println!("  Apple ML/AVF  : {}", mac.apple_ml_path.as_deref().unwrap_or("not found"));
+    }
+    if !accel.ffmpeg_available {
+        println!("  Hint: install ffmpeg or set EXPORT2_FFMPEG_PATH=/path/to/ffmpeg for full H.264/HEVC/AV1 transcoding.");
     }
     Ok(())
 }
@@ -492,6 +796,19 @@ fn build_video_ops(args: &VideoArgs) -> Result<Vec<Operation>> {
     if let Some(ref grid) = args.storyboard {
         let (cols, rows) = parse_grid_spec(grid)?;
         ops.push(Operation::VideoContactSheet { cols, rows });
+    }
+    if args.loudnorm {
+        ops.push(Operation::VideoLoudnorm {
+            target_lufs: args.target_lufs,
+            true_peak_db: args.true_peak,
+            lra: 11.0,
+        });
+    }
+    if args.trim_silence {
+        ops.push(Operation::VideoTrimSilence {
+            noise_db: args.silence_db,
+            min_silence_secs: args.min_silence,
+        });
     }
     Ok(ops)
 }

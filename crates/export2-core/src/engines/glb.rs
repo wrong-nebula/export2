@@ -429,6 +429,8 @@ fn apply_3d_op(
         | Operation::VideoReverse { .. }
         | Operation::VideoReplaceAudio { .. }
         | Operation::VideoOverlay { .. }
+        | Operation::VideoLoudnorm { .. }
+        | Operation::VideoTrimSilence { .. }
         | Operation::SubShift { .. }
         | Operation::SubSpeed { .. }
         | Operation::SubClean { .. }

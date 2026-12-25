@@ -453,6 +453,38 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: "video-overlay requires a non-empty overlay_path".to_owned(),
                 });
             }
+            Operation::VideoLoudnorm {
+                target_lufs,
+                true_peak_db,
+                lra,
+            } if !target_lufs.is_finite()
+                || !true_peak_db.is_finite()
+                || !lra.is_finite()
+                || *target_lufs < -70.0
+                || *target_lufs > -5.0
+                || *true_peak_db < -9.0
+                || *true_peak_db > 0.0
+                || *lra < 1.0
+                || *lra > 50.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "video-loudnorm requires target_lufs in -70..=-5, true_peak_db in -9..=0, lra in 1..=50".to_owned(),
+                });
+            }
+            Operation::VideoTrimSilence {
+                noise_db,
+                min_silence_secs,
+            } if !noise_db.is_finite()
+                || !min_silence_secs.is_finite()
+                || *noise_db < -90.0
+                || *noise_db > 0.0
+                || *min_silence_secs < 0.05
+                || *min_silence_secs > 30.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "video-trim-silence requires noise_db in -90..=0 and min_silence_secs in 0.05..=30".to_owned(),
+                });
+            }
             Operation::SubSpeed { factor }
                 if !factor.is_finite() || *factor < 0.1 || *factor > 10.0 =>
             {
@@ -1311,6 +1343,27 @@ pub enum Operation {
         #[serde(default = "default_overlay_margin")]
         margin: u32,
     },
+    /// Broadcast EBU R128 2-pass loudness normalization (`loudnorm`, default `-14 LUFS` web / `-24 LUFS` broadcast).
+    VideoLoudnorm {
+        /// Target integrated loudness in LUFS (`-70.0..=-5.0`, defaults to `-14.0`).
+        #[serde(default = "default_target_lufs")]
+        target_lufs: f32,
+        /// Maximum true peak in dBTP (`-9.0..=0.0`, defaults to `-1.5`).
+        #[serde(default = "default_true_peak_db")]
+        true_peak_db: f32,
+        /// Target loudness range in LU (`1.0..=50.0`, defaults to `11.0`).
+        #[serde(default = "default_lra")]
+        lra: f32,
+    },
+    /// Detect dead-air silent spans (`silencedetect`) and jump-cut them cleanly out of video and audio.
+    VideoTrimSilence {
+        /// Silence noise floor threshold in dB (`-90.0..=0.0`, defaults to `-35.0`).
+        #[serde(default = "default_silence_db")]
+        noise_db: f32,
+        /// Minimum contiguous silence duration in seconds before cutting (`0.05..=30.0`, defaults to `0.5`).
+        #[serde(default = "default_min_silence_secs")]
+        min_silence_secs: f32,
+    },
     /// Shift all subtitle cue timestamps by `offset_ms` milliseconds (clamped at 0).
     SubShift {
         /// Signed offset in milliseconds (e.g. `1500` or `-500`).
@@ -1393,6 +1446,26 @@ const fn default_overlay_opacity() -> f32 {
 
 const fn default_overlay_margin() -> u32 {
     16
+}
+
+const fn default_target_lufs() -> f32 {
+    -14.0
+}
+
+const fn default_true_peak_db() -> f32 {
+    -1.5
+}
+
+const fn default_lra() -> f32 {
+    11.0
+}
+
+const fn default_silence_db() -> f32 {
+    -35.0
+}
+
+const fn default_min_silence_secs() -> f32 {
+    0.5
 }
 
 const fn default_frame_width() -> u32 {
@@ -1573,6 +1646,8 @@ impl Operation {
             Self::VideoReverse { .. } => "video-reverse",
             Self::VideoReplaceAudio { .. } => "video-replace-audio",
             Self::VideoOverlay { .. } => "video-overlay",
+            Self::VideoLoudnorm { .. } => "video-loudnorm",
+            Self::VideoTrimSilence { .. } => "video-trim-silence",
             Self::SubShift { .. } => "sub-shift",
             Self::SubSpeed { .. } => "sub-speed",
             Self::SubClean { .. } => "sub-clean",

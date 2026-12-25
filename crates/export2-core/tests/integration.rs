@@ -659,7 +659,10 @@ fn exec_op_requires_explicit_opt_in() {
         &ops,
         Some(Format::Svg),
         None,
-        export2_core::ProcessOptions { allow_exec: true },
+        export2_core::ProcessOptions {
+            allow_exec: true,
+            ..Default::default()
+        },
     )
     .expect("exec allowed");
     assert_eq!(allowed.output_format, Format::Svg);
@@ -1872,4 +1875,154 @@ fn wave6_video_pro_suite_streaming_tracks_concat_hls_diff() {
         assert!(metrics.psnr_db.is_some(), "expected PSNR metric");
         assert!(metrics.ssim.is_some(), "expected SSIM metric");
     }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end verification of headless streaming batch, atomic writes, skip-existing, loudnorm, scenes, sprites VTT, CMAF DASH/HLS, and chunked parallel encoding"
+)]
+fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
+    // 1. NL compiler for headless loudnorm & silence trim intents
+    let nl = export2_core::compile_natural_language_recipe(
+        "broadcast loudness -24 lufs and trim silence to mp4",
+    );
+    assert!(nl.recipe.validate().is_ok());
+    let ops = &nl.recipe.rules[0].ops;
+    assert!(ops.iter().any(|o| matches!(
+        o,
+        Operation::VideoLoudnorm { target_lufs, .. } if (*target_lufs - -24.0).abs() < 0.1
+    )));
+    assert!(ops.iter().any(|o| matches!(o, Operation::VideoTrimSilence { .. })));
+
+    // 2. Native headless suite (gated on host FFmpeg availability)
+    if !export2_core::probe_video_accel().ffmpeg_available {
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let in_dir = dir.path().join("in");
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&in_dir).expect("mkdir in");
+
+    // Generate a 2-second 128x96 MP4 with an alternating scene cut + tone audio via ffmpeg
+    let clip_path = in_dir.join("sample.mp4");
+    let status = std::process::Command::new(export2_core::ffmpeg_bin())
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=128x96:rate=15:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-g",
+            "15",
+            "-c:a",
+            "aac",
+            clip_path.to_string_lossy().as_ref(),
+        ])
+        .status()
+        .expect("generate sample mp4");
+    assert!(status.success(), "sample mp4 generation failed");
+
+    // 2a. Zero-RAM streaming inspect_file via ffprobe
+    let info = export2_core::inspect_file(&clip_path).expect("streaming inspect_file");
+    assert_eq!(info.format, Format::Mp4);
+    assert_eq!(info.width, Some(128));
+    assert_eq!(info.height, Some(96));
+    assert!(info.video.as_ref().is_some_and(|v| v.has_audio));
+
+    // 2b. Streaming batch recipe with bounded workers + atomic writes + 2-pass loudnorm + skip-existing resume
+    let recipe = Recipe::from_yaml_str(
+        "name: HeadlessVideo\nrules:\n  - name: WebLoudnorm\n    when:\n      formats: [mp4]\n    ops:\n      - op: video-loudnorm\n        target_lufs: -14.0\n    export:\n      format: mp4\n",
+    )
+    .expect("parse recipe");
+    let batch_options = export2_core::ProcessOptions {
+        allow_exec: false,
+        max_jobs: Some(2),
+        skip_existing: true,
+        atomic_write: true,
+        timeout_secs: Some(60),
+        video_threads: Some(2),
+    };
+    let first = export2_core::run_recipe_with_options(
+        &recipe,
+        &in_dir,
+        &out_dir,
+        export2_core::ExecutionMode::Apply,
+        batch_options,
+    )
+    .expect("first batch run");
+    assert_eq!(first.processed.len(), 1);
+    assert!(first.failed.is_empty());
+    assert!(out_dir.join("sample.mp4").exists());
+
+    let second = export2_core::run_recipe_with_options(
+        &recipe,
+        &in_dir,
+        &out_dir,
+        export2_core::ExecutionMode::Apply,
+        batch_options,
+    )
+    .expect("second resumable batch run");
+    assert_eq!(second.processed.len(), 1);
+    assert!(
+        second.processed[0]
+            .applied_ops
+            .iter()
+            .any(|s| s.contains("skipped")),
+        "expected skip_existing on second batch run"
+    );
+
+    // 2c. Scene detection + hero thumbnail
+    let scenes_dir = dir.path().join("scenes");
+    let scenes = export2_core::detect_video_scenes(&clip_path, &scenes_dir, 0.2, 8)
+        .expect("detect scenes");
+    assert!(
+        scenes
+            .hero_thumbnail
+            .as_ref()
+            .is_some_and(|p| p.exists()),
+        "expected hero_thumbnail.jpg"
+    );
+
+    // 2d. Hover-scrub sprites.jpg + thumbs.vtt
+    let sprites_dir = dir.path().join("sprites");
+    let sprites = export2_core::export_video_sprites_vtt(&clip_path, &sprites_dir, 0.5, 4, 96)
+        .expect("export sprites VTT");
+    assert!(sprites.sprite_image.exists());
+    let vtt_txt = std::fs::read_to_string(&sprites.vtt_file).expect("read thumbs.vtt");
+    assert!(vtt_txt.starts_with("WEBVTT"));
+    assert!(vtt_txt.contains("sprites.jpg#xywh="));
+
+    // 2e. Single-package CMAF fMP4 (MPEG-DASH manifest.mpd + CMAF HLS master.m3u8)
+    let cmaf_dir = dir.path().join("cmaf");
+    let cmaf = export2_core::export_cmaf_dash_hls(&clip_path, &cmaf_dir, 1)
+        .expect("export CMAF DASH+HLS");
+    assert!(cmaf.dash_manifest.exists());
+    assert_ne!(cmaf.segment_count, 0);
+
+    // 2f. Parallel GOP-chunked transcode
+    let chunked_out = dir.path().join("chunked.mp4");
+    let chunked = export2_core::transcode_video_chunked(
+        &clip_path,
+        &chunked_out,
+        1,
+        2,
+        &[Operation::VideoFaststart],
+        Some(80),
+    )
+    .expect("chunked parallel transcode");
+    assert!(chunked.output.exists());
+    assert!(chunked.chunk_count >= 1);
 }

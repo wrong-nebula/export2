@@ -641,6 +641,20 @@ const OP_CATALOG: OpCatalogItem[] = [
     }),
   },
   {
+    key: "video-loudnorm",
+    label: "Broadcast Loudness (LUFS)",
+    desc: "2-pass EBU R128 loudness normalization (-14 LUFS web / -24 LUFS broadcast)",
+    group: "Video",
+    create: () => ({ op: "video-loudnorm", target_lufs: -14, true_peak_db: -1.5, lra: 11 }),
+  },
+  {
+    key: "video-trim-silence",
+    label: "Trim Dead-Air Silence",
+    desc: "Auto-detect quiet pauses and jump-cut dead air out of talks or recordings",
+    group: "Video",
+    create: () => ({ op: "video-trim-silence", noise_db: -35, min_silence_secs: 0.5 }),
+  },
+  {
     key: "sub-clean",
     label: "Clean Subtitles",
     desc: "Strip SDH brackets, inline tags, and repair overlapping cues",
@@ -6152,6 +6166,64 @@ function OperationEditor({
               />
             </label>
           </div>
+        </div>
+      )}
+
+      {op.op === "video-loudnorm" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>LUFS</span>
+            <Input
+              type="number"
+              step={1}
+              min={-70}
+              max={-5}
+              numeric
+              value={op.target_lufs}
+              onChange={(e) => onChange({ ...op, target_lufs: Math.max(-70, Math.min(-5, Number(e.target.value) || -14)) })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Peak dB</span>
+            <Input
+              type="number"
+              step={0.5}
+              min={-9}
+              max={0}
+              numeric
+              value={op.true_peak_db}
+              onChange={(e) => onChange({ ...op, true_peak_db: Math.max(-9, Math.min(0, Number(e.target.value) || -1.5)) })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "video-trim-silence" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Noise dB</span>
+            <Input
+              type="number"
+              step={1}
+              min={-90}
+              max={0}
+              numeric
+              value={op.noise_db}
+              onChange={(e) => onChange({ ...op, noise_db: Math.max(-90, Math.min(0, Number(e.target.value) || -35)) })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Min (s)</span>
+            <Input
+              type="number"
+              step={0.1}
+              min={0.05}
+              max={30}
+              numeric
+              value={op.min_silence_secs}
+              onChange={(e) => onChange({ ...op, min_silence_secs: Math.max(0.05, Math.min(30, Number(e.target.value) || 0.5)) })}
+            />
+          </label>
         </div>
       )}
 

@@ -50,7 +50,17 @@ fn mcp_stdio_initialize_list_inspect_and_convert() {
         "method": "tools/list"
     }));
     let list = tools["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(list.len(), 9);
+    assert_eq!(list.len(), 17);
+
+    // 2b. video_accel_probe over MCP
+    let probe = send(&json!({
+        "jsonrpc": "2.0",
+        "id": 22,
+        "method": "tools/call",
+        "params": { "name": "video_accel_probe", "arguments": {} }
+    }));
+    assert_eq!(probe["result"]["isError"], false);
+    assert!(probe["result"]["structuredContent"]["backend"].is_string());
 
     // 3. list_formats
     let fmts = send(&json!({

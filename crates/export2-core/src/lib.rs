@@ -62,8 +62,9 @@ pub use crate::pipeline::{
 };
 #[cfg(feature = "native")]
 pub use crate::pipeline::{
-    BatchReport, FileFailure, FileReport, inspect_file, process_file, process_file_with_progress,
-    run_adhoc, run_recipe, run_recipe_on_file, run_recipe_on_file_fanout, run_recipe_with_options,
+    BatchReport, FileFailure, FileReport, inspect_file, process_file,
+    process_file_with_options_and_progress, process_file_with_progress, run_adhoc, run_recipe,
+    run_recipe_on_file, run_recipe_on_file_fanout, run_recipe_with_options,
 };
 pub use crate::recipe::{
     Anchor, AspectFrameMode, ChannelPackMode, ColorSwap, DEFAULT_COLOR_TOLERANCE, DitherMode,
@@ -72,9 +73,12 @@ pub use crate::recipe::{
 };
 #[cfg(feature = "native")]
 pub use crate::engines::video_native::{
-    HlsLadderReport, VideoAccelInfo, VideoProgress, VideoQualityMetrics, concat_videos,
-    export_hls_ladder, measure_video_quality, probe_video_accel, process_video_file_native,
-    split_video_segments,
+    ChunkedEncodeReport, CmafPackageReport, HlsLadderReport, SceneDetectReport, SpriteVttReport,
+    VideoAccelInfo, VideoExecConfig, VideoProgress, VideoQualityMetrics, capture_live_stream,
+    concat_videos, detect_video_scenes, export_cmaf_dash_hls, export_hls_ladder,
+    export_video_sprites_vtt, ffmpeg_bin, ffprobe_bin, inspect_video_file_native, is_stream_url,
+    measure_video_quality, probe_video_accel, process_video_file_native,
+    process_video_file_native_with_config, split_video_segments, transcode_video_chunked,
 };
 #[cfg(feature = "native")]
 pub use crate::watch::{

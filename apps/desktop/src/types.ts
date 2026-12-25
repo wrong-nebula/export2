@@ -362,6 +362,8 @@ export type Operation =
       opacity: number;
       margin: number;
     }
+  | { op: "video-loudnorm"; target_lufs: number; true_peak_db: number; lra: number }
+  | { op: "video-trim-silence"; noise_db: number; min_silence_secs: number }
   | { op: "sub-shift"; offset_ms: number }
   | { op: "sub-speed"; factor: number }
   | { op: "sub-clean"; strip_sdh: boolean; fix_overlaps: boolean; strip_formatting: boolean }

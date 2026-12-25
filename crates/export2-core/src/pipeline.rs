@@ -32,11 +32,21 @@ use crate::recipe::Operation;
 #[cfg(feature = "native")]
 static EXEC_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Execution options controlling opt-in features such as external [`Operation::Exec`] steps.
+/// Execution options controlling opt-in features, concurrency bounds, timeouts, and atomic writes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProcessOptions {
     /// Whether `exec` plugin steps are permitted to spawn external binaries.
     pub allow_exec: bool,
+    /// Optional concurrency cap (`--jobs N`) for parallel batch recipe runs.
+    pub max_jobs: Option<usize>,
+    /// Skip files whose resolved output already exists on disk with non-zero bytes.
+    pub skip_existing: bool,
+    /// Write outputs to a sibling temp file and atomically rename into place on success.
+    pub atomic_write: bool,
+    /// Optional per-transcode wall-clock timeout in seconds for native video jobs.
+    pub timeout_secs: Option<u64>,
+    /// Optional per-process `FFmpeg` thread cap (`-threads N`).
+    pub video_threads: Option<u32>,
 }
 
 /// Controls whether a batch run writes output files or only simulates execution.
@@ -246,14 +256,45 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
     }
 }
 
-/// Inspects an asset stored on disk.
+/// Inspects an asset stored on disk (or a network stream URL for native video).
+///
+/// For video files, this reads at most 256 KiB of header bytes and queries `ffprobe` when
+/// available, avoiding multi-gigabyte RAM buffering.
 ///
 /// # Errors
 ///
 /// Returns [`Error::Io`], [`Error::UnsupportedFormat`], or [`Error::Codec`].
 #[cfg(feature = "native")]
 pub fn inspect_file(path: &Path) -> Result<AssetInspection> {
-    let bytes = fs::read(path).map_err(|err| Error::io(path, err))?;
+    let path_str = path.to_string_lossy();
+    if crate::engines::video_native::is_stream_url(&path_str) {
+        let fmt = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| e.parse::<Format>().ok())
+            .unwrap_or(Format::Mp4);
+        if let Some(info) = crate::engines::video_native::inspect_video_file_native(path, fmt) {
+            return Ok(info);
+        }
+        return Err(Error::codec("video", "failed to inspect stream URL via ffprobe"));
+    }
+
+    let (head, file_len) = peek_file_head(path, 262_144)?;
+    let fmt = Format::detect(Some(path), &head)?;
+    if fmt.is_video() {
+        if let Some(info) = crate::engines::video_native::inspect_video_file_native(path, fmt) {
+            return Ok(info);
+        }
+        let mut info = inspect_bytes_as(fmt, &head)?;
+        info.byte_size = usize::try_from(file_len).unwrap_or(usize::MAX);
+        return Ok(info);
+    }
+
+    let bytes = if file_len <= 262_144 {
+        head
+    } else {
+        fs::read(path).map_err(|err| Error::io(path, err))?
+    };
     inspect_bytes(&bytes, Some(path))
 }
 
@@ -749,9 +790,51 @@ pub fn process_file_with_progress(
     quality: Option<u8>,
     on_progress: Option<&mut dyn FnMut(crate::engines::video_native::VideoProgress)>,
 ) -> Result<ProcessedAsset> {
+    process_file_with_options_and_progress(
+        input_path,
+        output_path,
+        ops,
+        target_format,
+        quality,
+        ProcessOptions::default(),
+        on_progress,
+    )
+}
+
+/// Processes a single file (or network URL / pipe) with explicit [`ProcessOptions`] and optional
+/// live [`crate::VideoProgress`] callback.
+#[cfg(feature = "native")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "top-level streaming file/URL dispatch with fallback to in-memory pipeline"
+)]
+pub fn process_file_with_options_and_progress(
+    input_path: &Path,
+    output_path: &Path,
+    ops: &[Operation],
+    target_format: Option<Format>,
+    quality: Option<u8>,
+    options: ProcessOptions,
+    on_progress: Option<&mut dyn FnMut(crate::engines::video_native::VideoProgress)>,
+) -> Result<ProcessedAsset> {
     let started = Instant::now();
-    let (head, in_len) = peek_file_head(input_path, 262_144)?;
-    let source_format = Format::detect(Some(input_path), &head)?;
+    let in_str = input_path.to_string_lossy();
+    let is_stream = crate::engines::video_native::is_stream_url(&in_str);
+    let out_is_pipe = output_path.as_os_str() == "-";
+
+    let (head, in_len, source_format) = if is_stream {
+        let fmt = input_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| e.parse::<Format>().ok())
+            .unwrap_or(Format::Mp4);
+        (Vec::new(), 0u64, fmt)
+    } else {
+        let (h, len) = peek_file_head(input_path, 262_144)?;
+        let fmt = Format::detect(Some(input_path), &h)?;
+        (h, len, fmt)
+    };
+
     let inferred_target = target_format.or_else(|| {
         output_path
             .extension()
@@ -778,7 +861,9 @@ pub fn process_file_with_progress(
             | Format::Glsl
             | Format::DataUri
     );
-    let only_pure_faststart = output_format == source_format
+    let only_pure_faststart = !is_stream
+        && !out_is_pipe
+        && output_format == source_format
         && matches!(
             source_format,
             Format::Mp4 | Format::Mov | Format::M4v | Format::ThreeGp
@@ -788,31 +873,56 @@ pub fn process_file_with_progress(
             .iter()
             .all(|op| matches!(op, Operation::VideoFaststart | Operation::Optimize));
 
-    if source_format.is_video()
+    if (is_stream || source_format.is_video())
         && !has_exec
         && !is_meta_export
         && !only_pure_faststart
         && crate::engines::video_native::should_use_native(source_format, output_format, ops)
     {
-        let mut before = inspect_bytes_as(source_format, &head)
-            .unwrap_or_else(|_| AssetInspection::new(source_format, in_len as usize));
-        before.byte_size = in_len as usize;
+        let mut before = if is_stream {
+            crate::engines::video_native::inspect_video_file_native(input_path, source_format)
+                .unwrap_or_else(|| AssetInspection::new(source_format, 0))
+        } else {
+            crate::engines::video_native::inspect_video_file_native(input_path, source_format)
+                .or_else(|| inspect_bytes_as(source_format, &head).ok())
+                .unwrap_or_else(|| AssetInspection::new(source_format, in_len as usize))
+        };
+        if !is_stream {
+            before.byte_size = in_len as usize;
+        }
 
-        let applied_ops = crate::engines::video_native::process_video_file_native(
+        let exec_cfg = crate::engines::video_native::VideoExecConfig {
+            timeout_secs: options.timeout_secs,
+            threads: options.video_threads,
+            atomic_write: options.atomic_write,
+        };
+        let applied_ops = crate::engines::video_native::process_video_file_native_with_config(
             input_path,
             output_path,
             source_format,
             output_format,
             ops,
             quality,
+            exec_cfg,
             on_progress,
         )?;
 
-        let (out_head, out_len) = peek_file_head(output_path, 262_144)
-            .unwrap_or_else(|_| (Vec::new(), 0));
-        let mut after = inspect_bytes_as(output_format, &out_head)
-            .unwrap_or_else(|_| AssetInspection::new(output_format, out_len as usize));
-        after.byte_size = out_len as usize;
+        let after = if out_is_pipe {
+            AssetInspection::new(output_format, 0)
+        } else {
+            let (out_head, out_len) =
+                peek_file_head(output_path, 262_144).unwrap_or_else(|_| (Vec::new(), 0));
+            let mut a = if output_format.is_video() {
+                crate::engines::video_native::inspect_video_file_native(output_path, output_format)
+                    .or_else(|| inspect_bytes_as(output_format, &out_head).ok())
+                    .unwrap_or_else(|| AssetInspection::new(output_format, out_len as usize))
+            } else {
+                inspect_bytes_as(output_format, &out_head)
+                    .unwrap_or_else(|_| AssetInspection::new(output_format, out_len as usize))
+            };
+            a.byte_size = out_len as usize;
+            a
+        };
 
         return Ok(ProcessedAsset {
             source_format,
@@ -826,15 +936,37 @@ pub fn process_file_with_progress(
     }
 
     let bytes = fs::read(input_path).map_err(|err| Error::io(input_path, err))?;
-    let result = process_bytes(&bytes, Some(input_path), ops, inferred_target, quality)?;
+    let result =
+        process_bytes_with_options(&bytes, Some(input_path), ops, inferred_target, quality, options)?;
 
+    write_file_output(output_path, &result.bytes, options.atomic_write)?;
+    Ok(result)
+}
+
+#[cfg(feature = "native")]
+fn write_file_output(output_path: &Path, bytes: &[u8], atomic: bool) -> Result<()> {
     if let Some(parent) = output_path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
     }
-    fs::write(output_path, &result.bytes).map_err(|err| Error::io(output_path, err))?;
-    Ok(result)
+    if atomic {
+        let seq = EXEC_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let parent = output_path.parent().unwrap_or_else(|| Path::new("."));
+        let fname = output_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("out");
+        let tmp = parent.join(format!(".{fname}.export2.tmp.{}.{seq}", std::process::id()));
+        fs::write(&tmp, bytes).map_err(|err| Error::io(&tmp, err))?;
+        fs::rename(&tmp, output_path).map_err(|err| {
+            let _ = fs::remove_file(&tmp);
+            Error::io(output_path, err)
+        })?;
+    } else {
+        fs::write(output_path, bytes).map_err(|err| Error::io(output_path, err))?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "native")]
@@ -882,8 +1014,7 @@ pub fn run_recipe_on_file_fanout(
     mode: ExecutionMode,
     options: ProcessOptions,
 ) -> Result<Vec<FileReport>> {
-    let bytes = fs::read(input_path).map_err(|err| Error::io(input_path, err))?;
-    let Ok(inspection) = inspect_bytes(&bytes, Some(input_path)) else {
+    let Ok(inspection) = inspect_file(input_path) else {
         return Ok(Vec::new());
     };
     let source_format = inspection.format;
@@ -894,6 +1025,13 @@ pub fn run_recipe_on_file_fanout(
 
     let targets = rule.resolved_targets();
     let mut reports = Vec::with_capacity(targets.len());
+
+    // Only read full file into RAM for non-video assets; videos stream directly file-to-file.
+    let cached_bytes = if source_format.is_video() || mode == ExecutionMode::DryRun {
+        None
+    } else {
+        Some(fs::read(input_path).map_err(|err| Error::io(input_path, err))?)
+    };
 
     for (ops, spec) in targets {
         let output_format = spec.format.unwrap_or(match source_format {
@@ -909,7 +1047,7 @@ pub fn run_recipe_on_file_fanout(
                 rule: rule.name.clone(),
                 source_format,
                 output_format,
-                input_bytes: bytes.len(),
+                input_bytes: inspection.byte_size,
                 output_bytes: 0,
                 applied_ops: ops.iter().map(|op| format!("{op:?}")).collect(),
                 elapsed_ms: 0,
@@ -918,34 +1056,70 @@ pub fn run_recipe_on_file_fanout(
             continue;
         }
 
-        let processed = process_bytes_with_options(
-            &bytes,
-            Some(input_path),
-            &ops,
-            Some(output_format),
-            spec.quality,
-            options,
-        )?;
-
-        if let Some(parent) = output_path.parent()
-            && !parent.as_os_str().is_empty()
+        if options.skip_existing
+            && fs::metadata(&output_path).is_ok_and(|m| m.is_file() && m.len() > 0)
         {
-            fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
+            let existing_len = fs::metadata(&output_path).map_or(0, |m| m.len() as usize);
+            reports.push(FileReport {
+                input: input_path.to_path_buf(),
+                output: output_path,
+                rule: rule.name.clone(),
+                source_format,
+                output_format,
+                input_bytes: inspection.byte_size,
+                output_bytes: existing_len,
+                applied_ops: vec!["skipped (output already exists)".to_owned()],
+                elapsed_ms: 0,
+                dry_run: false,
+            });
+            continue;
         }
-        fs::write(&output_path, &processed.bytes).map_err(|err| Error::io(&output_path, err))?;
 
-        reports.push(FileReport {
-            input: input_path.to_path_buf(),
-            output: output_path,
-            rule: rule.name.clone(),
-            source_format,
-            output_format: processed.output_format,
-            input_bytes: bytes.len(),
-            output_bytes: processed.bytes.len(),
-            applied_ops: processed.applied_ops,
-            elapsed_ms: processed.elapsed_ms,
-            dry_run: false,
-        });
+        if let Some(ref bytes) = cached_bytes {
+            let processed = process_bytes_with_options(
+                bytes,
+                Some(input_path),
+                &ops,
+                Some(output_format),
+                spec.quality,
+                options,
+            )?;
+            write_file_output(&output_path, &processed.bytes, options.atomic_write)?;
+            reports.push(FileReport {
+                input: input_path.to_path_buf(),
+                output: output_path,
+                rule: rule.name.clone(),
+                source_format,
+                output_format: processed.output_format,
+                input_bytes: bytes.len(),
+                output_bytes: processed.bytes.len(),
+                applied_ops: processed.applied_ops,
+                elapsed_ms: processed.elapsed_ms,
+                dry_run: false,
+            });
+        } else {
+            let processed = process_file_with_options_and_progress(
+                input_path,
+                &output_path,
+                &ops,
+                Some(output_format),
+                spec.quality,
+                options,
+                None,
+            )?;
+            reports.push(FileReport {
+                input: input_path.to_path_buf(),
+                output: output_path,
+                rule: rule.name.clone(),
+                source_format,
+                output_format: processed.output_format,
+                input_bytes: processed.before.byte_size,
+                output_bytes: processed.after.byte_size,
+                applied_ops: processed.applied_ops,
+                elapsed_ms: processed.elapsed_ms,
+                dry_run: false,
+            });
+        }
     }
 
     Ok(reports)
@@ -1006,17 +1180,29 @@ pub fn run_recipe_with_options(
             .collect()
     };
 
-    let outcomes: Vec<BatchOutcome> = files
-        .par_iter()
-        .map(|path| match run_recipe_on_file_fanout(recipe, path, output_root, mode, options) {
-            Ok(reports) if !reports.is_empty() => BatchOutcome::Processed(reports),
-            Ok(_) => BatchOutcome::Skipped(path.clone()),
-            Err(err) => BatchOutcome::Failed(FileFailure {
-                input: path.clone(),
-                error: err.to_string(),
-            }),
-        })
-        .collect();
+    let run_all = || {
+        files
+            .par_iter()
+            .map(
+                |path| match run_recipe_on_file_fanout(recipe, path, output_root, mode, options) {
+                    Ok(reports) if !reports.is_empty() => BatchOutcome::Processed(reports),
+                    Ok(_) => BatchOutcome::Skipped(path.clone()),
+                    Err(err) => BatchOutcome::Failed(FileFailure {
+                        input: path.clone(),
+                        error: err.to_string(),
+                    }),
+                },
+            )
+            .collect::<Vec<BatchOutcome>>()
+    };
+
+    let outcomes: Vec<BatchOutcome> = if let Some(jobs) = options.max_jobs.filter(|n| *n > 0)
+        && let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(jobs).build()
+    {
+        pool.install(run_all)
+    } else {
+        run_all()
+    };
 
     let mut batch = BatchReport::default();
     for item in outcomes {
@@ -1042,36 +1228,29 @@ pub fn run_adhoc(
     ops: &[Operation],
     spec: &OutputSpec,
 ) -> Result<FileReport> {
-    let bytes = fs::read(input_path).map_err(|err| Error::io(input_path, err))?;
-    let source_format = Format::detect(Some(input_path), &bytes)?;
+    let before = inspect_file(input_path)?;
+    let source_format = before.format;
     let output_format = spec.format.unwrap_or(match source_format {
         Format::Psd => Format::Png,
         other => other,
     });
     let output_path = spec.resolve_output_path(input_path, output_root, output_format);
-    let processed = process_bytes(
-        &bytes,
-        Some(input_path),
+    let processed = process_file(
+        input_path,
+        &output_path,
         ops,
         Some(output_format),
         spec.quality,
     )?;
-
-    if let Some(parent) = output_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
-    }
-    fs::write(&output_path, &processed.bytes).map_err(|err| Error::io(&output_path, err))?;
 
     Ok(FileReport {
         input: input_path.to_path_buf(),
         output: output_path,
         rule: "ad-hoc".to_owned(),
         source_format,
-        output_format,
-        input_bytes: bytes.len(),
-        output_bytes: processed.bytes.len(),
+        output_format: processed.output_format,
+        input_bytes: processed.before.byte_size,
+        output_bytes: processed.after.byte_size,
         applied_ops: processed.applied_ops,
         elapsed_ms: processed.elapsed_ms,
         dry_run: false,

@@ -36,18 +36,21 @@ export2 convert logo.svg -o logo.png \
   --recolor red:#1d4ed8 \
   --width 512
 
-# Hardware-accelerated video transcode, 2-pass ABR, HDR->SDR, HLS ladder, concat, or PSNR/SSIM diff
-export2 video demo.mkv -o demo.mp4 --faststart
-export2 video raw.mov -o launch.mp4 --preset x-twitter --hwaccel --mux-subtitle captions.srt
-export2 video master.mov -o ./hls --hls
+# Hardware-accelerated headless video: 2-pass loudnorm, CMAF DASH+HLS, sprites VTT, chunked encode, job server
+export2 video raw.mov -o launch.mp4 --preset x-twitter --loudnorm --atomic --progress-json
+export2 video master.mov -o ./cmaf --cmaf
+export2 video talk.mp4 -o ./sprites --sprites-dir ./sprites
+export2 video long.mov -o fast.mp4 --chunked-secs 30 --jobs 4
 export2 video-concat intro.mp4 main.mp4 -o cut.mp4 --transition fade --duration 0.5
 export2 video-diff master.mov launch.mp4
+export2 doctor
+export2 serve --host 0.0.0.0 --port 8080 --workers 2
 
 # Clean SDH tags, fix overlaps, wrap to 42 chars, and convert SRT -> WebVTT
 export2 sub captions.srt -o captions.vtt --clean --wrap 42
 
-# Run a recipe across a folder, or watch for incoming files
-export2 run examples/design-pipeline.yaml ./raw -o ./dist
+# Run a recipe across a folder (bounded workers, atomic writes, resumable), or watch for incoming files
+export2 run examples/design-pipeline.yaml ./raw -o ./dist --jobs 4 --atomic --skip-existing
 export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
 
 # Perceptual diff heatmap, policy audit with auto-fix, or MCP stdio server
@@ -69,7 +72,7 @@ bun run tauri dev  # Native Tauri v2 app
 
 | Domain | Formats | Operations |
 | :--- | :--- | :--- |
-| **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Direct streaming file I/O + live progress, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation fallback, WebCodecs Studio player & trim scrubber, 11 presets, 2-pass ABR, 10-bit, HDR->SDR, multi-track/chapters/soft subs, embedded sub extraction, concat/xfade, adaptive HLS ladder, segment split, PSNR/SSIM/VMAF diff, rotate/crop/fade/denoise/stabilize/boomerang/overlay |
+| **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
 | **Raster & VFX** | PNG, JPEG, WebP, GIF, APNG, TIFF, EXR, HDR, DDS, KTX2, HEIC, PDF | Recolor, resize, trim, pad, blur, dither, tonemap, normal map, target size |
 | **Design & Vector** | PSD, SVG, SMIL, TSX, Vue, Svelte, SwiftUI, VectorDrawable, G-code | Strip layers, flatten groups, recolor, optimize, rasterize, codegen |
@@ -117,7 +120,8 @@ Export² is engineered for speed without downgrading output quality (every optim
 | Path | Role |
 | :--- | :--- |
 | `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
-| `crates/export2-cli` | `export2` CLI and MCP server |
+| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 17-tool MCP server |
+| `docker/` | Production CPU (`Dockerfile`) and NVIDIA NVENC (`Dockerfile.nvidia`) container images |
 | `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
 | `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision, Core ML (ANE), and AVFoundation |
 | `apps/desktop` | Tauri v2 and React studio app |
