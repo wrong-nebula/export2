@@ -631,6 +631,172 @@ const SAMPLE_SRT = `1
 Convert SRT, WebVTT, ASS, TTML, and CEA-608 SCC in milliseconds.
 `;
 
+function buildSampleDngBase64(): string {
+  // Valid little-endian Adobe DNG (96x64 RGB) with real EXIF Make/Model/ISO/f-stop/shutter/focal + GPS tags
+  const w = 96;
+  const h = 64;
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 3;
+      const nx = x / (w - 1);
+      const ny = y / (h - 1);
+      const sun = Math.hypot(nx - 0.68, ny - 0.32);
+      const ridge = 0.56 + 0.1 * Math.sin(nx * 9.0) + 0.05 * Math.cos(nx * 21.0);
+      if (ny > ridge) {
+        const shade = 0.25 + 0.35 * (1 - (ny - ridge) / (1 - ridge));
+        rgb[i] = Math.round(28 * shade);
+        rgb[i + 1] = Math.round(42 * shade);
+        rgb[i + 2] = Math.round(64 * shade);
+      } else {
+        const glow = Math.max(0, 1 - sun * 2.4);
+        rgb[i] = Math.min(255, Math.round(42 + ny * 175 + glow * 130));
+        rgb[i + 1] = Math.min(255, Math.round(68 + ny * 92 + glow * 110));
+        rgb[i + 2] = Math.min(255, Math.round(138 - ny * 52 + glow * 40));
+      }
+    }
+  }
+
+  const enc = new TextEncoder();
+  const zStr = (s: string) => enc.encode(`${s}\0`);
+  const makeB = zStr("Leica");
+  const modelB = zStr("Q3");
+  const swB = zStr("Export2 Sample DNG");
+  const dtB = zStr("2026:05:14 18:42:10");
+  const artistB = zStr("Studio Lens");
+  const copyB = zStr("Copyright 2026 Studio");
+
+  // Main IFD0 (20 entries), Exif Sub-IFD (4 entries), GPS Sub-IFD (4 entries)
+  const ifd0Off = 8;
+  const ifd0Count = 20;
+  const ifd0Size = 2 + ifd0Count * 12 + 4;
+  const exifCount = 4;
+  const exifOff = ifd0Off + ifd0Size;
+  const exifSize = 2 + exifCount * 12 + 4;
+  const gpsCount = 4;
+  const gpsOff = exifOff + exifSize;
+  const gpsSize = 2 + gpsCount * 12 + 4;
+  const extraBase = gpsOff + gpsSize;
+
+  const extraChunks: Uint8Array[] = [];
+  let extraLen = 0;
+  const pushExtra = (chunk: Uint8Array): number => {
+    const off = extraBase + extraLen;
+    extraChunks.push(chunk);
+    extraLen += chunk.length;
+    if (extraLen % 2 === 1) {
+      extraChunks.push(new Uint8Array([0]));
+      extraLen += 1;
+    }
+    return off;
+  };
+  const pushRat = (num: number, den: number): number => {
+    const b = new Uint8Array(8);
+    const dv = new DataView(b.buffer);
+    dv.setUint32(0, num, true);
+    dv.setUint32(4, den, true);
+    return pushExtra(b);
+  };
+  const pushDms = (deg: number, min: number, sec100: number): number => {
+    const b = new Uint8Array(24);
+    const dv = new DataView(b.buffer);
+    dv.setUint32(0, deg, true);
+    dv.setUint32(4, 1, true);
+    dv.setUint32(8, min, true);
+    dv.setUint32(12, 1, true);
+    dv.setUint32(16, sec100, true);
+    dv.setUint32(20, 100, true);
+    return pushExtra(b);
+  };
+
+  const bpsOff = pushExtra(new Uint8Array([8, 0, 8, 0, 8, 0]));
+  const makeOff = pushExtra(makeB);
+  const swOff = pushExtra(swB);
+  const dtOff = pushExtra(dtB);
+  const artistOff = pushExtra(artistB);
+  const copyOff = pushExtra(copyB);
+  const expOff = pushRat(1, 250);
+  const fnumOff = pushRat(20, 10);
+  const flOff = pushRat(280, 10);
+  const latOff = pushDms(37, 46, 2964);
+  const lonOff = pushDms(122, 25, 984);
+  const pixelOff = extraBase + extraLen;
+
+  const total = pixelOff + rgb.length;
+  const buf = new Uint8Array(total);
+  const dv = new DataView(buf.buffer);
+  buf[0] = 0x49;
+  buf[1] = 0x49;
+  dv.setUint16(2, 42, true);
+  dv.setUint32(4, ifd0Off, true);
+
+  let pos = ifd0Off;
+  const writeIfd = (entries: [number, number, number, number][]) => {
+    dv.setUint16(pos, entries.length, true);
+    pos += 2;
+    for (const [tag, typ, cnt, val] of entries) {
+      dv.setUint16(pos, tag, true);
+      dv.setUint16(pos + 2, typ, true);
+      dv.setUint32(pos + 4, cnt, true);
+      dv.setUint32(pos + 8, val, true);
+      pos += 12;
+    }
+    dv.setUint32(pos, 0, true);
+    pos += 4;
+  };
+
+  const inlineStr = (b: Uint8Array) =>
+    (b[0] ?? 0) | ((b[1] ?? 0) << 8) | ((b[2] ?? 0) << 16) | ((b[3] ?? 0) << 24);
+
+  // IFD0 (20 entries, strictly ascending tags)
+  writeIfd([
+    [0x00fe, 4, 1, 0],
+    [0x0100, 4, 1, w],
+    [0x0101, 4, 1, h],
+    [0x0102, 3, 3, bpsOff],
+    [0x0103, 3, 1, 1],
+    [0x0106, 3, 1, 2],
+    [0x010f, 2, makeB.length, makeOff],
+    [0x0110, 2, modelB.length, inlineStr(modelB)],
+    [0x0111, 4, 1, pixelOff],
+    [0x0112, 3, 1, 1],
+    [0x0115, 3, 1, 3],
+    [0x0116, 4, 1, h],
+    [0x0117, 4, 1, rgb.length],
+    [0x0131, 2, swB.length, swOff],
+    [0x0132, 2, dtB.length, dtOff],
+    [0x013b, 2, artistB.length, artistOff],
+    [0x8298, 2, copyB.length, copyOff],
+    [0x8769, 4, 1, exifOff],
+    [0x8825, 4, 1, gpsOff],
+    [0xc612, 1, 4, 1 | (4 << 8)], // DNGVersion 1.4.0.0
+  ]);
+
+  // Exif Sub-IFD (4 entries)
+  writeIfd([
+    [0x829a, 5, 1, expOff], // ExposureTime 1/250s
+    [0x829d, 5, 1, fnumOff], // FNumber f/2.0
+    [0x8827, 3, 1, 200], // ISO 200
+    [0x920a, 5, 1, flOff], // FocalLength 28mm
+  ]);
+
+  // GPS Sub-IFD (4 entries: 37.7749 N, 122.4194 W)
+  writeIfd([
+    [0x0001, 2, 2, inlineStr(zStr("N"))],
+    [0x0002, 5, 3, latOff],
+    [0x0003, 2, 2, inlineStr(zStr("W"))],
+    [0x0004, 5, 3, lonOff],
+  ]);
+
+  let cursor = extraBase;
+  for (const chunk of extraChunks) {
+    buf.set(chunk, cursor);
+    cursor += chunk.length;
+  }
+  buf.set(rgb, pixelOff);
+  return bytesToBase64(buf);
+}
+
 let cachedSamples: SampleAsset[] | null = null;
 
 export function getSampleAssets(): SampleAsset[] {
@@ -752,6 +918,13 @@ export function getSampleAssets(): SampleAsset[] {
       name: "launch-captions.srt",
       kindLabel: "SRT · 3 cues",
       bytesBase64: utf8ToBase64(SAMPLE_SRT),
+    },
+    {
+      id: "sample-dng",
+      label: "RAW DNG",
+      name: "studio-shot.dng",
+      kindLabel: "DNG · EXIF + GPS",
+      bytesBase64: buildSampleDngBase64(),
     },
   ];
   return cachedSamples;

@@ -68,7 +68,11 @@ export async function pickFiles(): Promise<string[]> {
     filters: [
       {
         name: "Export² Assets",
-        extensions: ["png", "jpg", "jpeg", "webp", "gif", "psd", "svg", "json", "glb", "gltf"],
+        extensions: [
+          "png", "jpg", "jpeg", "webp", "avif", "jxl", "dng", "cr2", "nef", "arw",
+          "heic", "tiff", "tif", "gif", "psd", "svg", "json", "glb", "gltf",
+          "mp4", "mov", "mkv", "webm", "y4m", "srt", "vtt", "ass",
+        ],
       },
     ],
   });

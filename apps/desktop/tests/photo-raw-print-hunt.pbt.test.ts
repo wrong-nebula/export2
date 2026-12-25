@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { buildCliCommand, buildYamlRecipe } from "../src/api";
+import { getSampleAssets } from "../src/samples";
 import type { Format, Operation, PhotoInfo } from "../src/types";
 import { bytesToB64, callWasm, utf8ToB64 } from "./wasmHarness";
 
@@ -264,4 +265,112 @@ propTest(
       expect(yaml).toContain("op: copyright-tag");
     },
   ),
+);
+
+// 7. Non-destructive StripGps removes GPS coordinates while preserving Make/Model/Artist/Copyright
+propTest(
+  "strip-gps on GPS-tagged DNG strips location while preserving safe camera EXIF and copyright",
+  { maxRuns: 30 },
+  property(gen.constantFrom<Format>("jpeg", "dng", "png"), (target) => {
+    const sampleDng = getSampleAssets().find((s) => s.id === "sample-dng");
+    expect(sampleDng).toBeDefined();
+    const before = callWasm<{
+      inspection: { format: Format; photo?: PhotoInfo | null };
+      previewPngBase64?: string | null;
+    }>("export2_inspect", {
+      bytesBase64: sampleDng!.bytesBase64,
+      fileName: "studio-shot.dng",
+    });
+    expect(before.inspection.format).toBe("dng");
+    expect(before.inspection.photo?.has_gps).toBe(true);
+    expect(before.inspection.photo?.make).toBe("Leica");
+    expect(before.inspection.photo?.model).toBe("Q3");
+    expect(before.inspection.photo?.iso).toBe(200);
+    expect(before.previewPngBase64?.length ?? 0).toBeGreaterThan(64);
+
+    const stripped = callWasm<{
+      outputBase64: string;
+      previewPngBase64?: string | null;
+      after: { photo?: PhotoInfo | null };
+    }>("export2_process", {
+      bytesBase64: sampleDng!.bytesBase64,
+      fileName: "studio-shot.dng",
+      ops: [{ op: "strip-gps" }],
+      targetFormat: target,
+      quality: 90,
+    });
+    const reinsp = callWasm<{ inspection: { photo?: PhotoInfo | null } }>("export2_inspect", {
+      bytesBase64: stripped.outputBase64,
+      fileName: `clean.${target}`,
+    });
+    expect(reinsp.inspection.photo?.has_gps ?? false).toBe(false);
+    expect(reinsp.inspection.photo?.gps_lat ?? null).toBeNull();
+    expect(reinsp.inspection.photo?.gps_lon ?? null).toBeNull();
+    expect(reinsp.inspection.photo?.artist).toBe("Studio Lens");
+    expect(reinsp.inspection.photo?.copyright).toBe("Copyright 2026 Studio");
+    if (target === "jpeg" || target === "dng") {
+      expect(reinsp.inspection.photo?.make).toBe("Leica");
+      expect(reinsp.inspection.photo?.model).toBe("Q3");
+    }
+  }),
+);
+
+// 8. Live WASM PNG preview is generated for AVIF, JXL, and DNG on both inspect and process
+propTest(
+  "export2-wasm generates live previewPngBase64 for AVIF, JXL, and DNG outputs",
+  { maxRuns: 30 },
+  property(gen.constantFrom<Format>("avif", "jxl", "dng"), (target) => {
+    const out = callWasm<{
+      outputBase64: string;
+      previewPngBase64?: string | null;
+    }>("export2_process", {
+      bytesBase64: SEED_PNG,
+      fileName: "seed.png",
+      ops: [],
+      targetFormat: target,
+      quality: 85,
+    });
+    expect(out.previewPngBase64?.length ?? 0).toBeGreaterThan(40);
+    const insp = callWasm<{ previewPngBase64?: string | null }>("export2_inspect", {
+      bytesBase64: out.outputBase64,
+      fileName: `out.${target}`,
+    });
+    expect(insp.previewPngBase64?.length ?? 0).toBeGreaterThan(40);
+  }),
+);
+
+// 9. AutoOrient swaps width and height for EXIF Orientation=6 (90 CW) DNG/TIFF
+propTest(
+  "auto-orient rotates EXIF Orientation=6/8 DNG upright and swaps pixel dimensions",
+  { maxRuns: 20 },
+  property(gen.constantFrom(6, 8), (orientation) => {
+    const sampleDng = getSampleAssets().find((s) => s.id === "sample-dng")!;
+    const bytes = new Uint8Array(Buffer.from(sampleDng.bytesBase64, "base64"));
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    // Patch Orientation tag (0x0112) in IFD0 to 6 or 8
+    const ifd0 = dv.getUint32(4, true);
+    const count = dv.getUint16(ifd0, true);
+    let patched = false;
+    for (let i = 0; i < count; i++) {
+      const off = ifd0 + 2 + i * 12;
+      if (dv.getUint16(off, true) === 0x0112) {
+        dv.setUint16(off + 8, orientation, true);
+        patched = true;
+      }
+    }
+    expect(patched).toBe(true);
+    const res = callWasm<{
+      after: { width: number | null; height: number | null; photo?: PhotoInfo | null };
+    }>("export2_process", {
+      bytesBase64: bytesToB64(bytes),
+      fileName: "rotated.dng",
+      ops: [{ op: "auto-orient" }, { op: "strip-gps" }],
+      targetFormat: "jpeg",
+      quality: 90,
+    });
+    // Original is 96x64 -> rotated 90/270 degrees becomes 64x96, and orientation resets to 1
+    expect(res.after.width).toBe(64);
+    expect(res.after.height).toBe(96);
+    expect(res.after.photo?.orientation).toBe(1);
+  }),
 );

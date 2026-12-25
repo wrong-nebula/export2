@@ -15,15 +15,19 @@ export interface PaletteAction {
 
 const EXAMPLE_PROMPTS = [
   "make all PNGs 1:1 smart-crop WebP under 150KB with Kodak 2383",
+  "develop DNG warmer, lift shadows, strip GPS, export AVIF",
+  "300 dpi CMYK print prep with 3mm bleed and crop marks as PDF",
   "strip hidden layers, remove background, recolor red to cobalt blue as SVG",
   "decimate GLB 50%, center ground, and export 3D plus 2x PNG",
-  "duotone obsidian to amber 16:9 blur-fill JPEG with watermark",
 ];
 
 function looksLikeNaturalLanguage(q: string): boolean {
   const t = q.trim();
   if (t.length < 8) return false;
-  return t.includes(" ") || /webp|png|svg|glb|step|kodak|crop|recolor|decimate|under/i.test(t);
+  return (
+    t.includes(" ") ||
+    /webp|avif|jxl|dng|cmyk|bleed|gps|print|png|svg|glb|step|kodak|crop|recolor|decimate|under/i.test(t)
+  );
 }
 
 export function CommandPalette({

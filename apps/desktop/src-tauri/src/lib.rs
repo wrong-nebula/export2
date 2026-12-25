@@ -461,8 +461,19 @@ fn build_preview_url(bytes: &[u8], format: Format) -> Option<String> {
             let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
             Some(format!("data:{};base64,{encoded}", format.mime_type()))
         }
-        Format::Psd | Format::Icns | Format::Tiff | Format::Tga => {
-            // Render PSD, ICNS, TIFF, or TGA to PNG for instant browser preview.
+        Format::Psd
+        | Format::Icns
+        | Format::Tiff
+        | Format::Tga
+        | Format::Heic
+        | Format::Jp2
+        | Format::Avif
+        | Format::Jxl
+        | Format::Dng
+        | Format::Cr2
+        | Format::Nef
+        | Format::Arw => {
+            // Render studio/RAW/next-gen photo formats to PNG for instant native preview.
             let png = process_bytes(bytes, None, &[], Some(Format::Png), None).ok()?;
             let encoded = base64::engine::general_purpose::STANDARD.encode(&png.bytes);
             Some(format!("data:image/png;base64,{encoded}"))

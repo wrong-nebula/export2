@@ -1134,6 +1134,23 @@ pub(crate) fn encode_dng(
     artist: Option<&str>,
     copyright: Option<&str>,
 ) -> Vec<u8> {
+    encode_dng_with_meta(img, None, None, artist, copyright)
+}
+
+/// Encodes an [`RgbaImage`] as an Adobe DNG (`.dng`) with optional preserved camera metadata (no GPS).
+#[must_use]
+pub(crate) fn encode_dng_with_meta(
+    img: &RgbaImage,
+    make: Option<&str>,
+    model: Option<&str>,
+    artist: Option<&str>,
+    copyright: Option<&str>,
+) -> Vec<u8> {
+    enum TagPayload {
+        Inline(u32),
+        External(Vec<u8>),
+    }
+
     let (w, h) = img.dimensions();
     let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
     for px in img.pixels() {
@@ -1141,79 +1158,103 @@ pub(crate) fn encode_dng(
         rgb.push(px[1]);
         rgb.push(px[2]);
     }
-    let make_b = b"Export2\0";
-    let model_b = b"Export2 Digital Negative\0";
-    let sw_b = b"Export2 Pure-Rust DNG\0";
-    let artist_b = artist.map(|s| format!("{s}\0").into_bytes());
-    let copy_b = copyright.map(|s| format!("{s}\0").into_bytes());
+    let make_b = format!("{}\0", make.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Export2"))
+        .into_bytes();
+    let model_b = format!(
+        "{}\0",
+        model
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Export2 Digital Negative")
+    )
+    .into_bytes();
+    let sw_b = b"Export2 Pure-Rust DNG\0".to_vec();
+    let artist_b = artist
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{s}\0").into_bytes());
+    let copy_b = copyright
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{s}\0").into_bytes());
 
-    let mut entry_count = 14u16;
-    if artist_b.is_some() {
-        entry_count += 1;
+    let mut raw_entries: Vec<(u16, u16, u32, TagPayload)> = vec![
+        (0x00FE, 4, 1, TagPayload::Inline(0)),                // NewSubfileType = full-res
+        (0x0100, 4, 1, TagPayload::Inline(w)),                // ImageWidth
+        (0x0101, 4, 1, TagPayload::Inline(h)),                // ImageLength
+        (0x0102, 3, 3, TagPayload::External(vec![8, 0, 8, 0, 8, 0])), // BitsPerSample
+        (0x0103, 3, 1, TagPayload::Inline(1)),                // Compression = None
+        (0x0106, 3, 1, TagPayload::Inline(2)),                // PhotometricInterpretation = RGB
+        (0x010F, 2, make_b.len() as u32, TagPayload::External(make_b)),
+        (0x0110, 2, model_b.len() as u32, TagPayload::External(model_b)),
+        (0x0111, 4, 1, TagPayload::Inline(0)),                // StripOffsets (patched below)
+        (0x0112, 3, 1, TagPayload::Inline(1)),                // Orientation = 1 (upright)
+        (0x0115, 3, 1, TagPayload::Inline(3)),                // SamplesPerPixel = 3
+        (0x0116, 4, 1, TagPayload::Inline(h)),                // RowsPerStrip
+        (0x0117, 4, 1, TagPayload::Inline(rgb.len() as u32)), // StripByteCounts
+        (0x0131, 2, sw_b.len() as u32, TagPayload::External(sw_b)),
+    ];
+    if let Some(ab) = artist_b {
+        raw_entries.push((0x013B, 2, ab.len() as u32, TagPayload::External(ab)));
     }
-    if copy_b.is_some() {
-        entry_count += 1;
+    if let Some(cb) = copy_b {
+        raw_entries.push((0x8298, 2, cb.len() as u32, TagPayload::External(cb)));
     }
+    // DNGVersion = 1.4.0.0 (inline 4 bytes)
+    raw_entries.push((
+        0xC612,
+        1,
+        4,
+        TagPayload::Inline(u32::from_le_bytes([1, 4, 0, 0])),
+    ));
+    // Guarantee ascending TIFF tag order automatically.
+    raw_entries.sort_by_key(|(tag, _, _, _)| *tag);
 
+    let entry_count = raw_entries.len() as u16;
     let ifd_offset = 8usize;
-    let ifd_size = 2 + usize::from(entry_count) * 12 + 4;
-    let mut extra = Vec::new();
+    let ifd_size = 2 + raw_entries.len() * 12 + 4;
     let extra_base = ifd_offset + ifd_size;
+    let mut extra = Vec::new();
+    let mut resolved: Vec<(u16, u16, u32, u32)> = Vec::with_capacity(raw_entries.len());
 
-    let push_extra = |buf: &mut Vec<u8>, data: &[u8]| -> u32 {
-        let off = (extra_base + buf.len()) as u32;
-        buf.extend_from_slice(data);
-        if buf.len() % 2 == 1 {
-            buf.push(0);
-        }
-        off
-    };
-
-    let bps_off = push_extra(&mut extra, &[8, 0, 8, 0, 8, 0]);
-    let make_off = push_extra(&mut extra, make_b);
-    let model_off = push_extra(&mut extra, model_b);
-    let sw_off = push_extra(&mut extra, sw_b);
-    let artist_off = artist_b.as_ref().map(|b| push_extra(&mut extra, b));
-    let copy_off = copy_b.as_ref().map(|b| push_extra(&mut extra, b));
+    for (tag, typ, cnt, payload) in raw_entries {
+        let val = match payload {
+            TagPayload::Inline(v) => v,
+            TagPayload::External(bytes) => {
+                if bytes.len() <= 4 {
+                    let mut inline = [0u8; 4];
+                    inline[..bytes.len()].copy_from_slice(&bytes);
+                    u32::from_le_bytes(inline)
+                } else {
+                    let off = (extra_base + extra.len()) as u32;
+                    extra.extend_from_slice(&bytes);
+                    if extra.len() % 2 == 1 {
+                        extra.push(0);
+                    }
+                    off
+                }
+            }
+        };
+        resolved.push((tag, typ, cnt, val));
+    }
     let pixel_offset = (extra_base + extra.len()) as u32;
+    for entry in &mut resolved {
+        if entry.0 == 0x0111 {
+            entry.3 = pixel_offset;
+        }
+    }
 
     let mut out = Vec::with_capacity(pixel_offset as usize + rgb.len());
     out.extend_from_slice(b"II");
     out.extend_from_slice(&42u16.to_le_bytes());
     out.extend_from_slice(&(ifd_offset as u32).to_le_bytes());
     out.extend_from_slice(&entry_count.to_le_bytes());
-
-    let write_entry = |buf: &mut Vec<u8>, tag: u16, typ: u16, cnt: u32, val: u32| {
-        buf.extend_from_slice(&tag.to_le_bytes());
-        buf.extend_from_slice(&typ.to_le_bytes());
-        buf.extend_from_slice(&cnt.to_le_bytes());
-        buf.extend_from_slice(&val.to_le_bytes());
-    };
-
-    // Entries MUST be in ascending tag order per TIFF 6.0 / DNG spec!
-    write_entry(&mut out, 0x00FE, 4, 1, 0); // NewSubfileType = full-res
-    write_entry(&mut out, 0x0100, 4, 1, w); // ImageWidth
-    write_entry(&mut out, 0x0101, 4, 1, h); // ImageLength
-    write_entry(&mut out, 0x0102, 3, 3, bps_off); // BitsPerSample = 8,8,8
-    write_entry(&mut out, 0x0103, 3, 1, 1); // Compression = None
-    write_entry(&mut out, 0x0106, 3, 1, 2); // PhotometricInterpretation = RGB
-    write_entry(&mut out, 0x010F, 2, make_b.len() as u32, make_off);
-    write_entry(&mut out, 0x0110, 2, model_b.len() as u32, model_off);
-    write_entry(&mut out, 0x0111, 4, 1, pixel_offset); // StripOffsets
-    write_entry(&mut out, 0x0115, 3, 1, 3); // SamplesPerPixel = 3
-    write_entry(&mut out, 0x0116, 4, 1, h); // RowsPerStrip
-    write_entry(&mut out, 0x0117, 4, 1, rgb.len() as u32); // StripByteCounts
-    write_entry(&mut out, 0x0131, 2, sw_b.len() as u32, sw_off);
-    if let (Some(ab), Some(ao)) = (&artist_b, artist_off) {
-        write_entry(&mut out, 0x013B, 2, ab.len() as u32, ao);
+    for (tag, typ, cnt, val) in resolved {
+        out.extend_from_slice(&tag.to_le_bytes());
+        out.extend_from_slice(&typ.to_le_bytes());
+        out.extend_from_slice(&cnt.to_le_bytes());
+        out.extend_from_slice(&val.to_le_bytes());
     }
-    if let (Some(cb), Some(co)) = (&copy_b, copy_off) {
-        write_entry(&mut out, 0x8298, 2, cb.len() as u32, co);
-    }
-    // DNGVersion = 1.4.0.0 (inline 4 bytes)
-    let dng_ver = u32::from_le_bytes([1, 4, 0, 0]);
-    write_entry(&mut out, 0xC612, 1, 4, dng_ver);
-
     out.extend_from_slice(&0u32.to_le_bytes()); // Next IFD = 0
     out.extend_from_slice(&extra);
     out.extend_from_slice(&rgb);
@@ -1725,31 +1766,98 @@ pub(crate) fn inject_copyright_metadata(
     artist: Option<&str>,
     copyright: Option<&str>,
 ) -> Vec<u8> {
-    let artist = artist.map(str::trim).filter(|s| !s.is_empty());
-    let copyright = copyright.map(str::trim).filter(|s| !s.is_empty());
-    if artist.is_none() && copyright.is_none() {
+    preserve_safe_photo_metadata(format, bytes, None, artist, copyright, true)
+}
+
+/// Preserves safe non-location camera EXIF/XMP metadata (`Make`, `Model`, `DateTime`, `Artist`, `Copyright`)
+/// while strictly excluding GPS coordinates and location tags.
+#[must_use]
+pub(crate) fn preserve_safe_photo_metadata(
+    format: Format,
+    bytes: Vec<u8>,
+    source: Option<&PhotoInfo>,
+    artist_override: Option<&str>,
+    copyright_override: Option<&str>,
+    force_upright: bool,
+) -> Vec<u8> {
+    let make = source.and_then(|s| s.make.as_deref()).map(str::trim).filter(|s| !s.is_empty());
+    let model = source.and_then(|s| s.model.as_deref()).map(str::trim).filter(|s| !s.is_empty());
+    let date_time = source
+        .and_then(|s| s.date_time.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let artist = artist_override
+        .or_else(|| source.and_then(|s| s.artist.as_deref()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let copyright = copyright_override
+        .or_else(|| source.and_then(|s| s.copyright.as_deref()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let orientation = if force_upright {
+        Some(1u16)
+    } else {
+        source.and_then(|s| s.orientation)
+    };
+
+    if make.is_none()
+        && model.is_none()
+        && date_time.is_none()
+        && artist.is_none()
+        && copyright.is_none()
+    {
         return bytes;
     }
+
     match format {
-        Format::Jpeg => inject_jpeg_exif_xmp(&bytes, artist, copyright),
+        Format::Jpeg => inject_jpeg_exif_xmp_full(
+            &bytes,
+            make,
+            model,
+            date_time,
+            artist,
+            copyright,
+            orientation,
+        ),
         Format::Png => inject_png_text_xmp(&bytes, artist, copyright),
         _ => bytes,
     }
 }
 
-fn build_minimal_exif_tiff(artist: Option<&str>, copyright: Option<&str>) -> Vec<u8> {
-    let mut entries: Vec<(u16, Vec<u8>)> = Vec::new();
-    entries.push((0x0131, b"Export2\0".to_vec()));
+fn build_safe_exif_tiff(
+    make: Option<&str>,
+    model: Option<&str>,
+    date_time: Option<&str>,
+    artist: Option<&str>,
+    copyright: Option<&str>,
+    orientation: Option<u16>,
+) -> Vec<u8> {
+    enum ExifVal {
+        Short(u16),
+        Ascii(Vec<u8>),
+    }
+    let mut entries: Vec<(u16, ExifVal)> = Vec::new();
+    if let Some(mk) = make {
+        entries.push((0x010F, ExifVal::Ascii(format!("{mk}\0").into_bytes())));
+    }
+    if let Some(md) = model {
+        entries.push((0x0110, ExifVal::Ascii(format!("{md}\0").into_bytes())));
+    }
+    if let Some(ori) = orientation {
+        entries.push((0x0112, ExifVal::Short(ori.clamp(1, 8))));
+    }
+    entries.push((0x0131, ExifVal::Ascii(b"Export2\0".to_vec())));
+    if let Some(dt) = date_time {
+        entries.push((0x0132, ExifVal::Ascii(format!("{dt}\0").into_bytes())));
+    }
     if let Some(a) = artist {
-        let mut v = a.as_bytes().to_vec();
-        v.push(0);
-        entries.push((0x013B, v));
+        entries.push((0x013B, ExifVal::Ascii(format!("{a}\0").into_bytes())));
     }
     if let Some(c) = copyright {
-        let mut v = c.as_bytes().to_vec();
-        v.push(0);
-        entries.push((0x8298, v));
+        entries.push((0x8298, ExifVal::Ascii(format!("{c}\0").into_bytes())));
     }
+    entries.sort_by_key(|(tag, _)| *tag);
+
     let ifd_off = 8usize;
     let ifd_len = 2 + entries.len() * 12 + 4;
     let extra_base = ifd_off + ifd_len;
@@ -1761,18 +1869,27 @@ fn build_minimal_exif_tiff(artist: Option<&str>, copyright: Option<&str>) -> Vec
 
     for (tag, val) in entries {
         out.extend_from_slice(&tag.to_le_bytes());
-        out.extend_from_slice(&2u16.to_le_bytes()); // ASCII
-        out.extend_from_slice(&(val.len() as u32).to_le_bytes());
-        if val.len() <= 4 {
-            let mut inline = [0u8; 4];
-            inline[..val.len()].copy_from_slice(&val);
-            out.extend_from_slice(&inline);
-        } else {
-            let ptr = (extra_base + extra.len()) as u32;
-            out.extend_from_slice(&ptr.to_le_bytes());
-            extra.extend_from_slice(&val);
-            if extra.len() % 2 == 1 {
-                extra.push(0);
+        match val {
+            ExifVal::Short(v) => {
+                out.extend_from_slice(&3u16.to_le_bytes()); // SHORT
+                out.extend_from_slice(&1u32.to_le_bytes());
+                out.extend_from_slice(&u32::from(v).to_le_bytes());
+            }
+            ExifVal::Ascii(bytes) => {
+                out.extend_from_slice(&2u16.to_le_bytes()); // ASCII
+                out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                if bytes.len() <= 4 {
+                    let mut inline = [0u8; 4];
+                    inline[..bytes.len()].copy_from_slice(&bytes);
+                    out.extend_from_slice(&inline);
+                } else {
+                    let ptr = (extra_base + extra.len()) as u32;
+                    out.extend_from_slice(&ptr.to_le_bytes());
+                    extra.extend_from_slice(&bytes);
+                    if extra.len() % 2 == 1 {
+                        extra.push(0);
+                    }
+                }
             }
         }
     }
@@ -1809,11 +1926,19 @@ fn build_xmp_packet(artist: Option<&str>, copyright: Option<&str>) -> String {
     body
 }
 
-fn inject_jpeg_exif_xmp(jpeg: &[u8], artist: Option<&str>, copyright: Option<&str>) -> Vec<u8> {
+fn inject_jpeg_exif_xmp_full(
+    jpeg: &[u8],
+    make: Option<&str>,
+    model: Option<&str>,
+    date_time: Option<&str>,
+    artist: Option<&str>,
+    copyright: Option<&str>,
+    orientation: Option<u16>,
+) -> Vec<u8> {
     if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
         return jpeg.to_vec();
     }
-    let exif_tiff = build_minimal_exif_tiff(artist, copyright);
+    let exif_tiff = build_safe_exif_tiff(make, model, date_time, artist, copyright, orientation);
     let mut app1_exif = Vec::with_capacity(6 + exif_tiff.len());
     app1_exif.extend_from_slice(b"Exif\0\0");
     app1_exif.extend_from_slice(&exif_tiff);
@@ -1830,7 +1955,7 @@ fn inject_jpeg_exif_xmp(jpeg: &[u8], artist: Option<&str>, copyright: Option<&st
         out.extend_from_slice(&((app1_exif.len() + 2) as u16).to_be_bytes());
         out.extend_from_slice(&app1_exif);
     }
-    if app1_xmp.len() + 2 <= 65_535 {
+    if (artist.is_some() || copyright.is_some()) && app1_xmp.len() + 2 <= 65_535 {
         out.extend_from_slice(&[0xFF, 0xE1]);
         out.extend_from_slice(&((app1_xmp.len() + 2) as u16).to_be_bytes());
         out.extend_from_slice(&app1_xmp);
