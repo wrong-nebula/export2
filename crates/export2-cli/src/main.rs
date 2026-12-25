@@ -163,6 +163,9 @@ enum Command {
         /// Default output directory for jobs without an explicit `output` path.
         #[arg(short, long, default_value = "./export2-jobs")]
         output_dir: PathBuf,
+        /// Optional bearer/API key required on all routes except `/health` (or set `EXPORT2_API_KEY`).
+        #[arg(long)]
+        api_key: Option<String>,
     },
 
     /// Perceptual & structural diff between two assets with optional PNG heatmap.
@@ -808,7 +811,8 @@ fn main() -> Result<()> {
             port,
             workers,
             output_dir,
-        } => serve::run_serve(&host, port, workers, output_dir),
+            api_key,
+        } => serve::run_serve(&host, port, workers, output_dir, api_key),
         Command::Diff {
             before,
             after,

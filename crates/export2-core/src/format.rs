@@ -262,6 +262,31 @@ pub enum Format {
     SubJson,
 }
 
+impl Format {
+    /// Returns a slice of all 109 core media formats supported by `export2-core`.
+    #[must_use]
+    pub const fn all() -> &'static [Self] {
+        &[
+            Self::Png, Self::Jpeg, Self::Webp, Self::Gif, Self::Apng, Self::Bmp, Self::Qoi,
+            Self::Ppm, Self::Hdr, Self::Exr, Self::Pcx, Self::Fits, Self::Dds, Self::Ktx2,
+            Self::Ico, Self::Icns, Self::Tiff, Self::Tga, Self::Pdf, Self::Eps, Self::Svg,
+            Self::Smil, Self::Tsx, Self::VectorDrawable, Self::SwiftUi, Self::Html, Self::Tres,
+            Self::Ascii, Self::Ansi, Self::Gcode, Self::Psd, Self::Tokens, Self::Css, Self::Ase,
+            Self::Gpl, Self::Aco, Self::Cube, Self::Lottie, Self::DotLottie, Self::Glb, Self::Gltf,
+            Self::Obj, Self::Stl, Self::Ply, Self::Off, Self::Xyz, Self::Pcd, Self::Usdz,
+            Self::Fbx, Self::Dae, Self::X3d, Self::Wrl, Self::Mjcf, Self::Scad, Self::Ttf,
+            Self::Otf, Self::Wav, Self::Aiff, Self::Au, Self::Caf, Self::Flac, Self::Midi,
+            Self::M4a, Self::Ff, Self::Pgm, Self::Pbm, Self::Xbm, Self::Xpm, Self::Sgi, Self::Ras,
+            Self::Cur, Self::Heic, Self::Jp2, Self::Woff, Self::Vue, Self::Svelte, Self::Hpgl,
+            Self::Ps, Self::Plist, Self::Xcassets, Self::Geojson, Self::Glsl, Self::DataUri,
+            Self::Mp3, Self::Ogg, Self::Opus, Self::Mp4, Self::Mov, Self::Mkv, Self::Webm,
+            Self::Avi, Self::M4v, Self::ThreeGp, Self::Flv, Self::Ts, Self::Ogv, Self::Y4m,
+            Self::Mjpeg, Self::M3u8, Self::Srt, Self::Vtt, Self::Ass, Self::Ssa, Self::Sbv,
+            Self::Sub, Self::Lrc, Self::Ttml, Self::Scc, Self::SubJson,
+        ]
+    }
+}
+
 const RASTER_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
     Format::Webp,

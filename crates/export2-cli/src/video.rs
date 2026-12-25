@@ -506,11 +506,18 @@ pub fn run_video(args: &VideoArgs) -> Result<()> {
     Ok(())
 }
 
+fn shell_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 fn run_transcribe_hook(template: &str, input: &Path) -> Result<String> {
-    let tmp_srt = std::env::temp_dir().join(format!("export2_stt_{}.srt", std::process::id()));
-    let cmd_str = template
-        .replace("{input}", &input.to_string_lossy())
-        .replace("{output}", &tmp_srt.to_string_lossy());
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STT_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = STT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_srt = std::env::temp_dir().join(format!("export2_stt_{}_{seq}.srt", std::process::id()));
+    let q_in = shell_single_quote(&input.to_string_lossy());
+    let q_out = shell_single_quote(&tmp_srt.to_string_lossy());
+    let cmd_str = template.replace("{input}", &q_in).replace("{output}", &q_out);
     let output = std::process::Command::new("/bin/sh")
         .args(["-c", &cmd_str])
         .output()

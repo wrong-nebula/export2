@@ -1,11 +1,12 @@
 //! Zero-dependency headless HTTP/1.1 media job server (`export2 serve`).
 //!
 //! Endpoints:
-//! - `GET /health` -> service liveness & hardware accelerator status
+//! - `GET /health` -> service liveness & hardware accelerator status (always unauthenticated)
 //! - `GET /capabilities` -> host `FFmpeg` encoders, macOS Apple ML, and worker concurrency
 //! - `POST /jobs` -> enqueue an async transcode/conversion job (returns `202 Accepted`)
 //! - `GET /jobs` -> list queued, running, completed, and failed jobs
 //! - `GET /jobs/<id>` -> inspect a specific job's live [`VideoProgress`] and output report
+//! - `DELETE /jobs/<id>` -> remove a completed/failed job record from memory
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -24,6 +25,7 @@ use export2_core::{
 use serde_json::{Value, json};
 
 static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
+const MAX_RETAINED_JOBS: usize = 1000;
 
 struct CreateJobRequest {
     input: String,
@@ -35,6 +37,12 @@ struct CreateJobRequest {
     threads: Option<u32>,
     atomic_write: bool,
     webhook_url: Option<String>,
+}
+
+fn is_valid_webhook_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        && !trimmed.chars().any(char::is_whitespace)
 }
 
 fn parse_create_job(body: &[u8]) -> std::result::Result<CreateJobRequest, String> {
@@ -51,6 +59,17 @@ fn parse_create_job(body: &[u8]) -> std::result::Result<CreateJobRequest, String
         Some(v) => serde_json::from_value::<Vec<Operation>>(v.clone())
             .map_err(|e| format!("invalid `ops`: {e}"))?,
     };
+    let webhook_url = val
+        .get("webhook_url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    if let Some(ref url) = webhook_url
+        && !is_valid_webhook_url(url)
+    {
+        return Err("`webhook_url` must be an http:// or https:// URL without whitespace".to_owned());
+    }
     Ok(CreateJobRequest {
         input,
         output: val.get("output").and_then(Value::as_str).map(str::to_owned),
@@ -69,16 +88,14 @@ fn parse_create_job(body: &[u8]) -> std::result::Result<CreateJobRequest, String
             .get("atomic_write")
             .and_then(Value::as_bool)
             .unwrap_or(true),
-        webhook_url: val
-            .get("webhook_url")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        webhook_url,
     })
 }
 
 #[derive(Debug, Clone)]
 struct JobRecord {
     id: String,
+    seq: u64,
     status: String,
     input: String,
     output: String,
@@ -119,39 +136,54 @@ struct QueuedJob {
 }
 
 struct ServerState {
-    jobs: Mutex<BTreeMap<String, JobRecord>>,
+    jobs: Arc<Mutex<BTreeMap<String, JobRecord>>>,
     tx: Mutex<mpsc::Sender<QueuedJob>>,
     output_dir: PathBuf,
     workers: usize,
+    api_key: Option<String>,
 }
 
 /// Starts the headless HTTP/1.1 job server and bounded background worker pool.
-pub fn run_serve(host: &str, port: u16, workers: usize, output_dir: PathBuf) -> Result<()> {
+pub fn run_serve(
+    host: &str,
+    port: u16,
+    workers: usize,
+    output_dir: PathBuf,
+    api_key: Option<String>,
+) -> Result<()> {
     std::fs::create_dir_all(&output_dir)
         .with_context(|| format!("creating job output dir {}", output_dir.display()))?;
+    let resolved_key = api_key
+        .or_else(|| std::env::var("EXPORT2_API_KEY").ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     let worker_count = workers.clamp(1, 32);
     let (tx, rx) = mpsc::channel::<QueuedJob>();
     let rx = Arc::new(Mutex::new(rx));
+    let jobs = Arc::new(Mutex::new(BTreeMap::new()));
     let state = Arc::new(ServerState {
-        jobs: Mutex::new(BTreeMap::new()),
+        jobs: Arc::clone(&jobs),
         tx: Mutex::new(tx),
         output_dir,
         workers: worker_count,
+        api_key: resolved_key,
     });
 
     for _ in 0..worker_count {
         let rx_w = Arc::clone(&rx);
-        let state_w = Arc::clone(&state);
-        thread::spawn(move || worker_loop(&rx_w, &state_w));
+        let jobs_w = Arc::clone(&jobs);
+        thread::spawn(move || worker_loop(&rx_w, &jobs_w));
     }
 
     let addr = format!("{host}:{port}");
     let listener =
         TcpListener::bind(&addr).with_context(|| format!("binding HTTP server on {addr}"))?;
+    let bound_addr = listener.local_addr().map_or(addr, |a| a.to_string());
     let accel = probe_video_accel();
     println!(
-        "Export² headless job server listening on http://{addr} (workers: {worker_count}, backend: {})",
-        accel.backend
+        "Export² headless job server listening on http://{bound_addr} (workers: {worker_count}, backend: {}, auth: {})",
+        accel.backend,
+        if state.api_key.is_some() { "api-key" } else { "open" }
     );
 
     for stream in listener.incoming() {
@@ -164,7 +196,10 @@ pub fn run_serve(host: &str, port: u16, workers: usize, output_dir: PathBuf) -> 
     Ok(())
 }
 
-fn worker_loop(rx: &Arc<Mutex<mpsc::Receiver<QueuedJob>>>, state: &Arc<ServerState>) {
+fn worker_loop(
+    rx: &Arc<Mutex<mpsc::Receiver<QueuedJob>>>,
+    jobs: &Arc<Mutex<BTreeMap<String, JobRecord>>>,
+) {
     loop {
         let job = {
             let Ok(guard) = rx.lock() else { return };
@@ -174,16 +209,16 @@ fn worker_loop(rx: &Arc<Mutex<mpsc::Receiver<QueuedJob>>>, state: &Arc<ServerSta
             }
         };
 
-        if let Ok(mut map) = state.jobs.lock()
+        if let Ok(mut map) = jobs.lock()
             && let Some(rec) = map.get_mut(&job.id)
         {
             "running".clone_into(&mut rec.status);
         }
 
         let job_id = job.id.clone();
-        let state_cb = Arc::clone(state);
+        let jobs_cb = Arc::clone(jobs);
         let mut on_prog = move |p: VideoProgress| {
-            if let Ok(mut map) = state_cb.jobs.lock()
+            if let Ok(mut map) = jobs_cb.lock()
                 && let Some(rec) = map.get_mut(&job_id)
             {
                 rec.progress = Some(p);
@@ -200,7 +235,7 @@ fn worker_loop(rx: &Arc<Mutex<mpsc::Receiver<QueuedJob>>>, state: &Arc<ServerSta
             Some(&mut on_prog),
         );
 
-        let snapshot = if let Ok(mut map) = state.jobs.lock() {
+        let snapshot = if let Ok(mut map) = jobs.lock() {
             if let Some(rec) = map.get_mut(&job.id) {
                 match result {
                     Ok(res) => {
@@ -230,6 +265,9 @@ fn worker_loop(rx: &Arc<Mutex<mpsc::Receiver<QueuedJob>>>, state: &Arc<ServerSta
 }
 
 fn dispatch_webhook(url: &str, record: &JobRecord) {
+    if !is_valid_webhook_url(url) {
+        return;
+    }
     let Ok(body) = serde_json::to_vec(&record.to_json()) else {
         return;
     };
@@ -244,6 +282,7 @@ fn dispatch_webhook(url: &str, record: &JobRecord) {
             "15",
             "--data-binary",
             "@-",
+            "--",
             url,
         ])
         .stdin(Stdio::piped())
@@ -269,16 +308,25 @@ fn handle_connection(mut stream: TcpStream, state: &ServerState) -> Result<()> {
     let path = parts.next().unwrap_or("/");
 
     let mut content_length = 0usize;
+    let mut auth_token: Option<String> = None;
     loop {
         let mut hdr = String::new();
         let n = reader.read_line(&mut hdr)?;
         if n == 0 || hdr == "\r\n" || hdr == "\n" {
             break;
         }
-        if let Some((k, v)) = hdr.split_once(':')
-            && k.trim().eq_ignore_ascii_case("content-length")
-        {
-            content_length = v.trim().parse::<usize>().unwrap_or(0).min(4 * 1024 * 1024);
+        if let Some((k, v)) = hdr.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("content-length") {
+                content_length = val.parse::<usize>().unwrap_or(0).min(4 * 1024 * 1024);
+            } else if key.eq_ignore_ascii_case("authorization") {
+                if let Some(tok) = val.strip_prefix("Bearer ").or_else(|| val.strip_prefix("bearer ")) {
+                    auth_token = Some(tok.trim().to_owned());
+                }
+            } else if key.eq_ignore_ascii_case("x-api-key") {
+                auth_token = Some(val.to_owned());
+            }
         }
     }
 
@@ -287,12 +335,27 @@ fn handle_connection(mut stream: TcpStream, state: &ServerState) -> Result<()> {
         reader.read_exact(&mut body)?;
     }
 
-    let (status, payload) = route_request(method, path, &body, state);
+    if method == "OPTIONS" {
+        return write_empty_cors_response(&mut stream, "204 No Content");
+    }
+
+    let clean_path = path.split('?').next().unwrap_or(path);
+    if clean_path != "/health"
+        && let Some(ref expected) = state.api_key
+        && auth_token.as_deref() != Some(expected.as_str())
+    {
+        return write_json_response(
+            &mut stream,
+            "401 Unauthorized",
+            &json!({ "error": "missing or invalid API key" }),
+        );
+    }
+
+    let (status, payload) = route_request(method, clean_path, &body, state);
     write_json_response(&mut stream, status, &payload)
 }
 
-fn route_request(method: &str, path: &str, body: &[u8], state: &ServerState) -> (&'static str, Value) {
-    let clean_path = path.split('?').next().unwrap_or(path);
+fn route_request(method: &str, clean_path: &str, body: &[u8], state: &ServerState) -> (&'static str, Value) {
     match (method, clean_path) {
         ("GET", "/health") => {
             let accel = probe_video_accel();
@@ -339,6 +402,14 @@ fn route_request(method: &str, path: &str, body: &[u8], state: &ServerState) -> 
                 None => ("404 Not Found", json!({ "error": format!("job `{id}` not found") })),
             }
         }
+        ("DELETE", p) if p.starts_with("/jobs/") => {
+            let id = p.trim_start_matches("/jobs/");
+            let removed = state.jobs.lock().ok().and_then(|mut m| m.remove(id));
+            match removed {
+                Some(_) => ("200 OK", json!({ "deleted": id })),
+                None => ("404 Not Found", json!({ "error": format!("job `{id}` not found") })),
+            }
+        }
         _ => (
             "404 Not Found",
             json!({ "error": format!("unknown route `{method} {clean_path}`") }),
@@ -375,6 +446,7 @@ fn handle_create_job(body: &[u8], state: &ServerState) -> (&'static str, Value) 
 
     let record = JobRecord {
         id: id.clone(),
+        seq,
         status: "queued".to_owned(),
         input: req.input.clone(),
         output: output.display().to_string(),
@@ -387,6 +459,17 @@ fn handle_create_job(body: &[u8], state: &ServerState) -> (&'static str, Value) 
     };
 
     if let Ok(mut map) = state.jobs.lock() {
+        if map.len() >= MAX_RETAINED_JOBS {
+            // Evict oldest finished job so long-running servers have bounded memory
+            if let Some(evict_id) = map
+                .values()
+                .filter(|r| r.status == "completed" || r.status == "failed")
+                .min_by_key(|r| r.seq)
+                .map(|r| r.id.clone())
+            {
+                map.remove(&evict_id);
+            }
+        }
         map.insert(id.clone(), record.clone());
     }
 
@@ -420,14 +503,126 @@ fn handle_create_job(body: &[u8], state: &ServerState) -> (&'static str, Value) 
     )
 }
 
+fn write_empty_cors_response(stream: &mut TcpStream, status: &str) -> Result<()> {
+    let header = format!(
+        "HTTP/1.1 {status}\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
+         Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key\r\n\
+         Content-Length: 0\r\n\
+         Connection: close\r\n\r\n"
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.flush()?;
+    Ok(())
+}
+
 fn write_json_response(stream: &mut TcpStream, status: &str, payload: &Value) -> Result<()> {
     let body = serde_json::to_vec_pretty(payload)?;
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\n\
+         Content-Type: application/json\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
+         Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes())?;
     stream.write_all(&body)?;
     stream.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn webhook_url_validator_blocks_non_http_and_whitespace() {
+        assert!(is_valid_webhook_url("https://hooks.example.com/export2"));
+        assert!(is_valid_webhook_url("http://127.0.0.1:9000/callback"));
+        assert!(!is_valid_webhook_url("file:///etc/passwd"));
+        assert!(!is_valid_webhook_url("ftp://example.com/x"));
+        assert!(!is_valid_webhook_url("-o /tmp/pwn https://example.com"));
+        assert!(!is_valid_webhook_url("https://example.com/a b"));
+    }
+
+    #[test]
+    fn serve_router_and_worker_execute_job_lifecycle_and_delete() {
+        let tmp = std::env::temp_dir().join(format!("export2-serve-unit-{}", std::process::id()));
+        let jobs_dir = tmp.join("jobs");
+        let _ = std::fs::create_dir_all(&jobs_dir);
+        let svg_path = tmp.join("icon.svg");
+        let png_path = tmp.join("icon.png");
+        let _ = std::fs::write(
+            &svg_path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#e11d48"/></svg>"##,
+        );
+
+        let (tx, rx) = mpsc::channel::<QueuedJob>();
+        let rx = Arc::new(Mutex::new(rx));
+        let jobs = Arc::new(Mutex::new(BTreeMap::new()));
+        let state = Arc::new(ServerState {
+            jobs: Arc::clone(&jobs),
+            tx: Mutex::new(tx),
+            output_dir: jobs_dir,
+            workers: 1,
+            api_key: Some("k".to_owned()),
+        });
+        let rx_w = Arc::clone(&rx);
+        let jobs_w = Arc::clone(&jobs);
+        let handle = thread::spawn(move || worker_loop(&rx_w, &jobs_w));
+
+        let (st_h, health) = route_request("GET", "/health", b"", &state);
+        assert_eq!(st_h, "200 OK");
+        assert_eq!(health["status"], "ok");
+
+        // Reject invalid webhook_url
+        let bad_body = serde_json::to_vec(&json!({
+            "input": svg_path.to_string_lossy(),
+            "webhook_url": "file:///etc/passwd"
+        }))
+        .unwrap_or_default();
+        let (st_bad, _) = route_request("POST", "/jobs", &bad_body, &state);
+        assert_eq!(st_bad, "400 Bad Request");
+
+        // Enqueue valid conversion job
+        let ok_body = serde_json::to_vec(&json!({
+            "input": svg_path.to_string_lossy(),
+            "output": png_path.to_string_lossy(),
+            "format": "png",
+            "ops": [{ "op": "recolor", "from": "#e11d48", "to": "#1d4ed8", "tolerance": 0.25 }]
+        }))
+        .unwrap_or_default();
+        let (st_new, created) = route_request("POST", "/jobs", &ok_body, &state);
+        assert_eq!(st_new, "202 Accepted");
+        let job_id = created["id"].as_str().unwrap_or_default().to_owned();
+
+        let started = Instant::now();
+        loop {
+            let (st_get, rec) = route_request("GET", &format!("/jobs/{job_id}"), b"", &state);
+            assert_eq!(st_get, "200 OK");
+            if rec["status"] == "completed" {
+                assert!(rec["outputBytes"].as_u64().unwrap_or(0) > 40);
+                break;
+            }
+            assert_ne!(rec["status"], "failed", "job failed: {rec}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(png_path.exists());
+
+        // Delete job record
+        let (st_del, _) = route_request("DELETE", &format!("/jobs/{job_id}"), b"", &state);
+        assert_eq!(st_del, "200 OK");
+        let (st_missing, _) = route_request("GET", &format!("/jobs/{job_id}"), b"", &state);
+        assert_eq!(st_missing, "404 Not Found");
+
+        drop(state);
+        let _ = handle.join();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

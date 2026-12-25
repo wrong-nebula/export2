@@ -2258,7 +2258,9 @@ fn run_native_pipeline_to_file(
         if strip_meta {
             args.extend(["-map_metadata".into(), "-1".into()]);
         }
-        if faststart && matches!(target, Format::Mp4 | Format::Mov | Format::M4v) {
+        if out_path.as_os_str() == "-" {
+            append_pipe_muxer_args(&mut args, target);
+        } else if faststart && matches!(target, Format::Mp4 | Format::Mov | Format::M4v) {
             args.extend(["-movflags".into(), "+faststart".into()]);
         }
         args.push(out_path.to_string_lossy().into_owned());
@@ -2699,11 +2701,42 @@ fn build_transcode_args(
     if strip_meta {
         args.extend(["-map_metadata".into(), "-1".into()]);
     }
-    if faststart && matches!(target, Format::Mp4 | Format::Mov | Format::M4v) {
+    if out_path.as_os_str() == "-" {
+        append_pipe_muxer_args(&mut args, target);
+    } else if faststart && matches!(target, Format::Mp4 | Format::Mov | Format::M4v) {
         args.extend(["-movflags".into(), "+faststart".into()]);
     }
     args.push(out_path.to_string_lossy().into_owned());
     args
+}
+
+fn append_pipe_muxer_args(args: &mut Vec<String>, target: Format) {
+    match target {
+        Format::Mp4 | Format::M4v => {
+            args.extend([
+                "-movflags".into(),
+                "frag_keyframe+empty_moov".into(),
+                "-f".into(),
+                "mp4".into(),
+            ]);
+        }
+        Format::Mov => {
+            args.extend([
+                "-movflags".into(),
+                "frag_keyframe+empty_moov".into(),
+                "-f".into(),
+                "mov".into(),
+            ]);
+        }
+        Format::Webm => args.extend(["-f".into(), "webm".into()]),
+        Format::Ts => args.extend(["-f".into(), "mpegts".into()]),
+        Format::Avi => args.extend(["-f".into(), "avi".into()]),
+        Format::Flv => args.extend(["-f".into(), "flv".into()]),
+        Format::Ogv => args.extend(["-f".into(), "ogg".into()]),
+        Format::Y4m => args.extend(["-f".into(), "yuv4mpegpipe".into()]),
+        Format::Mjpeg => args.extend(["-f".into(), "mjpeg".into()]),
+        _ => args.extend(["-f".into(), "matroska".into()]),
+    }
 }
 
 fn subtitle_codec_for_container(target: Format) -> &'static str {
@@ -3108,56 +3141,82 @@ fn run_ffmpeg_with_progress_cfg(
         .timeout_secs
         .map(|s| Instant::now() + Duration::from_secs(s.max(1)));
 
+    // Read ffmpeg progress lines on a background thread so wall-clock timeouts still kill
+    // silent or stalled streams instead of blocking indefinitely on `reader.lines()`.
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let reader_handle = child.stdout.take().map(|stdout| {
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(std::result::Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        })
+    });
+
     let mut out_time_secs = 0.0f64;
     let mut fps = 0.0f32;
     let mut speed = String::from("0x");
 
-    if let Some(stdout) = child.stdout.take() {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines().map_while(std::result::Result::ok) {
-            if let Some(dl) = deadline
-                && Instant::now() >= dl
-            {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(Error::codec(
-                    "video",
-                    format!(
-                        "ffmpeg timed out after {}s (process killed)",
-                        config.timeout_secs.unwrap_or(0)
-                    ),
-                ));
+    loop {
+        if let Some(dl) = deadline
+            && Instant::now() >= dl
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(h) = reader_handle {
+                let _ = h.join();
             }
-            if let Some(v) = line.strip_prefix("out_time_us=") {
-                if let Ok(us) = v.trim().parse::<i64>()
-                    && us >= 0
-                {
-                    out_time_secs = (us as f64) / 1_000_000.0;
-                }
-            } else if let Some(v) = line.strip_prefix("fps=") {
-                if let Ok(f) = v.trim().parse::<f32>()
-                    && f.is_finite()
-                {
-                    fps = f;
-                }
-            } else if let Some(v) = line.strip_prefix("speed=") {
-                v.trim().clone_into(&mut speed);
-            } else if let Some(v) = line.strip_prefix("progress=") {
-                let done = v.trim() == "end";
-                let percent = if done {
-                    Some(100.0)
-                } else {
-                    total_dur_secs.map(|d| ((out_time_secs / d.max(0.05)) * 100.0).clamp(0.0, 99.9) as f32)
-                };
-                cb(VideoProgress {
-                    percent,
-                    out_time_secs,
-                    fps,
-                    speed: speed.clone(),
-                    stage: if done { "done".to_owned() } else { stage.to_owned() },
-                });
-            }
+            return Err(Error::codec(
+                "video",
+                format!(
+                    "ffmpeg timed out after {}s (process killed)",
+                    config.timeout_secs.unwrap_or(0)
+                ),
+            ));
         }
+
+        match rx.recv_timeout(Duration::from_millis(25)) {
+            Ok(line) => {
+                if let Some(v) = line.strip_prefix("out_time_us=") {
+                    if let Ok(us) = v.trim().parse::<i64>()
+                        && us >= 0
+                    {
+                        out_time_secs = (us as f64) / 1_000_000.0;
+                    }
+                } else if let Some(v) = line.strip_prefix("fps=") {
+                    if let Ok(f) = v.trim().parse::<f32>()
+                        && f.is_finite()
+                    {
+                        fps = f;
+                    }
+                } else if let Some(v) = line.strip_prefix("speed=") {
+                    v.trim().clone_into(&mut speed);
+                } else if let Some(v) = line.strip_prefix("progress=") {
+                    let done = v.trim() == "end";
+                    let percent = if done {
+                        Some(100.0)
+                    } else {
+                        total_dur_secs
+                            .map(|d| ((out_time_secs / d.max(0.05)) * 100.0).clamp(0.0, 99.9) as f32)
+                    };
+                    cb(VideoProgress {
+                        percent,
+                        out_time_secs,
+                        fps,
+                        speed: speed.clone(),
+                        stage: if done { "done".to_owned() } else { stage.to_owned() },
+                    });
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    if let Some(h) = reader_handle {
+        let _ = h.join();
     }
 
     let output = child
