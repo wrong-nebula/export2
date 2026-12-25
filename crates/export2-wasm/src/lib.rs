@@ -367,6 +367,12 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
         | Format::Cur
         | Format::Heic
         | Format::Jp2
+        | Format::Avif
+        | Format::Jxl
+        | Format::Dng
+        | Format::Cr2
+        | Format::Nef
+        | Format::Arw
         | Format::Ply
         | Format::Off
         | Format::Xyz
@@ -417,6 +423,12 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::Cur
         | Format::Heic
         | Format::Jp2
+        | Format::Avif
+        | Format::Jxl
+        | Format::Dng
+        | Format::Cr2
+        | Format::Nef
+        | Format::Arw
         | Format::Wav
         | Format::Aiff
         | Format::Au

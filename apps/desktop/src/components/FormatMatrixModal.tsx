@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Photo & Camera RAW"
     | "Video & Streaming"
     | "Subtitles & Lyrics"
     | "Raster & HDR"
@@ -33,6 +34,14 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Photo & Camera RAW (6)
+  { format: "avif", ext: ".avif", category: "Photo & Camera RAW", io: "Read / Write", engine: "export2-wasm", summary: "AV1 Image File Format with EXIF/ICC inspect & compact web output", sampleId: "sample-dng" },
+  { format: "jxl", ext: ".jxl", category: "Photo & Camera RAW", io: "Read / Write", engine: "export2-wasm", summary: "JPEG XL next-gen archival & web photo format", sampleId: "sample-dng" },
+  { format: "dng", ext: ".dng", category: "Photo & Camera RAW", io: "Read / Write", engine: "export2-wasm", summary: "Adobe Digital Negative Camera RAW (Bayer CFA demosaic, EXIF/GPS & RGB DNG write)", sampleId: "sample-dng" },
+  { format: "cr2", ext: ".cr2", category: "Photo & Camera RAW", io: "Read Only", engine: "macOS sips / WASM", summary: "Canon RAW v2 EXIF/GPS inspection, preview decode & RAW develop", sampleId: "sample-dng" },
+  { format: "nef", ext: ".nef", category: "Photo & Camera RAW", io: "Read Only", engine: "macOS sips / WASM", summary: "Nikon Electronic Format RAW EXIF/GPS inspection & RAW develop", sampleId: "sample-dng" },
+  { format: "arw", ext: ".arw", category: "Photo & Camera RAW", io: "Read Only", engine: "macOS sips / WASM", summary: "Sony Alpha RAW EXIF/GPS inspection & RAW develop", sampleId: "sample-dng" },
+
   // Raster & HDR (20)
   { format: "png", ext: ".png", category: "Raster & HDR", io: "Read / Write", engine: "export2-wasm", summary: "Lossless RGBA raster with alpha & shader ops", sampleId: "sample-png" },
   { format: "webp", ext: ".webp", category: "Raster & HDR", io: "Read / Write", engine: "export2-wasm", summary: "Modern web raster with Target-Size KB optimization", sampleId: "sample-png" },
@@ -176,6 +185,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Photo & Camera RAW",
   "Video & Streaming",
   "Subtitles & Lyrics",
   "Apple & macOS",

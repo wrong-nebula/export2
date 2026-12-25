@@ -906,6 +906,52 @@ const BUILTIN_RECIPES: SavedRecipePreset[] = [
       { id: "pack-og-jpg", label: "OG Card JPEG", format: "jpeg", suffix: "-og", width: 1200, quality: 86 },
     ],
   },
+  {
+    id: "preset-raw-avif-privacy",
+    name: "RAW → Web AVIF (Strip GPS)",
+    description: "Auto-orient from EXIF, linear-light RAW develop, strip GPS while preserving camera rights, export AVIF + JXL.",
+    builtin: true,
+    targetFormat: "avif",
+    quality: 86,
+    ops: [
+      { op: "auto-orient" },
+      {
+        op: "raw-develop",
+        exposure_ev: 0.3,
+        temperature: 0.12,
+        tint: 0.0,
+        highlights: -0.2,
+        shadows: 0.25,
+        vibrance: 0.2,
+      },
+      { op: "strip-gps" },
+    ],
+    fanout: [
+      { id: "pack-jxl", label: "Archive JXL", format: "jxl", suffix: "-archive", quality: 92 },
+    ],
+  },
+  {
+    id: "preset-print-cmyk-pdf",
+    name: "300 DPI CMYK Print Prep PDF",
+    description: "FOGRA39/SWOP CMYK soft-proof, 300% TAC ink limit, 3mm bleed + crop marks -> /DeviceCMYK PDF + CMYK TIFF.",
+    builtin: true,
+    targetFormat: "pdf",
+    quality: 95,
+    ops: [
+      { op: "auto-orient" },
+      {
+        op: "print-prep",
+        dpi: 300,
+        bleed_mm: 3.0,
+        crop_marks: true,
+        cmyk_softproof: true,
+        ink_limit_pct: 300,
+      },
+    ],
+    fanout: [
+      { id: "pack-cmyk-tiff", label: "CMYK Press TIFF", format: "tiff", suffix: "-cmyk", quality: 100 },
+    ],
+  },
 ];
 
 const SAVED_RECIPES_KEY = "export2.savedRecipes";
@@ -2636,7 +2682,7 @@ export function App() {
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".png,.jpg,.jpeg,.webp,.gif,.apng,.bmp,.qoi,.ppm,.pam,.hdr,.exr,.pcx,.fits,.fit,.fts,.ff,.pgm,.pbm,.xbm,.xpm,.sgi,.ras,.cur,.heic,.heif,.jp2,.dds,.ktx2,.tif,.tiff,.tga,.ico,.icns,.psd,.svg,.ai,.json,.lottie,.wav,.aiff,.aif,.au,.snd,.caf,.flac,.mid,.midi,.m4a,.ase,.gpl,.aco,.cube,.glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pcd,.ttf,.otf,.woff"
+          accept=".png,.jpg,.jpeg,.webp,.avif,.jxl,.dng,.cr2,.nef,.arw,.gif,.apng,.bmp,.qoi,.ppm,.pam,.hdr,.exr,.pcx,.fits,.fit,.fts,.ff,.pgm,.pbm,.xbm,.xpm,.sgi,.ras,.cur,.heic,.heif,.jp2,.dds,.ktx2,.tif,.tiff,.tga,.ico,.icns,.psd,.svg,.ai,.json,.lottie,.wav,.aiff,.aif,.au,.snd,.caf,.flac,.mid,.midi,.m4a,.mp3,.ogg,.opus,.mp4,.mov,.mkv,.webm,.avi,.m4v,.3gp,.flv,.ts,.ogv,.y4m,.mjpeg,.m3u8,.srt,.vtt,.ass,.ssa,.sbv,.sub,.lrc,.ttml,.scc,.ase,.gpl,.aco,.cube,.glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pcd,.ttf,.otf,.woff"
           style={{ display: "none" }}
           onChange={(e) => {
             if (e.target.files) {

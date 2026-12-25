@@ -150,7 +150,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (59 tests across 17 suites) and 6 concurrent stateful Tear MBT suites
+# Property-based (62 tests across 17 suites) and 6 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear

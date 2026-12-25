@@ -542,8 +542,43 @@ pub fn process_bytes_with_options(
                     pre_log.push("auto-orient (already upright)".to_owned());
                 }
             }
-            let (encoded, mut rlog) =
+            let (mut encoded, mut rlog) =
                 raster::process_rgba(&mut img, source_format, output_format, ops, quality)?;
+            // Non-destructive StripGps: preserve safe non-location camera EXIF/copyright while dropping GPS.
+            let wants_strip_gps = ops.iter().any(|op| matches!(op, Operation::StripGps))
+                && !ops.iter().any(|op| matches!(op, Operation::StripMetadata));
+            if wants_strip_gps {
+                let (artist_ov, copy_ov) = ops
+                    .iter()
+                    .rev()
+                    .find_map(|op| match op {
+                        Operation::CopyrightTag { artist, copyright } => {
+                            Some((artist.as_deref(), copyright.as_deref()))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or((None, None));
+                let auto_oriented = ops.iter().any(|op| matches!(op, Operation::AutoOrient));
+                if output_format == Format::Dng {
+                    let src_p = before.photo.as_ref();
+                    encoded = photo::encode_dng_with_meta(
+                        &img,
+                        src_p.and_then(|p| p.make.as_deref()),
+                        src_p.and_then(|p| p.model.as_deref()),
+                        artist_ov.or_else(|| src_p.and_then(|p| p.artist.as_deref())),
+                        copy_ov.or_else(|| src_p.and_then(|p| p.copyright.as_deref())),
+                    );
+                } else if matches!(output_format, Format::Jpeg | Format::Png) {
+                    encoded = photo::preserve_safe_photo_metadata(
+                        output_format,
+                        encoded,
+                        before.photo.as_ref(),
+                        artist_ov,
+                        copy_ov,
+                        auto_oriented,
+                    );
+                }
+            }
             pre_log.append(&mut rlog);
             post_raster = Some(img);
             (encoded, pre_log)

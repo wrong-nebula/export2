@@ -681,7 +681,10 @@ pub(crate) fn encode_rgba_with_ops(
         encode_rgba(img, target_format, quality)?
     };
 
-    if let Some((artist, copyright)) = copyright_tag
+    let has_strip_gps_only = ops.iter().any(|o| matches!(o, Operation::StripGps))
+        && !ops.iter().any(|o| matches!(o, Operation::StripMetadata));
+    if !has_strip_gps_only
+        && let Some((artist, copyright)) = copyright_tag
         && matches!(target_format, Format::Jpeg | Format::Png)
     {
         out = crate::engines::photo::inject_copyright_metadata(
