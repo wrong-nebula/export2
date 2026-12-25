@@ -42,6 +42,8 @@ pub enum MediaKind {
     Localization,
     /// Geospatial vector datasets, GPS tracks, and cartographic formats (`GeoJSON`, `GeoJSONSeq`, KML, KMZ, GPX, `TopoJSON`, WKT, Polyline, Shapefile).
     Geo,
+    /// Scientific, bioinformatics, genomics, and molecular structure formats (`FASTA`, `FASTQ`, `GenBank`, `GFF3`, `BED`, `BioVCF`, `PDB`, `mmCIF`, `SDF/MOL`).
+    Bio,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -350,10 +352,29 @@ pub enum Format {
     Polyline,
     /// ESRI Binary Shapefile geometry (`.shp`).
     Shp,
+    /// FASTA DNA, RNA, or protein sequence records (`.fasta`, `.fa`, `.fna`, `.faa`).
+    Fasta,
+    /// FASTQ sequencing reads with Phred+33 quality scores (`.fastq`, `.fq`).
+    Fastq,
+    /// NCBI `GenBank` annotated sequence flatfile (`.gb`, `.gbk`, `.genbank`).
+    Genbank,
+    /// Generic Feature Format v3 / GTF genomic annotations (`.gff3`, `.gff`, `.gtf`).
+    Gff3,
+    /// UCSC Browser Extensible Data genomic intervals (`.bed`).
+    Bed,
+    /// Variant Call Format 4.2 genomic variant records (`.bio.vcf`, `.gvcf`, or sniffed `.vcf`).
+    #[serde(rename = "biovcf")]
+    BioVcf,
+    /// Protein Data Bank 3D atomic coordinates (`.pdb`, `.ent`).
+    Pdb,
+    /// Macromolecular Crystallographic Information File (`.cif`, `.mmcif`).
+    Mmcif,
+    /// MDL V2000/V3000 Molecular Structure-Data File (`.sdf`, `.mol`).
+    Sdf,
 }
 
 impl Format {
-    /// Returns a slice of all 148 core media formats supported by `export2-core`.
+    /// Returns a slice of all 157 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -378,7 +399,8 @@ impl Format {
             Self::Yaml, Self::Toml, Self::XmlData, Self::Sql, Self::Xcstrings, Self::AppleStrings,
             Self::AndroidXml, Self::Arb, Self::Po, Self::Xliff, Self::Properties, Self::Ini,
             Self::Dotenv, Self::Ics, Self::Vcf, Self::GeojsonSeq, Self::Kml, Self::Kmz, Self::Gpx,
-            Self::Topojson, Self::Wkt, Self::Polyline, Self::Shp,
+            Self::Topojson, Self::Wkt, Self::Polyline, Self::Shp, Self::Fasta, Self::Fastq,
+            Self::Genbank, Self::Gff3, Self::Bed, Self::BioVcf, Self::Pdb, Self::Mmcif, Self::Sdf,
         ]
     }
 }
@@ -759,6 +781,64 @@ const GEO_EXPORT_TARGETS: &[Format] = &[
     Format::DataUri,
 ];
 
+const BIO_SEQ_EXPORT_TARGETS: &[Format] = &[
+    Format::Fasta,
+    Format::Fastq,
+    Format::Genbank,
+    Format::Gff3,
+    Format::Bed,
+    Format::BioVcf,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Html,
+    Format::Markdown,
+    Format::Pdf,
+    Format::Csv,
+    Format::Tsv,
+    Format::Xlsx,
+    Format::JsonData,
+    Format::Jsonl,
+    Format::Yaml,
+    Format::Toml,
+    Format::XmlData,
+    Format::Sql,
+    Format::Ascii,
+    Format::Plist,
+    Format::DataUri,
+];
+
+const BIO_MOL_EXPORT_TARGETS: &[Format] = &[
+    Format::Pdb,
+    Format::Mmcif,
+    Format::Sdf,
+    Format::Fasta,
+    Format::Obj,
+    Format::Stl,
+    Format::Ply,
+    Format::Xyz,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Html,
+    Format::Markdown,
+    Format::Pdf,
+    Format::Csv,
+    Format::Tsv,
+    Format::Xlsx,
+    Format::JsonData,
+    Format::Jsonl,
+    Format::Yaml,
+    Format::Toml,
+    Format::XmlData,
+    Format::Sql,
+    Format::Ascii,
+    Format::Plist,
+    Format::DataUri,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -911,6 +991,15 @@ impl Format {
             Self::Wkt => "wkt",
             Self::Polyline => "polyline",
             Self::Shp => "shp",
+            Self::Fasta => "fasta",
+            Self::Fastq => "fastq",
+            Self::Genbank => "gbk",
+            Self::Gff3 => "gff3",
+            Self::Bed => "bed",
+            Self::BioVcf => "bio.vcf",
+            Self::Pdb => "pdb",
+            Self::Mmcif => "cif",
+            Self::Sdf => "sdf",
         }
     }
 
@@ -1057,6 +1146,15 @@ impl Format {
             | Self::Wkt
             | Self::Polyline
             | Self::Shp => MediaKind::Geo,
+            Self::Fasta
+            | Self::Fastq
+            | Self::Genbank
+            | Self::Gff3
+            | Self::Bed
+            | Self::BioVcf
+            | Self::Pdb
+            | Self::Mmcif
+            | Self::Sdf => MediaKind::Bio,
         }
     }
 
@@ -1106,6 +1204,18 @@ impl Format {
     #[must_use]
     pub const fn is_geo(self) -> bool {
         matches!(self.kind(), MediaKind::Geo)
+    }
+
+    /// Returns `true` when this format is a scientific, bioinformatics, genomics, or molecular structure format.
+    #[must_use]
+    pub const fn is_bio(self) -> bool {
+        matches!(self.kind(), MediaKind::Bio)
+    }
+
+    /// Returns `true` when this format is a 3D molecular coordinate format (`PDB`, `mmCIF`, `SDF/MOL`).
+    #[must_use]
+    pub const fn is_bio_molecule(self) -> bool {
+        matches!(self, Self::Pdb | Self::Mmcif | Self::Sdf)
     }
 
     /// Returns MIME type used for data-URI previews and browser rendering.
@@ -1187,7 +1297,16 @@ impl Format {
             | Self::Ini
             | Self::Dotenv
             | Self::Wkt
-            | Self::Polyline => "text/plain",
+            | Self::Polyline
+            | Self::Fasta
+            | Self::Fastq
+            | Self::Genbank
+            | Self::Gff3
+            | Self::Bed
+            | Self::BioVcf => "text/plain",
+            Self::Pdb => "chemical/x-pdb",
+            Self::Mmcif => "chemical/x-mmcif",
+            Self::Sdf => "chemical/x-mdl-sdfile",
             Self::Stl => "model/stl",
             Self::Usdz => "model/vnd.usdz+zip",
             Self::Ase | Self::Aco | Self::Shp => "application/octet-stream",
@@ -1437,6 +1556,13 @@ impl Format {
             | Self::Dotenv
             | Self::Ics
             | Self::Vcf => LOCALIZATION_EXPORT_TARGETS,
+            Self::Fasta
+            | Self::Fastq
+            | Self::Genbank
+            | Self::Gff3
+            | Self::Bed
+            | Self::BioVcf => BIO_SEQ_EXPORT_TARGETS,
+            Self::Pdb | Self::Mmcif | Self::Sdf => BIO_MOL_EXPORT_TARGETS,
         }
     }
 
@@ -1472,7 +1598,22 @@ impl Format {
                     "ini" | "cfg" => return Ok(Self::Ini),
                     "env" => return Ok(Self::Dotenv),
                     "ics" => return Ok(Self::Ics),
-                    "vcf" | "vcard" => return Ok(Self::Vcf),
+                    "vcard" => return Ok(Self::Vcf),
+                    "vcf" => {
+                        if looks_like_bio_vcf_bytes(bytes) {
+                            return Ok(Self::BioVcf);
+                        }
+                        return Ok(Self::Vcf);
+                    }
+                    "gvcf" | "biovcf" => return Ok(Self::BioVcf),
+                    "fasta" | "fa" | "fna" | "faa" => return Ok(Self::Fasta),
+                    "fastq" | "fq" => return Ok(Self::Fastq),
+                    "gb" | "gbk" | "genbank" => return Ok(Self::Genbank),
+                    "gff" | "gff3" | "gtf" => return Ok(Self::Gff3),
+                    "bed" => return Ok(Self::Bed),
+                    "pdb" | "ent" => return Ok(Self::Pdb),
+                    "cif" | "mmcif" => return Ok(Self::Mmcif),
+                    "sdf" | "mol" => return Ok(Self::Sdf),
                     "geojson" => return Ok(Self::Geojson),
                     "geojsonl" | "geojsons" => return Ok(Self::GeojsonSeq),
                     "kml" => return Ok(Self::Kml),
@@ -1830,6 +1971,34 @@ impl Format {
         if trimmed.starts_with("BEGIN:VCARD") {
             return Some(Self::Vcf);
         }
+        if looks_like_bio_vcf(trimmed) {
+            return Some(Self::BioVcf);
+        }
+        if trimmed.starts_with("##gff-version") {
+            return Some(Self::Gff3);
+        }
+        if trimmed.starts_with("LOCUS ") && (trimmed.contains("ORIGIN") || trimmed.contains("FEATURES")) {
+            return Some(Self::Genbank);
+        }
+        if trimmed.starts_with("data_") && trimmed.contains("_atom_site.") {
+            return Some(Self::Mmcif);
+        }
+        if trimmed.starts_with("HEADER    ")
+            || trimmed.lines().take(24).any(|l| {
+                (l.starts_with("ATOM  ") || l.starts_with("HETATM")) && l.len() >= 54
+            })
+        {
+            return Some(Self::Pdb);
+        }
+        if trimmed.contains("V2000") || trimmed.contains("V3000") || trimmed.contains("\nM  END") {
+            return Some(Self::Sdf);
+        }
+        if looks_like_fastq(trimmed) {
+            return Some(Self::Fastq);
+        }
+        if looks_like_fasta(trimmed) {
+            return Some(Self::Fasta);
+        }
         if trimmed.starts_with("{\\rtf") {
             return Some(Self::Rtf);
         }
@@ -2053,6 +2222,49 @@ impl Format {
         }
         None
     }
+}
+
+fn looks_like_bio_vcf_bytes(bytes: &[u8]) -> bool {
+    let prefix = std::str::from_utf8(&bytes[..bytes.len().min(4096)]).unwrap_or_default();
+    let trimmed = prefix.trim_start_matches('\u{feff}').trim_start();
+    looks_like_bio_vcf(trimmed)
+}
+
+fn looks_like_bio_vcf(s: &str) -> bool {
+    s.starts_with("##fileformat=VCF")
+        || s.lines().take(32).any(|l| l.starts_with("#CHROM\tPOS"))
+}
+
+fn looks_like_fasta(s: &str) -> bool {
+    let mut lines = s.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(h) = lines.next() else {
+        return false;
+    };
+    if !h.starts_with('>') || h.len() < 2 {
+        return false;
+    }
+    let Some(seq) = lines.next() else {
+        return false;
+    };
+    seq.len() >= 4
+        && seq
+            .bytes()
+            .all(|b| b.is_ascii_alphabetic() || matches!(b, b'-' | b'*' | b'.'))
+}
+
+fn looks_like_fastq(s: &str) -> bool {
+    let mut lines = s.lines().map(str::trim_end);
+    let (Some(h), Some(seq), Some(plus), Some(qual)) =
+        (lines.next(), lines.next(), lines.next(), lines.next())
+    else {
+        return false;
+    };
+    h.starts_with('@')
+        && h.len() >= 2
+        && !seq.is_empty()
+        && plus.starts_with('+')
+        && qual.len() == seq.len()
+        && seq.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
 }
 
 fn looks_like_wkt(s: &str) -> bool {
@@ -2360,6 +2572,15 @@ impl fmt::Display for Format {
             Self::Wkt => "wkt",
             Self::Polyline => "polyline",
             Self::Shp => "shp",
+            Self::Fasta => "fasta",
+            Self::Fastq => "fastq",
+            Self::Genbank => "genbank",
+            Self::Gff3 => "gff3",
+            Self::Bed => "bed",
+            Self::BioVcf => "biovcf",
+            Self::Pdb => "pdb",
+            Self::Mmcif => "mmcif",
+            Self::Sdf => "sdf",
         })
     }
 }
@@ -2523,6 +2744,15 @@ impl FromStr for Format {
             "wkt" | "ewkt" => Ok(Self::Wkt),
             "polyline" | "poly" => Ok(Self::Polyline),
             "shp" | "shapefile" => Ok(Self::Shp),
+            "fasta" | "fa" | "fna" | "faa" => Ok(Self::Fasta),
+            "fastq" | "fq" => Ok(Self::Fastq),
+            "genbank" | "gb" | "gbk" => Ok(Self::Genbank),
+            "gff3" | "gff" | "gtf" => Ok(Self::Gff3),
+            "bed" => Ok(Self::Bed),
+            "biovcf" | "gvcf" | "bio.vcf" => Ok(Self::BioVcf),
+            "pdb" | "ent" => Ok(Self::Pdb),
+            "mmcif" | "cif" => Ok(Self::Mmcif),
+            "sdf" | "mol" => Ok(Self::Sdf),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

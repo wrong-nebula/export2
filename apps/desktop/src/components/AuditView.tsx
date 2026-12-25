@@ -37,6 +37,9 @@ export function AuditView({
   const [maxVertices, setMaxVertices] = useState<string>("");
   const [maxCoordDecimals, setMaxCoordDecimals] = useState<string>("");
   const [forbidInvalidCoords, setForbidInvalidCoords] = useState<boolean>(true);
+  const [minBioQuality, setMinBioQuality] = useState<string>("");
+  const [maxAmbiguousPct, setMaxAmbiguousPct] = useState<string>("");
+  const [forbidWaterHetatm, setForbidWaterHetatm] = useState<boolean>(true);
 
   const [busy, setBusy] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -66,6 +69,9 @@ export function AuditView({
       max_vertices: Number(maxVertices) > 0 ? Number(maxVertices) : null,
       forbid_invalid_coords: forbidInvalidCoords,
       max_coord_decimals: Number(maxCoordDecimals) > 0 ? Number(maxCoordDecimals) : null,
+      min_bio_quality: Number(minBioQuality) > 0 ? Number(minBioQuality) : null,
+      max_ambiguous_pct: Number(maxAmbiguousPct) > 0 ? Number(maxAmbiguousPct) : null,
+      forbid_water_hetatm: forbidWaterHetatm,
     }),
     [
       maxKb,
@@ -84,6 +90,9 @@ export function AuditView({
       maxVertices,
       forbidInvalidCoords,
       maxCoordDecimals,
+      minBioQuality,
+      maxAmbiguousPct,
+      forbidWaterHetatm,
     ],
   );
 
@@ -280,6 +289,26 @@ export function AuditView({
               onChange={(e) => setMaxCoordDecimals(e.target.value)}
             />
           </label>
+          <label className="op-mini-field">
+            <span>Min Bio Quality</span>
+            <Input
+              type="number"
+              numeric
+              value={minBioQuality}
+              placeholder="e.g. 20"
+              onChange={(e) => setMinBioQuality(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Ambiguous %</span>
+            <Input
+              type="number"
+              numeric
+              value={maxAmbiguousPct}
+              placeholder="e.g. 5"
+              onChange={(e) => setMaxAmbiguousPct(e.target.value)}
+            />
+          </label>
         </div>
 
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap", paddingTop: 2 }}>
@@ -346,6 +375,14 @@ export function AuditView({
               onChange={(e) => setForbidInvalidCoords(e.target.checked)}
             />
             Forbid invalid WGS84 coords / open rings
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidWaterHetatm}
+              onChange={(e) => setForbidWaterHetatm(e.target.checked)}
+            />
+            Forbid PDB solvent water (HOH) / HETATM
           </label>
         </div>
       </div>

@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    audio, codegen, data, document, font, formats_ext, geo, glb, localization, lottie, mesh_pro,
-    palette, photo, psd, raster, subtitle, svg, video,
+    audio, bio, codegen, data, document, font, formats_ext, geo, glb, localization, lottie,
+    mesh_pro, palette, photo, psd, raster, subtitle, svg, video,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -208,6 +208,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Wkt
         | Format::Polyline
         | Format::Shp => geo::inspect(format, bytes),
+        Format::Fasta
+        | Format::Fastq
+        | Format::Genbank
+        | Format::Gff3
+        | Format::Bed
+        | Format::BioVcf
+        | Format::Pdb
+        | Format::Mmcif
+        | Format::Sdf => bio::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -490,6 +499,7 @@ pub fn process_bytes_with_options(
     ) && output_format != source_format
         && !(source_format.is_localization() && matches!(output_format, Format::Plist | Format::DataUri))
         && !(source_format.is_geo() && matches!(output_format, Format::Plist | Format::DataUri))
+        && !(source_format.is_bio() && matches!(output_format, Format::Plist | Format::DataUri))
     {
         let (out_bytes, op_desc) = match output_format {
             Format::Plist => (
@@ -661,6 +671,15 @@ pub fn process_bytes_with_options(
         | Format::Wkt
         | Format::Polyline
         | Format::Shp => geo::process(source_format, bytes, output_format, ops, quality)?,
+        Format::Fasta
+        | Format::Fastq
+        | Format::Genbank
+        | Format::Gff3
+        | Format::Bed
+        | Format::BioVcf
+        | Format::Pdb
+        | Format::Mmcif
+        | Format::Sdf => bio::process(source_format, bytes, output_format, ops, quality)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

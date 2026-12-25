@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Scientific & Bio"
     | "Geospatial & GIS"
     | "Localization & Config"
     | "Data & Spreadsheets"
@@ -38,6 +39,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Scientific, Bioinformatics, Genomics & Molecular Structure (9)
+  { format: "fasta", ext: ".fasta", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "FASTA DNA/RNA/protein sequences: IUPAC revcomp, transcribe, NCBI translate, GC% SVG profile & CSV/XLSX bridge", sampleId: "sample-fasta" },
+  { format: "fastq", ext: ".fastq", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "FASTQ sequencing reads with Phred+33 quality scores, 5'/3' Q-trimming, quality filter & Q20/Q30 chart", sampleId: "sample-fastq" },
+  { format: "genbank", ext: ".gbk", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "NCBI GenBank annotated flatfile (LOCUS, FEATURES, ORIGIN) <-> FASTA, GFF3, BED & tabular reports", sampleId: "sample-fasta" },
+  { format: "gff3", ext: ".gff3", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "Generic Feature Format v3 / GTF genomic annotations with strand track SVG browser & BED conversion", sampleId: "sample-fasta" },
+  { format: "bed", ext: ".bed", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "UCSC BED 0-based half-open genomic intervals <-> 1-based GFF3, BioVCF, CSV & XLSX tables", sampleId: "sample-fasta" },
+  { format: "biovcf", ext: ".bio.vcf", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "Variant Call Format 4.2 SNP/INDEL records (auto-sniffed .vcf) with QUAL filtering & lollipop SVG plot", sampleId: "sample-fasta" },
+  { format: "pdb", ext: ".pdb", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "Protein Data Bank 3D atomic coordinates: CPK 3D SVG, HOH/HETATM strip, centering, FASTA & OBJ/STL mesh", sampleId: "sample-pdb" },
+  { format: "mmcif", ext: ".cif", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "Macromolecular Crystallographic Information File (_atom_site loops) <-> PDB, SDF, FASTA & 3D meshes", sampleId: "sample-pdb" },
+  { format: "sdf", ext: ".sdf", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "MDL V2000/V3000 Molecular Structure-Data File (atoms, bond orders, <TAG> props) <-> PDB/mmCIF/OBJ/STL", sampleId: "sample-pdb" },
+
   // Geospatial, GIS, GPS Tracks & Cartography (9)
   { format: "geojson", ext: ".geojson", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "RFC 7946 GeoJSON full read/write, RDP simplify, bbox clip, rewind, Mercator SVG/PNG map & CSV/XLSX bridge", sampleId: "sample-geojson" },
   { format: "geojsonl", ext: ".geojsonl", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "RFC 8142 Newline-Delimited GeoJSON feature stream for Tippecanoe, QGIS & streaming GIS", sampleId: "sample-geojson" },
@@ -230,6 +242,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Scientific & Bio",
   "Geospatial & GIS",
   "Localization & Config",
   "Data & Spreadsheets",

@@ -1206,6 +1206,66 @@ export function getSampleAssets(): SampleAsset[] {
           "</kml>\n",
       ),
     },
+    {
+      id: "sample-fasta",
+      label: "DNA FASTA",
+      name: "crispr-locus.fasta",
+      kindLabel: "FASTA · 3 sequences",
+      bytesBase64: utf8ToBase64(
+        ">egfp_cds Enhanced GFP synthetic coding exon\n" +
+          "ATGGTGAGCAAGGGCGAGGAGCTGTTCACCGGGGTGGTGCCCATCCTGGTCGAGCTGGAC\n" +
+          "GGCGACGTAAACGGCCACAAGTTCAGCGTGTCCGGCGAGGGCGAGGGCGATGCCACCTAC\n" +
+          ">crispr_gRNA_1 Cas9 target spacer locus\n" +
+          "GGAATCCCTTCTGCAGCACCTGGTTTTAGAGCTAGAAATAGCAAGTTAAAATAAGGCTAG\n" +
+          ">promoter_pCMV Minimal CMV promoter element\n" +
+          "TAGGCGTGTACGGTGGGAGGTCTATATAAGCAGAGCTGGTTTAGTGAACCGTCAGATCCG\n",
+      ),
+    },
+    {
+      id: "sample-fastq",
+      label: "Reads FASTQ",
+      name: "illumina-reads.fastq",
+      kindLabel: "FASTQ · Phred+33",
+      bytesBase64: utf8ToBase64(
+        "@READ_001 lane=1 tile=1101\n" +
+          "ATGGTGAGCAAGGGCGAGGAGCTGTTCACCGGGGTGGTGCCCATNNNN\n" +
+          "+\n" +
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIHHFFDD??55####\n" +
+          "@READ_002 lane=1 tile=1102\n" +
+          "GGAATCCCTTCTGCAGCACCTGGTTTTAGAGCTAGAAATAGCAAGTAA\n" +
+          "+\n" +
+          "##$$IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIHHFF##\n" +
+          "@READ_003 lane=1 tile=1103\n" +
+          "TAGGCGTGTACGGTGGGAGGTCTATATAAGCAGAGCTGGTTTAGTGAA\n" +
+          "+\n" +
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n",
+      ),
+    },
+    {
+      id: "sample-pdb",
+      label: "Protein PDB",
+      name: "mini-helix.pdb",
+      kindLabel: "PDB · 3D structure + HOH",
+      bytesBase64: utf8ToBase64(
+        "HEADER    SYNTHETIC ALPHA HELIX PEPTIDE           25-DEC-26   E2HL\n" +
+          "TITLE     MINI TRI-PEPTIDE ALA-GLY-CYS WITH SOLVENT WATER\n" +
+          "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 12.00           N\n" +
+          "ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00 11.50           C\n" +
+          "ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00 11.20           C\n" +
+          "ATOM      4  O   ALA A   1       1.251   2.390   0.000  1.00 13.10           O\n" +
+          "ATOM      5  CB  ALA A   1       1.986  -0.760  -1.215  1.00 14.00           C\n" +
+          "ATOM      6  N   GLY A   2       3.328   1.540   0.000  1.00 10.80           N\n" +
+          "ATOM      7  CA  GLY A   2       3.960   2.852   0.000  1.00 10.40           C\n" +
+          "ATOM      8  C   GLY A   2       5.475   2.760   0.000  1.00 10.20           C\n" +
+          "ATOM      9  O   GLY A   2       6.120   1.710   0.000  1.00 12.40           O\n" +
+          "ATOM     10  N   CYS A   3       6.040   3.960   0.000  1.00 11.00           N\n" +
+          "ATOM     11  CA  CYS A   3       7.492   4.060   0.000  1.00 11.30           C\n" +
+          "ATOM     12  CB  CYS A   3       8.020   5.490   0.250  1.00 13.80           C\n" +
+          "ATOM     13  SG  CYS A   3       9.810   5.620   0.410  1.00 15.20           S\n" +
+          "HETATM   14  O   HOH A 101       3.200  -2.400   1.650  1.00 28.00           O\n" +
+          "END\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

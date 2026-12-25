@@ -497,6 +497,21 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: format!("sub-wrap max_chars must be in 12..=200, got {max_chars}"),
                 });
             }
+            Operation::BioTranslate { frame } if *frame == 0 || *frame > 3 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("bio-translate frame must be 1, 2, or 3, got {frame}"),
+                });
+            }
+            Operation::BioTrimQuality { min_phred } if *min_phred > 93 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("bio-trim-quality min_phred must be in 0..=93, got {min_phred}"),
+                });
+            }
+            Operation::BioFilterQuality { min_qual } if !min_qual.is_finite() || *min_qual < 0.0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("bio-filter-quality min_qual must be finite and >= 0, got {min_qual}"),
+                });
+            }
             _ => {}
         }
     }
@@ -1622,6 +1637,47 @@ pub enum Operation {
         #[serde(default)]
         keep_keys: Option<Vec<String>>,
     },
+    /// Reverse-complement DNA/RNA sequences (IUPAC-aware) and reverse Phred quality strings in lockstep.
+    BioReverseComplement,
+    /// Transcribe DNA to RNA (`T -> U`) when `to_rna == true`, or reverse-transcribe RNA to DNA (`U -> T`).
+    BioTranscribe {
+        /// Transcribe to RNA when `true` (default), or reverse-transcribe to DNA when `false`.
+        #[serde(default = "default_true")]
+        to_rna: bool,
+    },
+    /// Translate nucleotide sequences to 1-letter amino acid protein sequences (NCBI Genetic Code 1).
+    BioTranslate {
+        /// Reading frame (`1`, `2`, or `3`, defaults to `1`).
+        #[serde(default = "default_bio_frame")]
+        frame: u8,
+    },
+    /// Trim low-quality Phred+33 bases from both 5' and 3' ends of `FASTQ` reads.
+    BioTrimQuality {
+        /// Minimum Phred quality score (`0..=93`, defaults to `20`).
+        #[serde(default = "default_bio_phred")]
+        min_phred: u8,
+    },
+    /// Filter sequences, reads, or genomic intervals by minimum and optional maximum length (bp/aa).
+    BioFilterLength {
+        /// Minimum length to retain (defaults to `1`).
+        #[serde(default = "default_doc_start")]
+        min_len: usize,
+        /// Optional maximum length to retain.
+        #[serde(default)]
+        max_len: Option<usize>,
+    },
+    /// Filter `FASTQ` reads by mean Phred score, or `BioVCF`/`GFF3`/`BED` records by quality/score threshold.
+    BioFilterQuality {
+        /// Minimum quality/score threshold (defaults to `20.0`).
+        #[serde(default = "default_bio_qual")]
+        min_qual: f64,
+    },
+    /// Strip water (`HOH`) and non-polymer `HETATM` ligands from `PDB`/`mmCIF` molecular structures.
+    BioStripHetatm,
+    /// Translate 3D molecular coordinates (`PDB`/`mmCIF`/`SDF`) so the centroid sits at `(0, 0, 0)` Angstroms.
+    BioCenterMolecule,
+    /// Strip descriptive headers, authors, comments, and `INFO` annotations from bio/molecular files.
+    BioStripMetadata,
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1684,6 +1740,18 @@ const fn default_geo_tolerance_m() -> f64 {
 
 const fn default_geo_decimals() -> u8 {
     6
+}
+
+const fn default_bio_frame() -> u8 {
+    1
+}
+
+const fn default_bio_phred() -> u8 {
+    20
+}
+
+const fn default_bio_qual() -> f64 {
+    20.0
 }
 
 fn default_hdr_mode() -> String {
@@ -1947,6 +2015,15 @@ impl Operation {
             Self::GeoRewind => "geo-rewind",
             Self::GeoFilter { .. } => "geo-filter",
             Self::GeoStripProperties { .. } => "geo-strip-properties",
+            Self::BioReverseComplement => "bio-reverse-complement",
+            Self::BioTranscribe { .. } => "bio-transcribe",
+            Self::BioTranslate { .. } => "bio-translate",
+            Self::BioTrimQuality { .. } => "bio-trim-quality",
+            Self::BioFilterLength { .. } => "bio-filter-length",
+            Self::BioFilterQuality { .. } => "bio-filter-quality",
+            Self::BioStripHetatm => "bio-strip-hetatm",
+            Self::BioCenterMolecule => "bio-center-molecule",
+            Self::BioStripMetadata => "bio-strip-metadata",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

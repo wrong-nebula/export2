@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -905,6 +905,69 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "geo-strip-properties", keep_keys: ["name"] }),
   },
   {
+    key: "bio-reverse-complement",
+    label: "Reverse Complement (IUPAC)",
+    desc: "Reverse-complement DNA/RNA sequences and reverse Phred quality strings",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-reverse-complement" }),
+  },
+  {
+    key: "bio-transcribe",
+    label: "Transcribe DNA <-> RNA",
+    desc: "Convert thymine (T) to uracil (U) or reverse-transcribe RNA to DNA",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-transcribe", to_rna: true }),
+  },
+  {
+    key: "bio-translate",
+    label: "Translate to Protein",
+    desc: "Translate nucleotide coding sequence into 1-letter amino acids (NCBI table 1)",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-translate", frame: 1 }),
+  },
+  {
+    key: "bio-trim-quality",
+    label: "Trim FASTQ Quality",
+    desc: "Trim low-quality Phred+33 bases from 5' and 3' read ends",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-trim-quality", min_phred: 20 }),
+  },
+  {
+    key: "bio-filter-length",
+    label: "Filter Bio Length",
+    desc: "Keep sequences, genomic intervals, or molecules within min/max bp or atoms",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-filter-length", min_len: 20, max_len: null }),
+  },
+  {
+    key: "bio-filter-quality",
+    label: "Filter Bio Quality",
+    desc: "Filter FASTQ reads by mean Phred or BioVCF/GFF3/BED by QUAL/score",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-filter-quality", min_qual: 20 }),
+  },
+  {
+    key: "bio-strip-hetatm",
+    label: "Strip Water / HETATM",
+    desc: "Remove solvent water (HOH) and non-polymer ligands from PDB/mmCIF structures",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-strip-hetatm" }),
+  },
+  {
+    key: "bio-center-molecule",
+    label: "Center 3D Molecule",
+    desc: "Translate atomic coordinates (PDB/mmCIF/SDF) so centroid sits at (0, 0, 0) A",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-center-molecule" }),
+  },
+  {
+    key: "bio-strip-metadata",
+    label: "Strip Bio Metadata",
+    desc: "Remove sequence descriptions, GenBank/PDB headers, and VCF INFO tags",
+    group: "Scientific & Bio",
+    create: () => ({ op: "bio-strip-metadata" }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1184,6 +1247,39 @@ const BUILTIN_RECIPES: SavedRecipePreset[] = [
       { id: "pack-svg", label: "Cartographic SVG", format: "svg", suffix: "-map", quality: 90 },
     ],
   },
+  {
+    id: "preset-bio-fastq-qc",
+    name: "FASTQ QC & FASTA Pack",
+    description: "Trim Phred < Q20 ends, filter mean Q >= 25 and length >= 25 bp, and fan out clean FASTA + QC SVG figure.",
+    builtin: true,
+    targetFormat: "fastq",
+    quality: 90,
+    ops: [
+      { op: "bio-trim-quality", min_phred: 20 },
+      { op: "bio-filter-quality", min_qual: 25 },
+      { op: "bio-filter-length", min_len: 25, max_len: null },
+    ],
+    fanout: [
+      { id: "pack-fasta", label: "Clean FASTA", format: "fasta", suffix: "-clean", quality: 90 },
+      { id: "pack-bio-svg", label: "QC Profile SVG", format: "svg", suffix: "-qc", quality: 90 },
+    ],
+  },
+  {
+    id: "preset-bio-pdb-clean",
+    name: "Protein Docking Prep (mmCIF + STL + SVG)",
+    description: "Strip solvent water (HOH) / HETATM ligands, center atomic centroid at (0,0,0), and fan out mmCIF + 3D STL + CPK SVG.",
+    builtin: true,
+    targetFormat: "mmcif",
+    quality: 90,
+    ops: [
+      { op: "bio-strip-hetatm" },
+      { op: "bio-center-molecule" },
+    ],
+    fanout: [
+      { id: "pack-pdb-stl", label: "3D Printable STL", format: "stl", suffix: "-3d", quality: 90 },
+      { id: "pack-pdb-svg", label: "CPK Diagram SVG", format: "svg", suffix: "-cpk", quality: 90 },
+    ],
+  },
 ];
 
 const SAVED_RECIPES_KEY = "export2.savedRecipes";
@@ -1227,6 +1323,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   data: ["data-mask-pii", "data-dedupe", "data-sort", "data-filter"],
   localization: ["loc-redact-secrets", "loc-fill-missing", "loc-normalize-placeholders", "loc-sort-keys"],
   geo: ["geo-simplify", "geo-round-precision", "geo-rewind", "geo-strip-properties"],
+  bio: ["bio-reverse-complement", "bio-trim-quality", "bio-strip-hetatm", "bio-center-molecule"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -2577,6 +2674,7 @@ export function App() {
       data: ["xlsx", "csv", "jsonl", "sql", "markdown"],
       localization: ["android-xml", "arb", "xcstrings", "xlsx", "env"],
       geo: ["svg", "kml", "gpx", "topojson", "geojson"],
+      bio: ["svg", "fasta", "mmcif", "stl", "xlsx"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -3974,6 +4072,72 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.bio && (
+                      <div className="dock-row">
+                        <span className="dock-label">Scientific &amp; Bio</span>
+                        <div className="pill-list">
+                          <Pill mono>
+                            {selected.inspection.bio.molecule_type} · {selected.inspection.bio.record_count}{" "}
+                            {selected.inspection.bio.record_count === 1 ? "record" : "records"}
+                          </Pill>
+                          {selected.inspection.bio.total_bp_or_aa > 0 && (
+                            <Pill mono>
+                              {selected.inspection.bio.total_bp_or_aa}{" "}
+                              {selected.inspection.bio.molecule_type === "protein" ? "aa" : "bp"}
+                            </Pill>
+                          )}
+                          {selected.inspection.bio.gc_content_pct != null && (
+                            <Pill mono>GC {selected.inspection.bio.gc_content_pct.toFixed(1)}%</Pill>
+                          )}
+                          {selected.inspection.bio.mean_phred_quality != null && (
+                            <Pill
+                              mono
+                              title="Click to trim low-quality Phred < Q20 ends"
+                              onClick={() => addOp({ op: "bio-trim-quality", min_phred: 20 })}
+                            >
+                              Mean Q{selected.inspection.bio.mean_phred_quality.toFixed(1)} · Trim Q20
+                            </Pill>
+                          )}
+                          {selected.inspection.bio.molecular_formula && (
+                            <Pill mono>
+                              {selected.inspection.bio.molecular_formula}
+                              {selected.inspection.bio.molecular_weight_da != null
+                                ? ` · ${selected.inspection.bio.molecular_weight_da.toFixed(1)} Da`
+                                : ""}
+                            </Pill>
+                          )}
+                          {selected.inspection.bio.atom_count > 0 && (
+                            <Pill mono>
+                              {selected.inspection.bio.atom_count} atoms · {selected.inspection.bio.bond_count} bonds
+                            </Pill>
+                          )}
+                          {selected.inspection.bio.has_water_or_hetatm && (
+                            <Pill
+                              title="Strip solvent water (HOH) and HETATM ligands"
+                              onClick={() => addOp({ op: "bio-strip-hetatm" })}
+                            >
+                              HOH/HETATM · Strip
+                            </Pill>
+                          )}
+                          {selected.inspection.bio.domain === "structure" ? (
+                            <Pill
+                              title="Center 3D molecular coordinates at (0, 0, 0) Angstroms"
+                              onClick={() => addOp({ op: "bio-center-molecule" })}
+                            >
+                              + Center 3D
+                            </Pill>
+                          ) : (
+                            <Pill
+                              title="Reverse-complement DNA/RNA sequences"
+                              onClick={() => addOp({ op: "bio-reverse-complement" })}
+                            >
+                              + RevComp
+                            </Pill>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -4051,7 +4215,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Scientific & Bio", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -7514,6 +7678,114 @@ function OperationEditor({
                   .filter(Boolean);
                 onChange({ ...op, keep_keys: keys.length > 0 ? keys : null });
               }}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "bio-transcribe" && (
+        <div className="op-row">
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={op.to_rna}
+              onChange={(e) => onChange({ ...op, to_rna: e.target.checked })}
+            />
+            Transcribe DNA -&gt; RNA (unchecked = RNA -&gt; DNA)
+          </label>
+        </div>
+      )}
+
+      {op.op === "bio-translate" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Reading Frame (1..3)</span>
+            <Input
+              type="number"
+              min={1}
+              max={3}
+              step={1}
+              numeric
+              value={op.frame}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  frame: Math.min(3, Math.max(1, Math.round(Number(e.target.value) || 1))),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "bio-trim-quality" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Min Phred Q (0..93)</span>
+            <Input
+              type="number"
+              min={0}
+              max={93}
+              step={1}
+              numeric
+              value={op.min_phred}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  min_phred: Math.min(93, Math.max(0, Math.round(Number(e.target.value) || 0))),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "bio-filter-length" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Min Length (bp/atoms)</span>
+            <Input
+              type="number"
+              min={1}
+              step={5}
+              numeric
+              value={op.min_len}
+              onChange={(e) =>
+                onChange({ ...op, min_len: Math.max(1, Math.round(Number(e.target.value) || 1)) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Length (optional)</span>
+            <Input
+              type="number"
+              min={1}
+              step={10}
+              numeric
+              value={op.max_len ?? ""}
+              placeholder="No max"
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                onChange({ ...op, max_len: n > 0 ? Math.round(n) : null });
+              }}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "bio-filter-quality" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Min Quality / QUAL</span>
+            <Input
+              type="number"
+              min={0}
+              step={5}
+              numeric
+              value={op.min_qual}
+              onChange={(e) =>
+                onChange({ ...op, min_qual: Math.max(0, Number(e.target.value) || 0) })
+              }
             />
           </label>
         </div>

@@ -562,6 +562,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         data: None,
         localization: None,
         geo: None,
+        bio: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1205,6 +1206,15 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::GeoRewind
             | Operation::GeoFilter { .. }
             | Operation::GeoStripProperties { .. }
+            | Operation::BioReverseComplement
+            | Operation::BioTranscribe { .. }
+            | Operation::BioTranslate { .. }
+            | Operation::BioTrimQuality { .. }
+            | Operation::BioFilterLength { .. }
+            | Operation::BioFilterQuality { .. }
+            | Operation::BioStripHetatm
+            | Operation::BioCenterMolecule
+            | Operation::BioStripMetadata
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

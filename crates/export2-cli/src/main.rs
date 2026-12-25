@@ -13,8 +13,8 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo, merge_localizations,
-    pack_atlas, probe_video_accel, process_bytes_with_options,
+    inspect_file, merge_bio, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo,
+    merge_localizations, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -138,6 +138,15 @@ enum Command {
         /// Maximum allowed coordinate fractional decimal places (RFC 7946 recommends `6`; auto-fixable via `--fix`).
         #[arg(long)]
         max_coord_decimals: Option<u8>,
+        /// Minimum mean Phred quality (`FASTQ`) or variant QUAL (`BioVCF`; auto-fixable via `--fix`).
+        #[arg(long)]
+        min_bio_quality: Option<u8>,
+        /// Maximum allowed ambiguous base (`N`/`X`) percentage (`0..=100`) in `FASTA`/`FASTQ`.
+        #[arg(long)]
+        max_ambiguous_pct: Option<u8>,
+        /// Flag `PDB`/`mmCIF` structures containing solvent water (`HOH`) or `HETATM` ligands (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_water_hetatm: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -425,6 +434,71 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Scientific, bioinformatics, genomics & molecular structure pipeline (`fasta`, `fastq`, `gbk`, `gff3`, `bed`, `biovcf`, `pdb`, `mmcif`, `sdf`, `obj`/`stl`, `svg`/`png`).
+    Bio(Box<BioArgs>),
+
+    /// Merge multiple scientific/bio files (`fasta`, `fastq`, `gbk`, `gff3`, `bed`, `biovcf`, `pdb`, `mmcif`, `sdf`) into one unified output.
+    BioMerge {
+        /// Ordered input scientific/bio files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination unified bio or molecular output path (`.fasta`, `.fastq`, `.gff3`, `.bed`, `.bio.vcf`, `.pdb`, `.cif`, `.sdf`, `.svg`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to bio operation switches")]
+struct BioArgs {
+    /// Input scientific/bio file (`fasta`, `fastq`, `gbk`, `gff3`, `bed`, `biovcf`, `pdb`, `mmcif`, `sdf`).
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format (`fasta`, `fastq`, `genbank`, `gff3`, `bed`, `biovcf`, `pdb`, `mmcif`, `sdf`, `obj`, `stl`, `svg`, `png`, `csv`, `xlsx`).
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Reverse-complement DNA/RNA sequences (IUPAC-aware) and reverse Phred quality strings.
+    #[arg(long)]
+    revcomp: bool,
+    /// Transcribe DNA to RNA (`T -> U`).
+    #[arg(long)]
+    to_rna: bool,
+    /// Reverse-transcribe RNA to DNA (`U -> T`).
+    #[arg(long)]
+    to_dna: bool,
+    /// Translate nucleotide sequences to 1-letter amino acids (reading frame `1`, `2`, or `3`).
+    #[arg(long)]
+    translate_frame: Option<u8>,
+    /// Trim low-quality Phred+33 bases from 5' and 3' ends of `FASTQ` reads.
+    #[arg(long)]
+    trim_phred: Option<u8>,
+    /// Keep only records with length/atoms >= `min_len`.
+    #[arg(long)]
+    min_len: Option<usize>,
+    /// Keep only records with length/atoms <= `max_len`.
+    #[arg(long)]
+    max_len: Option<usize>,
+    /// Keep only reads/variants/features with mean Phred or QUAL/score >= `min_qual`.
+    #[arg(long)]
+    min_qual: Option<f64>,
+    /// Strip water (`HOH`) and non-polymer `HETATM` ligands from `PDB`/`mmCIF` structures.
+    #[arg(long)]
+    strip_hetatm: bool,
+    /// Center 3D molecular coordinates (`PDB`/`mmCIF`/`SDF`) at `(0, 0, 0)` Angstroms.
+    #[arg(long)]
+    center: bool,
+    /// Strip descriptive headers, authors, comments, and `INFO` annotations.
+    #[arg(long)]
+    strip_metadata: bool,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1120,6 +1194,9 @@ fn main() -> Result<()> {
             max_vertices,
             forbid_invalid_coords,
             max_coord_decimals,
+            min_bio_quality,
+            max_ambiguous_pct,
+            forbid_water_hetatm,
             fix,
             json,
         } => cmd_check(
@@ -1141,6 +1218,9 @@ fn main() -> Result<()> {
                 max_vertices,
                 forbid_invalid_coords,
                 max_coord_decimals,
+                min_bio_quality,
+                max_ambiguous_pct,
+                forbid_water_hetatm,
             },
             fix,
             json,
@@ -1336,6 +1416,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_geo_merge(&inputs, &output, format),
+        Command::Bio(args) => cmd_bio(&args),
+        Command::BioMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_bio_merge(&inputs, &output, format),
     }
 }
 
@@ -1630,6 +1716,113 @@ fn cmd_geo(args: GeoArgs) -> Result<()> {
     } else {
         println!(
             "Export² geo: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_bio_merge(inputs: &[PathBuf], output: &Path, explicit_format: Option<Format>) -> Result<()> {
+    let mut buffers = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let b = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        buffers.push(b);
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = buffers
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let target = explicit_format
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Fasta);
+    let merged = merge_bio(&refs, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² bio-merge: {} files -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_bio(args: &BioArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.revcomp {
+        ops.push(Operation::BioReverseComplement);
+    }
+    if args.to_rna {
+        ops.push(Operation::BioTranscribe { to_rna: true });
+    } else if args.to_dna {
+        ops.push(Operation::BioTranscribe { to_rna: false });
+    }
+    if let Some(frame) = args.translate_frame {
+        ops.push(Operation::BioTranslate { frame });
+    }
+    if let Some(min_phred) = args.trim_phred {
+        ops.push(Operation::BioTrimQuality { min_phred });
+    }
+    if args.min_len.is_some() || args.max_len.is_some() {
+        ops.push(Operation::BioFilterLength {
+            min_len: args.min_len.unwrap_or(1),
+            max_len: args.max_len,
+        });
+    }
+    if let Some(min_qual) = args.min_qual {
+        ops.push(Operation::BioFilterQuality { min_qual });
+    }
+    if args.strip_hetatm {
+        ops.push(Operation::BioStripHetatm);
+    }
+    if args.center {
+        ops.push(Operation::BioCenterMolecule);
+    }
+    if args.strip_metadata {
+        ops.push(Operation::BioStripMetadata);
+    }
+    let target = args.format.or_else(|| {
+        args.output
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| e.parse::<Format>().ok())
+    });
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "bio_after": res.after.bio,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² bio: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),

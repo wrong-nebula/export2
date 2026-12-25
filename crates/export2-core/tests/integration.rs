@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 148);
+    assert_eq!(Format::all().len(), 157);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -2983,4 +2983,222 @@ fn wave12_geospatial_gis_gps_tracks_and_cartography() {
     let svg_str = String::from_utf8_lossy(&map_svg.bytes);
     assert!(svg_str.contains("id=\"scale-bar\""));
     assert!(svg_str.contains("id=\"elevation-profile\""));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "end-to-end Wave 13 scientific, bioinformatics, genomics, and molecular structure integration test"
+)]
+fn wave13_scientific_bio_genomics_and_molecular_structures() {
+    use export2_core::{AssetPolicy, check_bytes, compile_natural_language_recipe, explode_bytes};
+    use std::path::Path;
+
+    let fasta = b">egfp_cds Enhanced GFP exon\nATGGTGAGCAAGGGCGAGGAGCTGTTCACC\n>spacer_1 Cas9 target\nGGAATCCCTTCTGCAGCACCTGGTTTTAGA\n";
+    let fastq = b"@READ_1 lane=1\nATGGTGAGCAAGGGCGAGGAGCTGTTNNNN\n+\nIIIIIIIIIIIIIIIIIIIIIIIIII####\n@READ_2 lane=1\nGGAATCCCTTCTGCAGCACCTGGTTTTAGA\n+\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n";
+    let gbk = b"LOCUS       SYN_GENE              30 bp    DNA     linear   UNA 01-JAN-2026\nDEFINITION  Synthetic coding locus.\nFEATURES             Location/Qualifiers\n     CDS             1..30\n                     /gene=\"egfp\"\nORIGIN\n        1 atggtgagca agggcgagga gctgttcacc\n//\n";
+    let biovcf = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1042\trs12345\tA\tG\t65.0\tPASS\tDP=42\nchr1\t2099\trs67890\tCT\tC\t12.0\tLowQual\tDP=5\n";
+    let pdb = b"HEADER    MINI PEPTIDE\nATOM      1  N   ALA A   1       1.000   2.000   3.000  1.00 12.00           N\nATOM      2  CA  ALA A   1       2.458   2.000   3.000  1.00 11.50           C\nATOM      3  N   GLY A   2       3.900   2.000   3.000  1.00 10.80           N\nATOM      4  CA  GLY A   2       5.350   2.000   3.000  1.00 10.40           C\nATOM      5  N   CYS A   3       6.800   2.000   3.000  1.00 11.00           N\nATOM      6  SG  CYS A   3       8.200   3.200   3.000  1.00 15.20           S\nHETATM    7  O   HOH A 101      10.000   5.000   5.000  1.00 28.00           O\nEND\n";
+
+    // 1. Inspect FASTA and verify DNA GC% + sequence cross-conversions
+    let fa_info = inspect_bytes(fasta, Some(Path::new("gene.fasta"))).expect("inspect fasta");
+    assert_eq!(fa_info.format, Format::Fasta);
+    assert_eq!(fa_info.kind, export2_core::MediaKind::Bio);
+    let fa_bio = fa_info.bio.as_ref().expect("bio info");
+    assert_eq!(fa_bio.record_count, 2);
+    assert_eq!(fa_bio.total_bp_or_aa, 60);
+    assert_eq!(fa_bio.molecule_type, "dna");
+    assert!(fa_bio.gc_content_pct.expect("gc%") > 50.0);
+
+    for &target in &[
+        Format::Fasta,
+        Format::Fastq,
+        Format::Genbank,
+        Format::Gff3,
+        Format::Bed,
+        Format::BioVcf,
+        Format::Svg,
+        Format::Png,
+        Format::Csv,
+        Format::Xlsx,
+        Format::Html,
+        Format::Markdown,
+    ] {
+        let out = process_bytes(fasta, Some(Path::new("gene.fasta")), &[], Some(target), None)
+            .expect("fasta convert");
+        assert!(!out.bytes.is_empty(), "empty output for {target}");
+    }
+
+    // 2. IUPAC reverse-complement involution, DNA->RNA transcription, and NCBI Table 1 translation
+    let rc1 = process_bytes(
+        fasta,
+        Some(Path::new("gene.fasta")),
+        &[Operation::BioReverseComplement],
+        Some(Format::Fasta),
+        None,
+    )
+    .expect("revcomp 1");
+    let rc2 = process_bytes(
+        &rc1.bytes,
+        Some(Path::new("gene.fasta")),
+        &[Operation::BioReverseComplement],
+        Some(Format::Fasta),
+        None,
+    )
+    .expect("revcomp 2");
+    assert_eq!(
+        String::from_utf8_lossy(&rc2.bytes),
+        String::from_utf8_lossy(fasta)
+    );
+
+    let rna = process_bytes(
+        fasta,
+        Some(Path::new("gene.fasta")),
+        &[Operation::BioTranscribe { to_rna: true }],
+        Some(Format::Fasta),
+        None,
+    )
+    .expect("transcribe rna");
+    assert_eq!(rna.after.bio.as_ref().expect("rna bio").molecule_type, "rna");
+    assert!(String::from_utf8_lossy(&rna.bytes).contains("AUGGUG"));
+
+    let prot = process_bytes(
+        fasta,
+        Some(Path::new("gene.fasta")),
+        &[Operation::BioTranslate { frame: 1 }],
+        Some(Format::Fasta),
+        None,
+    )
+    .expect("translate protein");
+    assert!(String::from_utf8_lossy(&prot.bytes).contains("MVSKGEELFT"));
+    assert_eq!(
+        prot.after.bio.as_ref().expect("prot bio").molecule_type,
+        "protein"
+    );
+
+    // 3. FASTQ Phred+33 quality trimming, filtering & policy auto-fix
+    let fq_trimmed = process_bytes(
+        fastq,
+        Some(Path::new("reads.fastq")),
+        &[
+            Operation::BioTrimQuality { min_phred: 20 },
+            Operation::BioFilterQuality { min_qual: 25.0 },
+        ],
+        Some(Format::Fastq),
+        None,
+    )
+    .expect("trim + filter fastq");
+    let fq_bio = fq_trimmed.after.bio.as_ref().expect("fq bio");
+    assert_eq!(fq_bio.record_count, 1);
+    assert_eq!(fq_bio.total_bp_or_aa, 26);
+    assert!(fq_bio.mean_phred_quality.expect("q") >= 35.0);
+
+    let policy = AssetPolicy {
+        min_bio_quality: Some(25),
+        ..Default::default()
+    };
+    let checked_fq = check_bytes("reads.fastq", fastq, &policy, true).expect("check fastq");
+    assert!(checked_fq.fixed);
+    assert_eq!(checked_fq.violations.len(), 0);
+
+    // 4. GenBank FEATURES -> GFF3/BED & .vcf disambiguation (BioVCF vs vCard)
+    let gbk_gff = process_bytes(gbk, Some(Path::new("syn.gbk")), &[], Some(Format::Gff3), None)
+        .expect("gbk -> gff3");
+    assert!(String::from_utf8_lossy(&gbk_gff.bytes).contains("Name=egfp"));
+
+    let vcf_bio_info = inspect_bytes(biovcf, Some(Path::new("variants.vcf"))).expect("biovcf sniff");
+    assert_eq!(vcf_bio_info.format, Format::BioVcf);
+    assert_eq!(vcf_bio_info.bio.as_ref().expect("vcf bio").record_count, 2);
+
+    let vcard = b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada Lovelace\r\nEMAIL:ada@example.com\r\nEND:VCARD\r\n";
+    let vcard_info = inspect_bytes(vcard, Some(Path::new("contact.vcf"))).expect("vcard sniff");
+    assert_eq!(vcard_info.format, Format::Vcf);
+
+    // 5. PDB 3D structure: strip water/HETATM, center centroid to (0,0,0), mmCIF/SDF/FASTA/OBJ/STL/SVG
+    let pdb_info = inspect_bytes(pdb, Some(Path::new("mini.pdb"))).expect("inspect pdb");
+    let pdb_bio = pdb_info.bio.as_ref().expect("pdb bio");
+    assert_eq!(pdb_bio.atom_count, 7);
+    assert!(pdb_bio.has_water_or_hetatm);
+    assert!(pdb_bio.molecular_formula.is_some());
+
+    let pdb_policy = AssetPolicy {
+        forbid_water_hetatm: true,
+        ..Default::default()
+    };
+    let checked_pdb = check_bytes("mini.pdb", pdb, &pdb_policy, true).expect("check pdb");
+    assert!(checked_pdb.fixed);
+    assert_eq!(checked_pdb.violations.len(), 0);
+
+    let cleaned_mmcif = process_bytes(
+        pdb,
+        Some(Path::new("mini.pdb")),
+        &[Operation::BioStripHetatm, Operation::BioCenterMolecule],
+        Some(Format::Mmcif),
+        None,
+    )
+    .expect("pdb -> mmcif");
+    assert_eq!(cleaned_mmcif.after.bio.as_ref().expect("cif bio").atom_count, 6);
+    assert!(!cleaned_mmcif.after.bio.as_ref().expect("cif bio").has_water_or_hetatm);
+
+    let sdf = process_bytes(
+        &cleaned_mmcif.bytes,
+        Some(Path::new("mini.cif")),
+        &[],
+        Some(Format::Sdf),
+        None,
+    )
+    .expect("mmcif -> sdf");
+    assert!(String::from_utf8_lossy(&sdf.bytes).contains("V2000"));
+    assert_eq!(sdf.after.bio.as_ref().expect("sdf bio").atom_count, 6);
+
+    let pdb_fasta = process_bytes(pdb, Some(Path::new("mini.pdb")), &[], Some(Format::Fasta), None)
+        .expect("pdb -> fasta");
+    assert!(String::from_utf8_lossy(&pdb_fasta.bytes).contains("AGC"));
+
+    let pdb_obj = process_bytes(pdb, Some(Path::new("mini.pdb")), &[], Some(Format::Obj), None)
+        .expect("pdb -> obj");
+    assert!(String::from_utf8_lossy(&pdb_obj.bytes).contains("\nv "));
+
+    let pdb_stl = process_bytes(pdb, Some(Path::new("mini.pdb")), &[], Some(Format::Stl), None)
+        .expect("pdb -> stl");
+    assert!(pdb_stl.bytes.len() > 84);
+
+    let pdb_svg = process_bytes(pdb, Some(Path::new("mini.pdb")), &[], Some(Format::Svg), None)
+        .expect("pdb -> svg");
+    let pdb_svg_str = String::from_utf8_lossy(&pdb_svg.bytes);
+    assert!(pdb_svg_str.contains("id=\"bio-atoms\""));
+    assert!(pdb_svg_str.contains("id=\"bio-scale-bar\""));
+
+    // 6. merge_bio (sequences + structures) & explode_bio & NL compiler
+    let merged_fa = export2_core::merge_bio(
+        &[
+            (fasta, Some(Path::new("a.fasta"))),
+            (gbk, Some(Path::new("b.gbk"))),
+        ],
+        Format::Fasta,
+    )
+    .expect("merge_bio fasta");
+    let merged_fa_info = inspect_bytes(&merged_fa, Some(Path::new("m.fasta"))).expect("inspect merged fasta");
+    assert_eq!(merged_fa_info.bio.as_ref().expect("m bio").record_count, 3);
+
+    let merged_pdb = export2_core::merge_bio(
+        &[
+            (pdb, Some(Path::new("a.pdb"))),
+            (pdb, Some(Path::new("b.pdb"))),
+        ],
+        Format::Pdb,
+    )
+    .expect("merge_bio pdb");
+    let merged_pdb_info = inspect_bytes(&merged_pdb, Some(Path::new("m.pdb"))).expect("inspect merged pdb");
+    assert_eq!(merged_pdb_info.bio.as_ref().expect("mpdb").atom_count, 14);
+    assert!(merged_pdb_info.bio.as_ref().expect("mpdb").chains.len() >= 2);
+
+    let exploded = explode_bytes(fasta, Some(Path::new("gene.fasta"))).expect("explode fasta");
+    assert!(exploded.receipt.file_count >= 4); // 2 seqs + summary.json + overview.svg
+
+    let nl = compile_natural_language_recipe("reverse complement and translate dna to fasta");
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::Fasta));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::BioReverseComplement)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::BioTranslate { .. })));
 }

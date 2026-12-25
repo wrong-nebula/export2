@@ -45,6 +45,7 @@ interface Export2WasmExports extends WebAssembly.Exports {
   export2_data_merge(ptr: number, len: number): void;
   export2_loc_merge(ptr: number, len: number): void;
   export2_geo_merge(ptr: number, len: number): void;
+  export2_bio_merge(ptr: number, len: number): void;
 }
 
 type JsonFnName =
@@ -62,7 +63,8 @@ type JsonFnName =
   | "export2_doc_merge"
   | "export2_data_merge"
   | "export2_loc_merge"
-  | "export2_geo_merge";
+  | "export2_geo_merge"
+  | "export2_bio_merge";
 
 interface WorkerResponse {
   id: number;
@@ -581,4 +583,23 @@ export function wasmGeoMerge(params: {
   targetFormat?: Format;
 }): Promise<WasmGeoMergeResult> {
   return callWasmJson<WasmGeoMergeResult>("export2_geo_merge", params);
+}
+
+export interface WasmBioMergeResult {
+  format: Format;
+  outputBase64: string;
+  previewPngBase64: string | null;
+  byteSize: number;
+  inputCount: number;
+  recordCount: number;
+  totalBpOrAa: number;
+  atomCount: number;
+  molecularFormula: string | null;
+}
+
+export function wasmBioMerge(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<WasmBioMergeResult> {
+  return callWasmJson<WasmBioMergeResult>("export2_bio_merge", params);
 }

@@ -609,6 +609,37 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("strip properties") || lower.contains("drop properties") {
         ops.push(Operation::GeoStripProperties { keep_keys: None });
     }
+    // Scientific, bioinformatics & molecular operations
+    if lower.contains("reverse complement") || lower.contains("revcomp") {
+        ops.push(Operation::BioReverseComplement);
+    }
+    if lower.contains("transcribe") || lower.contains("to rna") {
+        ops.push(Operation::BioTranscribe {
+            to_rna: !lower.contains("to dna") && !lower.contains("reverse transcribe"),
+        });
+    }
+    if lower.contains("translate") && (lower.contains("protein") || lower.contains("amino") || lower.contains("fasta") || lower.contains("dna") || lower.contains("rna") || lower.contains("frame")) {
+        let frame = if lower.contains("frame 2") {
+            2
+        } else if lower.contains("frame 3") {
+            3
+        } else {
+            1
+        };
+        ops.push(Operation::BioTranslate { frame });
+    }
+    if lower.contains("trim quality") || lower.contains("phred") || lower.contains("trim low quality") {
+        let q = extract_number_with_prefix(&lower, "q")
+            .or_else(|| extract_number_with_prefix(&lower, "phred "))
+            .map_or(20u8, |n| (n as u8).min(60));
+        ops.push(Operation::BioTrimQuality { min_phred: q });
+    }
+    if lower.contains("strip water") || lower.contains("strip hetatm") || lower.contains("remove water") || lower.contains("remove ligand") {
+        ops.push(Operation::BioStripHetatm);
+    }
+    if lower.contains("center molecule") || lower.contains("center atoms") || lower.contains("center pdb") {
+        ops.push(Operation::BioCenterMolecule);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -831,6 +862,21 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("polyline", Format::Polyline),
         ("shapefile", Format::Shp),
         ("shp", Format::Shp),
+        ("fasta", Format::Fasta),
+        ("fastq", Format::Fastq),
+        ("genbank", Format::Genbank),
+        ("gbk", Format::Genbank),
+        ("gff3", Format::Gff3),
+        ("gff", Format::Gff3),
+        ("gtf", Format::Gff3),
+        ("bed", Format::Bed),
+        ("biovcf", Format::BioVcf),
+        ("gvcf", Format::BioVcf),
+        ("pdb", Format::Pdb),
+        ("mmcif", Format::Mmcif),
+        ("cif", Format::Mmcif),
+        ("sdf", Format::Sdf),
+        ("mol", Format::Sdf),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),
