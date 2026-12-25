@@ -196,6 +196,18 @@ function summarizeOp(op: Operation): string {
       return `rows ${op.offset}..${op.offset + op.limit}`;
     case "data-mask-pii":
       return "redact PII cells";
+    case "loc-sort-keys":
+      return op.descending ? "sort keys (desc)" : "sort keys (asc)";
+    case "loc-dedupe-keys":
+      return "unique catalog keys";
+    case "loc-filter":
+      return op.missing_only ? "missing only" : op.prefix || op.locale || "filter entries";
+    case "loc-fill-missing":
+      return op.fallback ? `fill (${op.fallback})` : "fill from source";
+    case "loc-normalize-placeholders":
+      return `placeholders -> ${op.style}`;
+    case "loc-redact-secrets":
+      return "redact config secrets";
     case "optimize":
       return "compact output";
   }

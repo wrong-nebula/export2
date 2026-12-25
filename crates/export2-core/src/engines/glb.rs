@@ -87,6 +87,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         photo: None,
         document: None,
         data: None,
+        localization: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -454,6 +455,12 @@ fn apply_3d_op(
         | Operation::DataDedupe { .. }
         | Operation::DataLimit { .. }
         | Operation::DataMaskPii { .. }
+        | Operation::LocSortKeys { .. }
+        | Operation::LocDedupeKeys
+        | Operation::LocFilter { .. }
+        | Operation::LocFillMissing { .. }
+        | Operation::LocNormalizePlaceholders { .. }
+        | Operation::LocRedactSecrets
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1119,6 +1126,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         photo: None,
         document: None,
         data: None,
+        localization: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1150,6 +1158,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         photo: None,
         document: None,
         data: None,
+        localization: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

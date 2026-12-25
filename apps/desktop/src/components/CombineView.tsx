@@ -11,6 +11,7 @@ import {
   combineAssembleApng,
   combineAssembleGif,
   combineContactSheet,
+  combineMergeLocales,
   combineMergePdf,
   combineMergeXlsx,
   combinePackAtlas,
@@ -28,7 +29,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -193,6 +194,7 @@ export function CombineView({
   const [gap, setGap] = useState(14);
   const [sheetBg, setSheetBg] = useState("#f5f4f0");
   const [sheetFmt, setSheetFmt] = useState<Format>("png");
+  const [locMergeFmt, setLocMergeFmt] = useState<"xcstrings" | "xliff" | "xlsx" | "csv">("xcstrings");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -267,6 +269,11 @@ export function CombineView({
     }
     if (mode === "merge-xlsx") {
       return withBytes.filter((a) => a.inspection.kind === "data");
+    }
+    if (mode === "merge-loc") {
+      return withBytes.filter(
+        (a) => a.inspection.kind === "localization" || a.inspection.kind === "data",
+      );
     }
     return withBytes;
   }, [assets, mode]);
@@ -343,12 +350,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-xlsx") {
+      if (effectiveMode === "merge-loc") {
+        const res = await combineMergeLocales({ items: activeItems, targetFormat: locMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.entryCount} entries · locales: ${res.locales.join(", ")} · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-xlsx") {
         const res = await combineMergeXlsx({ items: activeItems });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -446,6 +464,7 @@ export function CombineView({
     gap,
     sheetBg,
     sheetFmt,
+    locMergeFmt,
     animFmt,
     fps,
   ]);
@@ -506,6 +525,7 @@ export function CombineView({
             { value: "video", label: "Video Clip" },
             { value: "merge-pdf", label: "Merge PDF" },
             { value: "merge-xlsx", label: "Merge XLSX" },
+            { value: "merge-loc", label: "Merge Locales" },
           ]}
         />
       </div>
@@ -846,6 +866,43 @@ export function CombineView({
                   </div>
                 )}
 
+                {mode === "merge-loc" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>
+                        Output Format
+                      </span>
+                      <div className="mini-toggle" role="group" aria-label="Merge locales format">
+                        {(["xcstrings", "xliff", "xlsx", "csv"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={locMergeFmt === f ? "active" : ""}
+                            onClick={() => setLocMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Merges all selected localization, config, or translator spreadsheet files into one unified <code>.{locMergeFmt}</code> catalog.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 loc-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${locMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
                 {mode === "gif" && (
                   <>
                     <div className="combine-slider-row">
@@ -977,11 +1034,19 @@ export function CombineView({
                           ? "merged-document"
                           : mode === "merge-xlsx"
                             ? "merged-workbook"
-                            : mode === "video"
-                              ? videoFileName.replace(/\.[^.]+$/, "")
-                              : "animation",
+                            : mode === "merge-loc"
+                              ? "merged-catalog"
+                              : mode === "video"
+                                ? videoFileName.replace(/\.[^.]+$/, "")
+                                : "animation",
                     outFormat,
-                    outFormat === "pdf" || outFormat === "xlsx" ? null : previewUrl,
+                    outFormat === "pdf" ||
+                    outFormat === "xlsx" ||
+                    outFormat === "xcstrings" ||
+                    outFormat === "xliff" ||
+                    outFormat === "csv"
+                      ? null
+                      : previewUrl,
                     null,
                     rawBase64,
                   );

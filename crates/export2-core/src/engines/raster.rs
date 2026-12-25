@@ -560,6 +560,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         photo: None,
         document: None,
         data: None,
+        localization: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1191,6 +1192,12 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::DataDedupe { .. }
             | Operation::DataLimit { .. }
             | Operation::DataMaskPii { .. }
+            | Operation::LocSortKeys { .. }
+            | Operation::LocDedupeKeys
+            | Operation::LocFilter { .. }
+            | Operation::LocFillMissing { .. }
+            | Operation::LocNormalizePlaceholders { .. }
+            | Operation::LocRedactSecrets
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

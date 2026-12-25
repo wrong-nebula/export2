@@ -10,6 +10,7 @@ import {
   wasmDocMerge,
   wasmExplodeAsset,
   wasmInspect,
+  wasmLocMerge,
   wasmPackAtlas,
   wasmProcess,
 } from "./export2Wasm";
@@ -92,7 +93,7 @@ export interface PickedFolderResult {
 }
 
 const SUPPORTED_EXT_RX =
-  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
+  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|xcstrings|strings|arb|po|pot|xliff|xlf|properties|ini|cfg|env|ics|vcf|vcard|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
 
 const FORMAT_MIME: Record<Format, string> = {
   png: "image/png",
@@ -231,6 +232,17 @@ const FORMAT_MIME: Record<Format, string> = {
   toml: "application/toml",
   xmldata: "application/xml",
   sql: "application/sql",
+  xcstrings: "application/json",
+  strings: "text/plain",
+  "android-xml": "application/xml",
+  arb: "application/json",
+  po: "text/plain",
+  xliff: "application/xml",
+  properties: "text/plain",
+  ini: "text/plain",
+  env: "text/plain",
+  ics: "text/calendar",
+  vcf: "text/vcard",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -806,6 +818,25 @@ export async function previewPipeline(params: {
         "subjson",
         "markdown",
         "rtf",
+        "csv",
+        "tsv",
+        "jsondata",
+        "jsonl",
+        "yaml",
+        "toml",
+        "xmldata",
+        "sql",
+        "xcstrings",
+        "strings",
+        "android-xml",
+        "arb",
+        "po",
+        "xliff",
+        "properties",
+        "ini",
+        "env",
+        "ics",
+        "vcf",
       ]);
       const snippet = textFormats.has(w.outputFormat)
         ? new TextDecoder().decode(base64ToUint8Array(w.outputBase64)).slice(0, 1800)
@@ -1062,6 +1093,7 @@ export function triggerBrowserDownload(
     markdown: "md",
     jsondata: "json",
     xmldata: "xml",
+    "android-xml": "android.xml",
   };
   const ext =
     targetFormat === "yaml" || targetFormat === "json" || targetFormat === "zip"
@@ -1189,6 +1221,34 @@ export async function combineMergeXlsx(params: {
   };
 }
 
+export async function combineMergeLocales(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  entryCount: number;
+  locales: string[];
+  missingTranslations: number;
+}> {
+  const res = await wasmLocMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    entryCount: res.entryCount,
+    locales: res.locales,
+    missingTranslations: res.missingTranslations,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1261,6 +1321,7 @@ export function buildCliCommand(
     markdown: "md",
     jsondata: "json",
     xmldata: "xml",
+    "android-xml": "android.xml",
   };
   const ext = extMap[targetFormat] ?? targetFormat;
   const hasVideoOp = ops.some((o) => o.op.startsWith("video-"));
@@ -1268,10 +1329,13 @@ export function buildCliCommand(
     !hasVideoOp && ops.some((o) => o.op.startsWith("doc-"));
   const hasDataOp =
     !hasVideoOp && !hasDocOp && ops.some((o) => o.op.startsWith("data-"));
+  const hasLocOp =
+    !hasVideoOp && !hasDocOp && !hasDataOp && ops.some((o) => o.op.startsWith("loc-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
     !hasDataOp &&
+    !hasLocOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1286,12 +1350,43 @@ export function buildCliCommand(
       ? "doc"
       : hasDataOp
         ? "data"
-        : hasPhotoOp
-          ? "photo"
-          : "convert";
+        : hasLocOp
+          ? "loc"
+          : hasPhotoOp
+            ? "photo"
+            : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
+    if (hasLocOp) {
+      // Emit strictly flags accepted by `export2 loc` (crates/export2-cli/src/main.rs :: LocArgs)
+      switch (op.op) {
+        case "loc-sort-keys":
+          parts.push("--sort");
+          if (op.descending) parts.push("--desc");
+          break;
+        case "loc-dedupe-keys":
+          parts.push("--dedupe");
+          break;
+        case "loc-filter":
+          if (op.locale) parts.push(`--locale ${shellQuote(op.locale)}`);
+          if (op.missing_only) parts.push("--missing-only");
+          if (op.prefix) parts.push(`--prefix ${shellQuote(op.prefix)}`);
+          break;
+        case "loc-fill-missing":
+          parts.push(
+            op.fallback ? `--fill-missing ${shellQuote(op.fallback)}` : "--fill-missing",
+          );
+          break;
+        case "loc-normalize-placeholders":
+          parts.push(`--placeholders ${shellQuote(op.style)}`);
+          break;
+        case "loc-redact-secrets":
+          parts.push("--redact-secrets");
+          break;
+      }
+      continue;
+    }
     if (hasDataOp) {
       // Emit strictly flags accepted by `export2 data` (crates/export2-cli/src/main.rs :: DataArgs)
       switch (op.op) {
@@ -1881,6 +1976,16 @@ export function buildYamlRecipe(
         if (op.columns && op.columns.length > 0) {
           lines.push(`        columns: [${op.columns.map(yamlScalar).join(", ")}]`);
         }
+      } else if (op.op === "loc-sort-keys") {
+        lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "loc-filter") {
+        if (op.locale) lines.push(`        locale: ${yamlScalar(op.locale)}`);
+        lines.push(`        missing_only: ${op.missing_only}`);
+        if (op.prefix) lines.push(`        prefix: ${yamlScalar(op.prefix)}`);
+      } else if (op.op === "loc-fill-missing") {
+        if (op.fallback) lines.push(`        fallback: ${yamlScalar(op.fallback)}`);
+      } else if (op.op === "loc-normalize-placeholders") {
+        lines.push(`        style: ${yamlScalar(op.style)}`);
       }
     }
   }

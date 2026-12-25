@@ -84,6 +84,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         photo: None,
         document: None,
         data: None,
+        localization: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -461,6 +462,12 @@ fn apply_single_svg_op(
         | Operation::DataDedupe { .. }
         | Operation::DataLimit { .. }
         | Operation::DataMaskPii { .. }
+        | Operation::LocSortKeys { .. }
+        | Operation::LocDedupeKeys
+        | Operation::LocFilter { .. }
+        | Operation::LocFillMissing { .. }
+        | Operation::LocNormalizePlaceholders { .. }
+        | Operation::LocRedactSecrets
         | Operation::Exec { .. } => {}
     }
     Ok(())

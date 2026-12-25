@@ -7,6 +7,7 @@ pub(crate) mod document;
 pub(crate) mod font;
 pub(crate) mod formats_ext;
 pub(crate) mod glb;
+pub(crate) mod localization;
 pub(crate) mod lottie;
 pub(crate) mod mesh_pro;
 pub(crate) mod palette;

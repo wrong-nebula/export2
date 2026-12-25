@@ -31,6 +31,9 @@ export function AuditView({
   const [maxRows, setMaxRows] = useState<string>("");
   const [forbidAuthor, setForbidAuthor] = useState<boolean>(true);
   const [forbidPii, setForbidPii] = useState<boolean>(true);
+  const [forbidMissingLoc, setForbidMissingLoc] = useState<boolean>(true);
+  const [forbidPlaceholderErr, setForbidPlaceholderErr] = useState<boolean>(true);
+  const [forbidSecrets, setForbidSecrets] = useState<boolean>(true);
 
   const [busy, setBusy] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -54,8 +57,25 @@ export function AuditView({
       forbid_author_metadata: forbidAuthor,
       max_rows: Number(maxRows) > 0 ? Number(maxRows) : null,
       forbid_pii: forbidPii,
+      forbid_missing_translations: forbidMissingLoc,
+      forbid_placeholder_mismatches: forbidPlaceholderErr,
+      forbid_secrets: forbidSecrets,
     }),
-    [maxKb, maxWidth, maxHeight, forbidHidden, forbidAnim, maxTris, maxPages, maxRows, forbidAuthor, forbidPii],
+    [
+      maxKb,
+      maxWidth,
+      maxHeight,
+      forbidHidden,
+      forbidAnim,
+      maxTris,
+      maxPages,
+      maxRows,
+      forbidAuthor,
+      forbidPii,
+      forbidMissingLoc,
+      forbidPlaceholderErr,
+      forbidSecrets,
+    ],
   );
 
   useEffect(() => {
@@ -265,6 +285,30 @@ export function AuditView({
               onChange={(e) => setForbidPii(e.target.checked)}
             />
             Forbid unmasked data PII
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidSecrets}
+              onChange={(e) => setForbidSecrets(e.target.checked)}
+            />
+            Forbid unmasked config secrets
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidMissingLoc}
+              onChange={(e) => setForbidMissingLoc(e.target.checked)}
+            />
+            Forbid missing translations
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidPlaceholderErr}
+              onChange={(e) => setForbidPlaceholderErr(e.target.checked)}
+            />
+            Forbid placeholder mismatches
           </label>
         </div>
       </div>

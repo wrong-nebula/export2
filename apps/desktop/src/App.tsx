@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -810,6 +810,48 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "data-limit", offset: 0, limit: 25 }),
   },
   {
+    key: "loc-redact-secrets",
+    label: "Redact Config Secrets",
+    desc: "Scrub unmasked API keys, passwords, tokens, and DSN credentials with REDACTED",
+    group: "Localization",
+    create: () => ({ op: "loc-redact-secrets" }),
+  },
+  {
+    key: "loc-fill-missing",
+    label: "Fill Missing Translations",
+    desc: "Auto-fill empty target locale strings from source text (optional prefix)",
+    group: "Localization",
+    create: () => ({ op: "loc-fill-missing", fallback: null }),
+  },
+  {
+    key: "loc-normalize-placeholders",
+    label: "Normalize Placeholders",
+    desc: "Convert format placeholders across Apple (%@), Android/printf (%s), ICU ({0}), and Mustache ({{0}})",
+    group: "Localization",
+    create: () => ({ op: "loc-normalize-placeholders", style: "icu" }),
+  },
+  {
+    key: "loc-sort-keys",
+    label: "Sort Catalog Keys",
+    desc: "Deterministically sort localization or config keys alphabetically",
+    group: "Localization",
+    create: () => ({ op: "loc-sort-keys", descending: false }),
+  },
+  {
+    key: "loc-dedupe-keys",
+    label: "Deduplicate Catalog Keys",
+    desc: "Remove repeated keys in a localization or config file (keeping last entry)",
+    group: "Localization",
+    create: () => ({ op: "loc-dedupe-keys" }),
+  },
+  {
+    key: "loc-filter",
+    label: "Filter Catalog Entries",
+    desc: "Filter localization keys by locale, missing-only status, or key prefix",
+    group: "Localization",
+    create: () => ({ op: "loc-filter", locale: null, missing_only: true, prefix: null }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1054,6 +1096,24 @@ const BUILTIN_RECIPES: SavedRecipePreset[] = [
       { id: "pack-jsonl", label: "JSONL Feed", format: "jsonl", suffix: "-clean", quality: 90 },
     ],
   },
+  {
+    id: "preset-loc-ship-mobile",
+    name: "Ship Mobile Locales (iOS + Android + Flutter)",
+    description: "Sort keys, fill missing translations, normalize placeholders, and export Android XML + Flutter ARB + XLSX translator sheet.",
+    builtin: true,
+    targetFormat: "android-xml",
+    quality: 90,
+    ops: [
+      { op: "loc-dedupe-keys" },
+      { op: "loc-fill-missing", fallback: null },
+      { op: "loc-normalize-placeholders", style: "printf" },
+      { op: "loc-sort-keys", descending: false },
+    ],
+    fanout: [
+      { id: "pack-arb", label: "Flutter ARB", format: "arb", suffix: "-flutter", quality: 90 },
+      { id: "pack-xlsx", label: "Translator XLSX", format: "xlsx", suffix: "-l10n", quality: 90 },
+    ],
+  },
 ];
 
 const SAVED_RECIPES_KEY = "export2.savedRecipes";
@@ -1095,6 +1155,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   subtitle: ["sub-clean", "sub-wrap", "sub-shift", "sub-style"],
   document: ["doc-watermark", "doc-page-range", "doc-compress-images", "doc-strip-metadata"],
   data: ["data-mask-pii", "data-dedupe", "data-sort", "data-filter"],
+  localization: ["loc-redact-secrets", "loc-fill-missing", "loc-normalize-placeholders", "loc-sort-keys"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -2443,6 +2504,7 @@ export function App() {
       subtitle: ["vtt", "ass", "srt", "html", "ttml"],
       document: ["pdf", "epub", "docx", "pptx", "markdown"],
       data: ["xlsx", "csv", "jsonl", "sql", "markdown"],
+      localization: ["android-xml", "arb", "xcstrings", "xlsx", "env"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -3726,6 +3788,48 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.localization && (
+                      <div className="dock-row">
+                        <span className="dock-label">Catalog</span>
+                        <div className="pill-list">
+                          <Pill>
+                            {selected.inspection.localization.entry_count} entries ·{" "}
+                            {selected.inspection.localization.locales.join(", ")}
+                          </Pill>
+                          {selected.inspection.localization.secret_keys.length > 0 && (
+                            <Pill
+                              title="Click to redact unmasked config secrets"
+                              onClick={() => addOp({ op: "loc-redact-secrets" })}
+                            >
+                              Secrets: {selected.inspection.localization.secret_keys.join(", ")} · Redact
+                            </Pill>
+                          )}
+                          {selected.inspection.localization.missing_translations > 0 && (
+                            <Pill
+                              title="Click to auto-fill missing translations from source"
+                              onClick={() => addOp({ op: "loc-fill-missing", fallback: null })}
+                            >
+                              Missing: {selected.inspection.localization.missing_translations} · Fill
+                            </Pill>
+                          )}
+                          {selected.inspection.localization.placeholder_mismatches.length > 0 && (
+                            <Pill
+                              title="Click to normalize placeholders across platforms"
+                              onClick={() => addOp({ op: "loc-normalize-placeholders", style: "icu" })}
+                            >
+                              Placeholders: {selected.inspection.localization.placeholder_mismatches.join(", ")}
+                            </Pill>
+                          )}
+                          <Pill
+                            title="Sort keys alphabetically"
+                            onClick={() => addOp({ op: "loc-sort-keys", descending: false })}
+                          >
+                            + Sort Keys
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -3803,7 +3907,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -7051,6 +7155,85 @@ function OperationEditor({
               value={op.limit}
               onChange={(e) => onChange({ ...op, limit: Math.max(1, Number(e.target.value) || 25) })}
             />
+          </label>
+        </div>
+      )}
+
+      {op.op === "loc-sort-keys" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Order</span>
+            <Button
+              size="sm"
+              onClick={() => onChange({ ...op, descending: !op.descending })}
+            >
+              {op.descending ? "Descending (Z-A)" : "Ascending (A-Z)"}
+            </Button>
+          </label>
+        </div>
+      )}
+
+      {op.op === "loc-normalize-placeholders" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Placeholder Style</span>
+            <div className="mini-toggle" role="group" aria-label="Placeholder style">
+              {(["icu", "printf", "apple", "mustache"] as const).map((style) => (
+                <button
+                  key={style}
+                  type="button"
+                  className={op.style === style ? "active" : ""}
+                  onClick={() => onChange({ ...op, style })}
+                >
+                  {style.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </label>
+        </div>
+      )}
+
+      {op.op === "loc-fill-missing" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Optional Prefix</span>
+            <Input
+              type="text"
+              value={op.fallback ?? ""}
+              placeholder="[TODO] "
+              onChange={(e) => onChange({ ...op, fallback: e.target.value || null })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "loc-filter" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Key Prefix</span>
+            <Input
+              type="text"
+              value={op.prefix ?? ""}
+              placeholder="nav."
+              onChange={(e) => onChange({ ...op, prefix: e.target.value || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Locale</span>
+            <Input
+              type="text"
+              value={op.locale ?? ""}
+              placeholder="fr"
+              onChange={(e) => onChange({ ...op, locale: e.target.value || null })}
+            />
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={op.missing_only}
+              onChange={(e) => onChange({ ...op, missing_only: e.target.checked })}
+            />
+            Missing only
           </label>
         </div>
       )}

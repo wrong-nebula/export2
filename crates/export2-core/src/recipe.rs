@@ -1545,6 +1545,40 @@ pub enum Operation {
         #[serde(default)]
         columns: Option<Vec<String>>,
     },
+    /// Sort localization or configuration keys deterministically (ascending or descending).
+    LocSortKeys {
+        /// Sort descending when `true` (default ascending).
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Remove duplicate keys in a localization or configuration catalog (keeping the last entry).
+    LocDedupeKeys,
+    /// Filter localization or configuration entries by locale, missing-only status, or key prefix.
+    LocFilter {
+        /// Keep only translations for this locale alongside the source language.
+        #[serde(default)]
+        locale: Option<String>,
+        /// Keep only entries with empty / missing translations.
+        #[serde(default)]
+        missing_only: bool,
+        /// Keep only entries whose key starts with this prefix.
+        #[serde(default)]
+        prefix: Option<String>,
+    },
+    /// Fill missing / empty translations from the source string (optionally prefixed with `fallback`).
+    LocFillMissing {
+        /// Optional prefix prepended to auto-filled source strings (e.g. `"[TODO] "`).
+        #[serde(default)]
+        fallback: Option<String>,
+    },
+    /// Normalize format placeholders across platforms (`"printf"`, `"apple"`, `"icu"`, `"mustache"`).
+    LocNormalizePlaceholders {
+        /// Target placeholder syntax (`"printf"`, `"apple"`, `"icu"`, or `"mustache"`).
+        #[serde(default = "default_loc_placeholder_style")]
+        style: String,
+    },
+    /// Redact detected unmasked secrets and credentials (`API_KEY`, `SECRET`, `TOKEN`, `PASSWORD`, DSNs) with `REDACTED`.
+    LocRedactSecrets,
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1595,6 +1629,10 @@ fn default_data_filter_op() -> String {
 
 const fn default_data_limit() -> usize {
     100
+}
+
+fn default_loc_placeholder_style() -> String {
+    "icu".to_owned()
 }
 
 fn default_hdr_mode() -> String {
@@ -1845,6 +1883,12 @@ impl Operation {
             Self::DataDedupe { .. } => "data-dedupe",
             Self::DataLimit { .. } => "data-limit",
             Self::DataMaskPii { .. } => "data-mask-pii",
+            Self::LocSortKeys { .. } => "loc-sort-keys",
+            Self::LocDedupeKeys => "loc-dedupe-keys",
+            Self::LocFilter { .. } => "loc-filter",
+            Self::LocFillMissing { .. } => "loc-fill-missing",
+            Self::LocNormalizePlaceholders { .. } => "loc-normalize-placeholders",
+            Self::LocRedactSecrets => "loc-redact-secrets",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

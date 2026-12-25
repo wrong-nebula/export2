@@ -11,7 +11,8 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, merge_data_to_xlsx, merge_documents_to_pdf, pack_atlas, probe_video_accel,
+    measure_video_quality, merge_data_to_xlsx, merge_documents_to_pdf, merge_localizations,
+    pack_atlas, probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
 };
@@ -188,6 +189,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "doc_merge" => tool_doc_merge(args),
         "data_convert" => tool_data_convert(args),
         "data_merge" => tool_data_merge(args),
+        "loc_convert" => tool_loc_convert(args),
+        "loc_merge" => tool_loc_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -392,6 +395,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .map(|n| n as usize),
         forbid_pii: args
             .get("forbid_pii")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_missing_translations: args
+            .get("forbid_missing_translations")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_placeholder_mismatches: args
+            .get("forbid_placeholder_mismatches")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_secrets: args
+            .get("forbid_secrets")
             .and_then(Value::as_bool)
             .unwrap_or(false),
     };
@@ -694,6 +709,123 @@ fn tool_data_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
+fn tool_loc_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target_format = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let mut ops = Vec::new();
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::LocDedupeKeys);
+    }
+    let locale = args.get("locale").and_then(Value::as_str).map(ToOwned::to_owned);
+    let missing_only = args
+        .get("missing_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let prefix = args.get("prefix").and_then(Value::as_str).map(ToOwned::to_owned);
+    if locale.is_some() || missing_only || prefix.is_some() {
+        ops.push(Operation::LocFilter {
+            locale,
+            missing_only,
+            prefix,
+        });
+    }
+    if args
+        .get("fill_missing")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::LocFillMissing {
+            fallback: args
+                .get("fallback")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned),
+        });
+    }
+    if let Some(style) = args.get("placeholders").and_then(Value::as_str) {
+        ops.push(Operation::LocNormalizePlaceholders {
+            style: style.to_owned(),
+        });
+    }
+    if args
+        .get("redact_secrets")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::LocRedactSecrets);
+    }
+    if args.get("sort").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::LocSortKeys {
+            descending: args.get("desc").and_then(Value::as_bool).unwrap_or(false),
+        });
+    }
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target_format,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "localization_after": res.after.localization,
+    }))
+}
+
+fn tool_loc_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Xcstrings);
+    let mut bufs = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        bufs.push(bytes);
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = bufs
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let merged = merge_localizations(&refs, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 140 formats and 90 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     let formats: Vec<Value> = Format::all()
         .iter()
@@ -787,6 +919,18 @@ fn tool_list_formats() -> Value {
             "doc-watermark",
             "doc-compress-images",
             "doc-strip-metadata",
+            "data-select-columns",
+            "data-filter",
+            "data-sort",
+            "data-dedupe",
+            "data-limit",
+            "data-mask-pii",
+            "loc-sort-keys",
+            "loc-dedupe-keys",
+            "loc-filter",
+            "loc-fill-missing",
+            "loc-normalize-placeholders",
+            "loc-redact-secrets",
             "optimize",
             "exec"
         ]
@@ -1127,6 +1271,42 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input dataset paths." },
                     "output": { "type": "string", "description": "Output multi-sheet .xlsx path." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "loc_convert",
+            "description": "Audit, transform (sort, dedupe, filter, fill missing, normalize placeholders, redact secrets), and cross-convert localization catalogs, app configs, calendars, and contacts (xcstrings, strings, android-xml, arb, po, xliff, properties, ini, env, ics, vcf, csv, xlsx).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input catalog, config, calendar, contacts, or spreadsheet file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "sort": { "type": "boolean" },
+                    "desc": { "type": "boolean" },
+                    "dedupe": { "type": "boolean" },
+                    "locale": { "type": "string" },
+                    "missing_only": { "type": "boolean" },
+                    "prefix": { "type": "string" },
+                    "fill_missing": { "type": "boolean" },
+                    "fallback": { "type": "string" },
+                    "placeholders": { "type": "string", "description": "Target placeholder syntax: printf, apple, icu, or mustache." },
+                    "redact_secrets": { "type": "boolean" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "loc_merge",
+            "description": "Merge multiple localization or config files (e.g. en.arb, fr.arb, de.po, en.strings) into one unified .xcstrings, .xliff, .xlsx, or .csv catalog in pure Rust.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input catalog/config paths." },
+                    "output": { "type": "string", "description": "Destination unified catalog path." },
+                    "format": { "type": "string", "description": "Optional target format (default inferred from output or xcstrings)." }
                 },
                 "required": ["inputs", "output"]
             }

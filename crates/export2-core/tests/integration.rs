@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 129);
+    assert_eq!(Format::all().len(), 140);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -2413,4 +2413,257 @@ fn wave10_data_spreadsheets_xlsx_csv_jsonl_yaml_toml_xml_sql() {
         })
         .count();
     assert_eq!(sheet_csvs, 2);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 11 localization, configs, calendar, contacts, merge, and policy audit test"
+)]
+fn wave11_localization_configs_calendar_contacts() {
+    use std::path::Path;
+
+    let xcstrings = br#"{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "welcome.user": {
+      "comment": "Greeting banner",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Hello, %@!" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Bonjour, %@ !" } },
+        "es": { "stringUnit": { "state": "new", "value": "" } }
+      }
+    },
+    "export.summary": {
+      "comment": "Export badge",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Exported %lld files to %@" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "%lld fichiers" } },
+        "es": { "stringUnit": { "state": "translated", "value": "%lld archivos a %@" } }
+      }
+    },
+    "action.close": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Close" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Fermer" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Cerrar" } }
+      }
+    }
+  }
+}"#;
+
+    // 1. Inspect Xcode String Catalog: locales, missing translations, placeholder mismatches
+    let info = inspect_bytes(xcstrings, Some(Path::new("app.xcstrings"))).expect("inspect xcstrings");
+    assert_eq!(info.format, Format::Xcstrings);
+    let loc = info.localization.as_ref().expect("localization info");
+    assert_eq!(loc.entry_count, 3);
+    assert_eq!(loc.missing_translations, 1);
+    assert_eq!(loc.placeholder_mismatches, vec!["export.summary".to_owned()]);
+
+    // 2. Cross-convert across all 11 localization/config/calendar/contact formats + CSV/XLSX/MD/HTML/PDF/PNG
+    for target in [
+        Format::Xcstrings,
+        Format::AppleStrings,
+        Format::AndroidXml,
+        Format::Arb,
+        Format::Po,
+        Format::Xliff,
+        Format::Properties,
+        Format::Ini,
+        Format::Dotenv,
+        Format::Ics,
+        Format::Vcf,
+        Format::Csv,
+        Format::Xlsx,
+        Format::Markdown,
+        Format::Html,
+        Format::Pdf,
+        Format::Png,
+    ] {
+        let out = process_bytes(
+            xcstrings,
+            Some(Path::new("app.xcstrings")),
+            &[
+                Operation::LocFillMissing { fallback: None },
+                Operation::LocNormalizePlaceholders {
+                    style: "printf".to_owned(),
+                },
+                Operation::LocSortKeys { descending: false },
+            ],
+            Some(target),
+            None,
+        )
+        .unwrap_or_else(|e| panic!("xcstrings -> {target} failed: {e}"));
+        assert_ne!(out.bytes.len(), 0);
+        if target.is_localization() {
+            let hint_name = format!("out.{}", target.extension());
+            let reinsp = inspect_bytes(&out.bytes, Some(Path::new(&hint_name)))
+                .unwrap_or_else(|e| panic!("re-inspect {target} failed: {e}"));
+            assert_eq!(reinsp.format, target);
+            assert_eq!(
+                reinsp.localization.as_ref().expect("loc").entry_count,
+                3,
+                "entry count mismatch for {target}"
+            );
+        }
+    }
+
+    // 3. Translator CSV -> Android XML & XCSTRINGS round-trip
+    let csv_sheet = b"key,en,fr,comment\ngreeting,Hello {name},Bonjour {name},Welcome banner\ncta.save,Save,Enregistrer,Button\n";
+    let from_csv = process_bytes(
+        csv_sheet,
+        Some(Path::new("translations.csv")),
+        &[Operation::LocSortKeys { descending: false }],
+        Some(Format::Xcstrings),
+        None,
+    )
+    .expect("csv -> xcstrings");
+    let from_csv_loc = from_csv.after.localization.as_ref().expect("xcstrings loc");
+    assert_eq!(from_csv_loc.entry_count, 2);
+    assert!(from_csv_loc.locales.iter().any(|l| l == "fr"));
+
+    // 4. .env secret detection (zero false positives on benign keys) + LocRedactSecrets + check_bytes auto-fix
+    let env_bytes = b"# Production config\nAPP_REGION=us-west-2\nLOG_LEVEL=info\nTOKEN_TTL_SECS=3600\nSTRIPE_SECRET_KEY=sk_live_abc123456\nDATABASE_URL=postgres://admin:pass123@db.internal:5432/app\n";
+    let env_info = inspect_bytes(env_bytes, Some(Path::new(".env"))).expect("inspect .env");
+    assert_eq!(env_info.format, Format::Dotenv);
+    let env_loc = env_info.localization.as_ref().expect("env loc");
+    assert_eq!(env_loc.entry_count, 5);
+    assert_eq!(
+        env_loc.secret_keys,
+        vec!["STRIPE_SECRET_KEY".to_owned(), "DATABASE_URL".to_owned()]
+    );
+
+    let policy = export2_core::AssetPolicy {
+        max_width: Some(64),
+        forbid_missing_translations: true,
+        forbid_secrets: true,
+        ..Default::default()
+    };
+    let fixed_env = export2_core::check_bytes(".env", env_bytes, &policy, true).expect("check .env");
+    assert!(fixed_env.fixed);
+    assert_eq!(fixed_env.violations.len(), 0);
+
+    let fixed_xc =
+        export2_core::check_bytes("app.xcstrings", xcstrings, &policy, true).expect("check xcstrings");
+    assert!(fixed_xc.fixed);
+    assert_eq!(fixed_xc.violations.len(), 0);
+
+    // 5. Multi-locale merge_localizations (en.arb + fr.arb + es.strings -> unified 3-locale xcstrings)
+    let en_arb = br#"{"@@locale":"en","hello":"Hello","bye":"Goodbye"}"#;
+    let fr_arb = br#"{"@@locale":"fr","hello":"Bonjour","bye":"Au revoir"}"#;
+    let es_strings = br#""hello" = "Hola"; "bye" = "Adios";"#;
+    let merged = export2_core::merge_localizations(
+        &[
+            (en_arb, Some(Path::new("en.arb"))),
+            (fr_arb, Some(Path::new("fr.arb"))),
+            (es_strings, Some(Path::new("es.strings"))),
+        ],
+        Format::Xcstrings,
+    )
+    .expect("merge_localizations");
+    let merged_info = inspect_bytes(&merged, Some(Path::new("merged.xcstrings"))).expect("inspect merged");
+    let merged_loc = merged_info.localization.as_ref().expect("merged loc");
+    assert_eq!(merged_loc.entry_count, 2);
+    assert_eq!(merged_loc.locales.len(), 3);
+    assert_eq!(merged_loc.missing_translations, 0);
+
+    // 6. ICS calendar & VCF contacts inspect + CSV export
+    let ics = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:launch-1\r\nDTSTART:20260601T140000Z\r\nDTEND:20260601T150000Z\r\nSUMMARY:Export2 Launch\r\nLOCATION:Studio HQ\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let ics_info = inspect_bytes(ics, None).expect("sniff + inspect ics");
+    assert_eq!(ics_info.format, Format::Ics);
+    assert_eq!(ics_info.localization.as_ref().expect("ics").entry_count, 1);
+
+    let vcf = b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada Lovelace\r\nEMAIL:ada@example.org\r\nTEL:+1-555-0100\r\nORG:Analytical Engine\r\nEND:VCARD\r\n";
+    let vcf_info = inspect_bytes(vcf, None).expect("sniff + inspect vcf");
+    assert_eq!(vcf_info.format, Format::Vcf);
+    assert_eq!(vcf_info.localization.as_ref().expect("vcf").entry_count, 1);
+
+    // 7. Explode multi-locale xcstrings -> per-locale files + catalog.csv + audit.json + SHA-256 receipt
+    let exploded = export2_core::explode_bytes(&merged, Some(Path::new("merged.xcstrings")))
+        .expect("explode xcstrings");
+    assert_eq!(exploded.source_format, Format::Xcstrings);
+    assert!(exploded.receipt.file_count >= 12);
+
+    // 8. NL compiler for localization & secret redaction
+    let nl = export2_core::compile_natural_language_recipe(
+        "redact secrets fill missing sort keys normalize placeholders to android-xml",
+    );
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::AndroidXml));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LocRedactSecrets)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LocFillMissing { .. })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LocSortKeys { .. })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LocNormalizePlaceholders { .. })));
+
+    // 9. Wave 11 polish: Unicode \UXXXX/\uXXXX, plurals round-trip, ARB @key.placeholders, PO plurals+fuzzy, ICS RRULE/TZID, VCF multi-email/tel
+    let apple_uni = br#""cafe" = "Caf\U00e9 \U2014 Open";"#;
+    let apple_out = process_bytes(apple_uni, Some(Path::new("fr.strings")), &[], Some(Format::Arb), None)
+        .expect("apple unicode -> arb");
+    assert!(String::from_utf8_lossy(&apple_out.bytes).contains("Café"));
+
+    let props_uni = br"greeting=Caf\u00E9 \u4E2D\u6587";
+    let props_out = process_bytes(props_uni, Some(Path::new("app.properties")), &[], Some(Format::JsonData), None)
+        .expect("properties unicode -> json");
+    let props_txt = String::from_utf8_lossy(&props_out.bytes);
+    assert!(props_txt.contains("Café") && props_txt.contains("中文"));
+
+    let plural_xc = br#"{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "files_exported": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": { "stringUnit": { "state": "translated", "value": "%lld file" } },
+              "other": { "stringUnit": { "state": "translated", "value": "%lld files" } }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": { "stringUnit": { "state": "translated", "value": "%lld fichier" } },
+              "other": { "stringUnit": { "state": "translated", "value": "%lld fichiers" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}"#;
+    let android_plurals = process_bytes(plural_xc, Some(Path::new("p.xcstrings")), &[], Some(Format::AndroidXml), None)
+        .expect("xcstrings plurals -> android xml");
+    let android_str = String::from_utf8_lossy(&android_plurals.bytes);
+    assert!(android_str.contains("<plurals name=\"files_exported\">"));
+    assert!(android_str.contains("quantity=\"one\""));
+    assert!(android_str.contains("quantity=\"other\""));
+    let back_xc = process_bytes(&android_plurals.bytes, Some(Path::new("strings.xml")), &[], Some(Format::Xcstrings), None)
+        .expect("android plurals -> xcstrings");
+    assert!(String::from_utf8_lossy(&back_xc.bytes).contains("\"variations\""));
+
+    let po_plural = b"#, fuzzy\nmsgid \"%d item\"\nmsgid_plural \"%d items\"\nmsgstr[0] \"%d article\"\nmsgstr[1] \"%d articles\"\n";
+    let po_info = inspect_bytes(po_plural, Some(Path::new("fr.po"))).expect("inspect po plural");
+    assert_eq!(po_info.localization.as_ref().expect("po").entry_count, 2);
+
+    let arb_src = br#""welcome" = "Hi {user}, you have {count} alerts";"#;
+    let arb_out = process_bytes(arb_src, Some(Path::new("en.strings")), &[], Some(Format::Arb), None)
+        .expect("strings -> arb placeholders");
+    let arb_str = String::from_utf8_lossy(&arb_out.bytes);
+    assert!(arb_str.contains("\"@welcome\"") && arb_str.contains("\"placeholders\"") && arb_str.contains("\"user\""));
+
+    let rrule_ics = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:sync-1\r\nDTSTART;TZID=America/New_York:20260601T093000\r\nDTEND;TZID=America/New_York:20260601T100000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\nSUMMARY:Weekly Sync\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let ics_rt = process_bytes(rrule_ics, Some(Path::new("s.ics")), &[], Some(Format::Ics), None)
+        .expect("ics rrule/tzid round-trip");
+    let ics_str = String::from_utf8_lossy(&ics_rt.bytes);
+    assert!(ics_str.contains("TZID=America/New_York"));
+    assert!(ics_str.contains("RRULE:FREQ=WEEKLY;BYDAY=MO"));
+
+    let multi_vcf = b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Grace Hopper\r\nEMAIL:grace@navy.mil\r\nEMAIL:grace@compiler.org\r\nTEL:+1-555-0101\r\nTEL:+1-555-0202\r\nEND:VCARD\r\n";
+    let vcf_rt = process_bytes(multi_vcf, Some(Path::new("g.vcf")), &[], Some(Format::Vcf), None)
+        .expect("vcf multi-email/tel round-trip");
+    let vcf_str = String::from_utf8_lossy(&vcf_rt.bytes);
+    assert!(vcf_str.contains("grace@navy.mil") && vcf_str.contains("grace@compiler.org"));
+    assert!(vcf_str.contains("+1-555-0101") && vcf_str.contains("+1-555-0202"));
 }

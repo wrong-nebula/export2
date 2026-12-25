@@ -45,12 +45,14 @@ pub use crate::diff::{AssetDiff, DiffResult, diff_bytes};
 pub use crate::diff::diff_files;
 pub use crate::engines::data::merge_data_to_xlsx;
 pub use crate::engines::document::{merge_documents_to_pdf, merge_pdfs};
+pub use crate::engines::localization::merge_localizations;
 pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};
 pub use crate::format::{Format, MediaKind};
 pub use crate::inspect::{
-    AnimationInfo, AssetInspection, DataColumnInfo, DataInfo, DocumentInfo, LayerInfo,
-    MaterialInfo, PhotoInfo, Scene3dInfo, SubtitleCuePreview, SubtitleInfo, VideoInfo,
+    AnimationInfo, AssetInspection, CatalogPreviewRow, DataColumnInfo, DataInfo, DocumentInfo,
+    LayerInfo, LocalizationInfo, MaterialInfo, PhotoInfo, Scene3dInfo, SubtitleCuePreview,
+    SubtitleInfo, VideoInfo,
 };
 pub use crate::macos::{
     AneInferResult, AppleMlProbe, MacOsCapabilities, VisionClassifyResult, VisionLabel,

@@ -557,6 +557,35 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("wrap sub") || lower.contains("42 char") {
         ops.push(Operation::SubWrap { max_chars: 42 });
     }
+    // Localization & config operations
+    if lower.contains("sort keys") || lower.contains("sort strings") {
+        ops.push(Operation::LocSortKeys {
+            descending: lower.contains("desc"),
+        });
+    }
+    if lower.contains("dedupe keys") || lower.contains("deduplicate keys") {
+        ops.push(Operation::LocDedupeKeys);
+    }
+    if lower.contains("fill missing") {
+        ops.push(Operation::LocFillMissing { fallback: None });
+    }
+    if lower.contains("redact secret") || lower.contains("mask secret") || lower.contains("scrub secret") {
+        ops.push(Operation::LocRedactSecrets);
+    }
+    if lower.contains("normalize placeholder") {
+        let style = if lower.contains("apple") || lower.contains("swift") {
+            "apple"
+        } else if lower.contains("printf") || lower.contains("android") {
+            "printf"
+        } else if lower.contains("mustache") {
+            "mustache"
+        } else {
+            "icu"
+        };
+        ops.push(Operation::LocNormalizePlaceholders {
+            style: style.to_owned(),
+        });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -754,6 +783,18 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("plotter", Format::Hpgl),
         ("plist", Format::Plist),
         ("xcassets", Format::Xcassets),
+        ("xcstrings", Format::Xcstrings),
+        ("android-xml", Format::AndroidXml),
+        ("strings.xml", Format::AndroidXml),
+        ("xliff", Format::Xliff),
+        ("gettext", Format::Po),
+        ("arb", Format::Arb),
+        ("properties", Format::Properties),
+        ("dotenv", Format::Dotenv),
+        ("ical", Format::Ics),
+        ("ics", Format::Ics),
+        ("vcard", Format::Vcf),
+        ("vcf", Format::Vcf),
         ("xcode", Format::Xcassets),
         ("geojson", Format::Geojson),
         ("glsl", Format::Glsl),
