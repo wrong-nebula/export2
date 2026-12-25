@@ -3940,6 +3940,30 @@ export function App() {
                               {selected.inspection.geo.max_precision_decimals} dec · Round 6
                             </Pill>
                           )}
+                          {selected.inspection.geo.geometry_types.map((gt) => (
+                            <Pill
+                              key={gt}
+                              title={`Click to filter only ${gt} features`}
+                              onClick={() =>
+                                addOp({
+                                  op: "geo-filter",
+                                  geometry_type: gt,
+                                  property_key: null,
+                                  property_value: null,
+                                })
+                              }
+                            >
+                              {gt}
+                            </Pill>
+                          ))}
+                          {selected.inspection.geo.bbox && (
+                            <Pill mono>
+                              [{selected.inspection.geo.bbox[0].toFixed(2)},{" "}
+                              {selected.inspection.geo.bbox[1].toFixed(2)},{" "}
+                              {selected.inspection.geo.bbox[2].toFixed(2)},{" "}
+                              {selected.inspection.geo.bbox[3].toFixed(2)}]
+                            </Pill>
+                          )}
                           <Pill
                             title="Simplify tracks & polygons by 25m (RDP)"
                             onClick={() => addOp({ op: "geo-simplify", tolerance_m: 25 })}

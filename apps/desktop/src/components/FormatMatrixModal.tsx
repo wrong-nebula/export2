@@ -41,13 +41,13 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
   // Geospatial, GIS, GPS Tracks & Cartography (9)
   { format: "geojson", ext: ".geojson", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "RFC 7946 GeoJSON full read/write, RDP simplify, bbox clip, rewind, Mercator SVG/PNG map & CSV/XLSX bridge", sampleId: "sample-geojson" },
   { format: "geojsonl", ext: ".geojsonl", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "RFC 8142 Newline-Delimited GeoJSON feature stream for Tippecanoe, QGIS & streaming GIS", sampleId: "sample-geojson" },
-  { format: "kml", ext: ".kml", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "OGC Google Earth KML 2.2 Placemarks, ExtendedData, LineStrings & Polygons <-> GeoJSON/GPX/SVG", sampleId: "sample-geojson" },
-  { format: "kmz", ext: ".kmz", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "Compressed Google Earth KMZ ZIP container (doc.kml) inspect, merge & cross-convert", sampleId: "sample-geojson" },
+  { format: "kml", ext: ".kml", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "OGC Google Earth KML 2.2 Placemarks, gx:Track, ExtendedData & Polygons with holes <-> GeoJSON/GPX/SVG", sampleId: "sample-kml" },
+  { format: "kmz", ext: ".kmz", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "DEFLATE-compressed Google Earth KMZ archive (doc.kml) inspect, merge & cross-convert", sampleId: "sample-kml" },
   { format: "gpx", ext: ".gpx", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "GPS Exchange Format 1.1 tracks, routes, waypoints, elevation & timestamps (Strava/Garmin/Apple Watch)", sampleId: "sample-gpx" },
   { format: "topojson", ext: ".topojson", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "Quantized delta-encoded shared-arc TopoJSON v1 topology decoder & encoder", sampleId: "sample-geojson" },
   { format: "wkt", ext: ".wkt", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "OGC Simple Features Well-Known Text & PostGIS EWKT (SRID=4326) geometry interchange", sampleId: "sample-geojson" },
   { format: "polyline", ext: ".polyline", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "Google / Mapbox / Strava Encoded Polyline5 (1e5 precision) route decoder & encoder", sampleId: "sample-gpx" },
-  { format: "shp", ext: ".shp", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "ESRI Binary Shapefile geometry (Point/PolyLine/Polygon/MultiPoint + Z) pure-Rust codec", sampleId: "sample-geojson" },
+  { format: "shp", ext: ".shp", category: "Geospatial & GIS", io: "Read / Write", engine: "export2-wasm", summary: "ESRI Binary Shapefile 2D & 3D Z geometry (PointZ/PolyLineZ/PolygonZ + MultiPolygon) pure-Rust codec", sampleId: "sample-geojson" },
 
   // Localization, Config, Calendar & Contacts (11)
   { format: "xcstrings", ext: ".xcstrings", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Apple Xcode String Catalog JSON multi-locale inspect, placeholder audit, merge & cross-export", sampleId: "sample-xcstrings" },

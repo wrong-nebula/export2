@@ -2875,4 +2875,112 @@ fn wave12_geospatial_gis_gps_tracks_and_cartography() {
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GeoRewind)));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GeoSimplify { .. })));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GeoRoundPrecision { decimals: 5 })));
+
+    // 8. Wave 12 Polish: Sutherland-Hodgman exact polygon bbox clipping
+    let diamond = br#"{
+  "type": "FeatureCollection",
+  "features": [{
+    "type": "Feature",
+    "properties": { "name": "Diamond" },
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [[
+        [0.0, 1.0], [1.0, 0.0], [2.0, 1.0], [1.0, 2.0], [0.0, 1.0]
+      ]]
+    }
+  }]
+}"#;
+    let clipped = process_bytes(
+        diamond,
+        Some(Path::new("diamond.geojson")),
+        &[Operation::GeoClipBbox {
+            min_lon: 0.5,
+            min_lat: 0.5,
+            max_lon: 1.5,
+            max_lat: 1.5,
+        }],
+        Some(Format::Geojson),
+        None,
+    )
+    .expect("sutherland-hodgman polygon clip");
+    let before_area = clipped.before.geo.as_ref().expect("before").total_area_km2;
+    let after_geo = clipped.after.geo.as_ref().expect("after");
+    assert_eq!(after_geo.feature_count, 1);
+    assert!(after_geo.total_area_km2 > 0.0 && after_geo.total_area_km2 < before_area);
+    let cb = after_geo.bbox.expect("clipped bbox");
+    assert!(cb[0] >= 0.5 - 1e-6 && cb[1] >= 0.5 - 1e-6 && cb[2] <= 1.5 + 1e-6 && cb[3] <= 1.5 + 1e-6);
+
+    // 9. Wave 12 Polish: 3D Z Shapefile elevation preservation & MultiPolygon SHP round-trip
+    let track_3d = br#"{
+  "type": "FeatureCollection",
+  "features": [{
+    "type": "Feature",
+    "properties": { "name": "Summit Track" },
+    "geometry": {
+      "type": "LineString",
+      "coordinates": [[-122.50, 37.82, 120.5], [-122.49, 37.83, 285.0], [-122.48, 37.84, 190.0]]
+    }
+  }]
+}"#;
+    let shp_3d = process_bytes(track_3d, Some(Path::new("t.geojson")), &[], Some(Format::Shp), None)
+        .expect("3d geojson -> shpz");
+    // ShapeType in header bytes 32..36 should be 13 (PolyLineZ)
+    assert_eq!(i32::from_le_bytes([shp_3d.bytes[32], shp_3d.bytes[33], shp_3d.bytes[34], shp_3d.bytes[35]]), 13);
+    let shp_info = inspect_bytes(&shp_3d.bytes, Some(Path::new("t.shp"))).expect("inspect shpz");
+    let shp_geo = shp_info.geo.as_ref().expect("shpz geo");
+    assert!(shp_geo.has_elevation);
+    assert_eq!(shp_geo.min_elevation_m, Some(120.5));
+    assert_eq!(shp_geo.max_elevation_m, Some(285.0));
+
+    let multi_island = br#"{
+  "type": "FeatureCollection",
+  "features": [{
+    "type": "Feature",
+    "properties": { "name": "Twin Islands" },
+    "geometry": {
+      "type": "MultiPolygon",
+      "coordinates": [
+        [[[0.0,0.0],[1.0,0.0],[1.0,1.0],[0.0,1.0],[0.0,0.0]]],
+        [[[3.0,3.0],[4.0,3.0],[4.0,4.0],[3.0,4.0],[3.0,3.0]]]
+      ]
+    }
+  }]
+}"#;
+    let shp_mp = process_bytes(multi_island, Some(Path::new("m.geojson")), &[], Some(Format::Shp), None)
+        .expect("multipolygon -> shp");
+    let mp_info = inspect_bytes(&shp_mp.bytes, Some(Path::new("m.shp"))).expect("inspect mp shp");
+    assert!(mp_info.geo.as_ref().expect("mp geo").geometry_types.iter().any(|g| g == "MultiPolygon"));
+
+    // 10. Wave 12 Polish: KML <gx:Track>, DEFLATE-compressed KMZ, and SVG scale bar + elevation profile sparkline
+    let gx_kml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+<Document><name>Headlands</name>
+  <Placemark><name>Ridge Flight</name>
+    <gx:Track>
+      <when>2026-06-15T08:00:00Z</when>
+      <gx:coord>-122.518 37.812 120.5</gx:coord>
+      <gx:coord>-122.502 37.824 245.0</gx:coord>
+      <gx:coord>-122.484 37.831 180.2</gx:coord>
+    </gx:Track>
+  </Placemark>
+</Document></kml>"#;
+    let gx_info = inspect_bytes(gx_kml, Some(Path::new("flight.kml"))).expect("inspect gx:Track kml");
+    let gx_geo = gx_info.geo.as_ref().expect("gx geo");
+    assert_eq!(gx_geo.feature_count, 1);
+    assert!(gx_geo.has_elevation);
+    assert_eq!(gx_geo.max_elevation_m, Some(245.0));
+
+    let kmz_deflated = process_bytes(geojson, Some(Path::new("bay.geojson")), &[], Some(Format::Kmz), None)
+        .expect("geojson -> deflated kmz");
+    // ZIP local header compression method at bytes 8..10 should be 8 (DEFLATE)
+    assert_eq!(u16::from_le_bytes([kmz_deflated.bytes[8], kmz_deflated.bytes[9]]), 8);
+    let kml_raw = process_bytes(geojson, Some(Path::new("bay.geojson")), &[], Some(Format::Kml), None)
+        .expect("geojson -> kml");
+    assert!(kmz_deflated.bytes.len() < kml_raw.bytes.len());
+
+    let map_svg = process_bytes(gx_kml, Some(Path::new("flight.kml")), &[], Some(Format::Svg), None)
+        .expect("gx:Track -> svg map");
+    let svg_str = String::from_utf8_lossy(&map_svg.bytes);
+    assert!(svg_str.contains("id=\"scale-bar\""));
+    assert!(svg_str.contains("id=\"elevation-profile\""));
 }

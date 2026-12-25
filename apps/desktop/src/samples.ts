@@ -1175,6 +1175,37 @@ export function getSampleAssets(): SampleAsset[] {
           "</gpx>\n",
       ),
     },
+    {
+      id: "sample-kml",
+      label: "Earth KML",
+      name: "coastal-zones.kml",
+      kindLabel: "KML 2.2 · gx:Track + hole",
+      bytesBase64: utf8ToBase64(
+        '<?xml version="1.0" encoding="UTF-8"?>\n' +
+          '<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">\n' +
+          "<Document>\n" +
+          "  <name>Golden Gate Marine &amp; Trail Zones</name>\n" +
+          "  <Placemark>\n" +
+          "    <name>Coastal Sanctuary</name>\n" +
+          '    <ExtendedData><Data name="zone"><value>protected</value></Data></ExtendedData>\n' +
+          "    <Polygon>\n" +
+          "      <outerBoundaryIs><LinearRing><coordinates>-122.52,37.80 -122.48,37.80 -122.48,37.84 -122.52,37.84 -122.52,37.80</coordinates></LinearRing></outerBoundaryIs>\n" +
+          "      <innerBoundaryIs><LinearRing><coordinates>-122.51,37.81 -122.51,37.82 -122.49,37.82 -122.49,37.81 -122.51,37.81</coordinates></LinearRing></innerBoundaryIs>\n" +
+          "    </Polygon>\n" +
+          "  </Placemark>\n" +
+          "  <Placemark>\n" +
+          "    <name>Headlands Flight Track</name>\n" +
+          "    <gx:Track>\n" +
+          "      <when>2026-06-15T08:00:00Z</when>\n" +
+          "      <gx:coord>-122.518 37.812 120.5</gx:coord>\n" +
+          "      <gx:coord>-122.502 37.824 245.0</gx:coord>\n" +
+          "      <gx:coord>-122.484 37.831 180.2</gx:coord>\n" +
+          "    </gx:Track>\n" +
+          "  </Placemark>\n" +
+          "</Document>\n" +
+          "</kml>\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

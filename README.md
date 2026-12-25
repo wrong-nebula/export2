@@ -100,7 +100,7 @@ bun run tauri dev  # Native Tauri v2 app
 | :--- | :--- | :--- |
 | **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
-| **Geospatial & GIS** | GeoJSON, GeoJSONSeq (`.geojsonl`), KML, KMZ, GPX, TopoJSON, WKT/EWKT, Encoded Polyline, ESRI Shapefile (`.shp`) | Pure-Rust Haversine geodesy & area inspection, Ramer-Douglas-Peucker simplification (`--simplify-m`), precision rounding, bbox clipping, RFC 7946 Right-Hand Rule ring rewinding, property filtering/stripping, Web Mercator SVG/PNG/HTML cartography, lat/lon CSV/XLSX bridge, multi-layer merge (`geo-merge`), and per-layer explode |
+| **Geospatial & GIS** | GeoJSON, GeoJSONSeq (`.geojsonl`), KML (`gx:Track`), KMZ (DEFLATE), GPX, TopoJSON, WKT/EWKT, Encoded Polyline, ESRI Shapefile (2D/3D Z `.shp`) | Pure-Rust Haversine geodesy & area inspection, Ramer-Douglas-Peucker simplification (`--simplify-m`), precision rounding, exact Sutherland-Hodgman polygon bbox clipping, RFC 7946 Right-Hand Rule ring rewinding, property filtering/stripping, Web Mercator SVG/PNG/HTML cartography with geodesic scale bars & elevation sparklines, lat/lon CSV/XLSX bridge, multi-layer merge (`geo-merge`), and per-layer explode |
 | **Localization & Configs** | XCSTRINGS, `.strings`, Android `strings.xml`, ARB, PO/POT, XLIFF, `.properties`, INI, `.env`, ICS, VCF | Pure-Rust cross-platform catalog sync (`iOS <-> Android <-> Flutter <-> Gettext <-> XLIFF <-> CSV/XLSX`), missing-translation fill, placeholder mismatch audit & normalization (`%@`/`%s`/`{0}`/`{{0}}`), `.env` secret detection & redaction, multi-locale merge (`loc-merge`), and per-locale explode |
 | **Data & Spreadsheets** | CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL | Pure-Rust Excel OOXML/CSV/JSONL/YAML/TOML/XML/SQL schema inference, PII detection & masking (`--mask-pii`), column select, row filter/sort/dedupe/limit, multi-sheet workbook merge (`data-merge`) & explode, and cross-export to Markdown/HTML/PDF/PNG tables |
 | **Documents & Office** | PDF, DOCX, PPTX, EPUB, Markdown, RTF | Pure-Rust PDF 1.x/OOXML/EPUB/RTF inspect, cross-convert, multi-page PDF writer with diagonal watermarks, page/slide slicing, in-place embedded image compression, metadata stripping, multi-document PDF merge (`doc-merge`), and asset explosion (`explode`) |
@@ -178,7 +178,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (98 tests across 21 suites) and 10 concurrent stateful Tear MBT suites
+# Property-based (100 tests across 21 suites) and 10 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear

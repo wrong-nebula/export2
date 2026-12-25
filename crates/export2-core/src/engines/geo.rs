@@ -24,7 +24,7 @@ use resvg::tiny_skia::Pixmap;
 use resvg::usvg;
 use serde_json::{Map, Value, json};
 
-use crate::bundle::{BundleEntry, encode_stored_zip_aligned, read_zip_entries};
+use crate::bundle::{BundleEntry, encode_deflated_zip, read_zip_entries};
 use crate::engines::{data, document, formats_ext, raster};
 use crate::error::{Error, Result};
 use crate::format::{Format, MediaKind};
@@ -925,57 +925,165 @@ fn clip_geometry_bbox(
             !lines.is_empty()
         }
         Geometry::Polygon(rings) => {
-            let intersects = rings.iter().any(|r| ring_intersects_bbox(r, min_x, min_y, max_x, max_y));
-            if !intersects {
-                return false;
+            let clipped = clip_polygon_rings_bbox(rings, min_x, min_y, max_x, max_y);
+            if clipped.is_empty() {
+                false
+            } else {
+                *rings = clipped;
+                true
             }
-            for ring in rings.iter_mut() {
-                for c in ring.iter_mut() {
-                    c.lon = c.lon.clamp(min_x, max_x);
-                    c.lat = c.lat.clamp(min_y, max_y);
-                }
-                if ring.len() >= 3 && !ring[0].same_xy(ring[ring.len() - 1]) {
-                    ring.push(ring[0]);
-                }
-            }
-            true
         }
         Geometry::MultiPolygon(polys) => {
             polys.retain_mut(|poly| {
-                let intersects = poly
-                    .iter()
-                    .any(|r| ring_intersects_bbox(r, min_x, min_y, max_x, max_y));
-                if !intersects {
-                    return false;
+                let clipped = clip_polygon_rings_bbox(poly, min_x, min_y, max_x, max_y);
+                if clipped.is_empty() {
+                    false
+                } else {
+                    *poly = clipped;
+                    true
                 }
-                for ring in poly.iter_mut() {
-                    for c in ring.iter_mut() {
-                        c.lon = c.lon.clamp(min_x, max_x);
-                        c.lat = c.lat.clamp(min_y, max_y);
-                    }
-                    if ring.len() >= 3 && !ring[0].same_xy(ring[ring.len() - 1]) {
-                        ring.push(ring[0]);
-                    }
-                }
-                true
             });
             !polys.is_empty()
         }
     }
 }
 
-fn ring_intersects_bbox(ring: &[Coord], min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> bool {
-    let mut r_min_x = f64::INFINITY;
-    let mut r_min_y = f64::INFINITY;
-    let mut r_max_x = f64::NEG_INFINITY;
-    let mut r_max_y = f64::NEG_INFINITY;
-    for &c in ring {
-        r_min_x = r_min_x.min(c.lon);
-        r_min_y = r_min_y.min(c.lat);
-        r_max_x = r_max_x.max(c.lon);
-        r_max_y = r_max_y.max(c.lat);
+/// Sutherland-Hodgman 4-half-plane exact polygon clipper for axis-aligned WGS84 bounding boxes.
+fn clip_polygon_rings_bbox(
+    rings: &[Vec<Coord>],
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+) -> Vec<Vec<Coord>> {
+    let mut out = Vec::new();
+    for (idx, ring) in rings.iter().enumerate() {
+        let clipped = clip_ring_sutherland_hodgman(ring, min_x, min_y, max_x, max_y);
+        if clipped.len() >= 4 && signed_ring_area_deg2(&clipped).abs() > 1e-12 {
+            out.push(clipped);
+        } else if idx == 0 {
+            // Exterior ring clipped completely outside bbox.
+            return Vec::new();
+        }
     }
-    r_max_x >= min_x && r_min_x <= max_x && r_max_y >= min_y && r_min_y <= max_y
+    out
+}
+
+#[expect(clippy::too_many_lines, reason = "4-half-plane Sutherland-Hodgman polygon clipper")]
+fn clip_ring_sutherland_hodgman(
+    ring: &[Coord],
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+) -> Vec<Coord> {
+    if ring.len() < 3 {
+        return Vec::new();
+    }
+    let mut subject: Vec<Coord> = if ring.len() >= 2 && ring[0].same_xy(ring[ring.len() - 1]) {
+        ring[..ring.len() - 1].to_vec()
+    } else {
+        ring.to_vec()
+    };
+
+    let clip_edge = |pts: &[Coord],
+                     inside: &dyn Fn(Coord) -> bool,
+                     intersect: &dyn Fn(Coord, Coord) -> Coord|
+     -> Vec<Coord> {
+        if pts.is_empty() {
+            return Vec::new();
+        }
+        let mut res = Vec::with_capacity(pts.len() + 2);
+        let mut prev = pts[pts.len() - 1];
+        let mut prev_in = inside(prev);
+        for &curr in pts {
+            let curr_in = inside(curr);
+            if curr_in {
+                if !prev_in {
+                    res.push(intersect(prev, curr));
+                }
+                res.push(curr);
+            } else if prev_in {
+                res.push(intersect(prev, curr));
+            }
+            prev = curr;
+            prev_in = curr_in;
+        }
+        res
+    };
+
+    let lerp_coord = |a: Coord, b: Coord, t: f64| -> Coord {
+        let tc = t.clamp(0.0, 1.0);
+        let ele = match (a.ele, b.ele) {
+            (Some(ea), Some(eb)) => Some(ea + (eb - ea) * tc),
+            (Some(ea), None) => Some(ea),
+            (None, Some(eb)) => Some(eb),
+            (None, None) => None,
+        };
+        Coord::new(a.lon + (b.lon - a.lon) * tc, a.lat + (b.lat - a.lat) * tc, ele)
+    };
+
+    subject = clip_edge(
+        &subject,
+        &|c| c.lon >= min_x,
+        &|a, b| {
+            let denom = b.lon - a.lon;
+            let t = if denom.abs() < 1e-15 { 0.0 } else { (min_x - a.lon) / denom };
+            let mut p = lerp_coord(a, b, t);
+            p.lon = min_x;
+            p
+        },
+    );
+    subject = clip_edge(
+        &subject,
+        &|c| c.lon <= max_x,
+        &|a, b| {
+            let denom = b.lon - a.lon;
+            let t = if denom.abs() < 1e-15 { 0.0 } else { (max_x - a.lon) / denom };
+            let mut p = lerp_coord(a, b, t);
+            p.lon = max_x;
+            p
+        },
+    );
+    subject = clip_edge(
+        &subject,
+        &|c| c.lat >= min_y,
+        &|a, b| {
+            let denom = b.lat - a.lat;
+            let t = if denom.abs() < 1e-15 { 0.0 } else { (min_y - a.lat) / denom };
+            let mut p = lerp_coord(a, b, t);
+            p.lat = min_y;
+            p
+        },
+    );
+    subject = clip_edge(
+        &subject,
+        &|c| c.lat <= max_y,
+        &|a, b| {
+            let denom = b.lat - a.lat;
+            let t = if denom.abs() < 1e-15 { 0.0 } else { (max_y - a.lat) / denom };
+            let mut p = lerp_coord(a, b, t);
+            p.lat = max_y;
+            p
+        },
+    );
+
+    if subject.len() < 3 {
+        return Vec::new();
+    }
+    let mut deduped: Vec<Coord> = Vec::with_capacity(subject.len() + 1);
+    for c in subject {
+        if deduped.last().is_none_or(|prev| !prev.same_xy(c)) {
+            deduped.push(c);
+        }
+    }
+    if deduped.len() < 3 {
+        return Vec::new();
+    }
+    if !deduped[0].same_xy(deduped[deduped.len() - 1]) {
+        deduped.push(deduped[0]);
+    }
+    deduped
 }
 
 fn clip_line_to_bbox(
@@ -1393,6 +1501,7 @@ fn parse_kml(bytes: &[u8]) -> Result<GeoDocument> {
     let mut pm_geoms: Vec<Geometry> = Vec::new();
     let mut cur_data_key: Option<String> = None;
     let mut cur_poly_rings: Vec<Vec<Coord>> = Vec::new();
+    let mut cur_gx_track: Vec<Coord> = Vec::new();
     let mut in_outer_boundary = false;
     let mut in_inner_boundary = false;
     let mut buf = String::new();
@@ -1411,6 +1520,8 @@ fn parse_kml(bytes: &[u8]) -> Result<GeoDocument> {
                     pm_geoms.clear();
                 } else if tag == "Polygon" {
                     cur_poly_rings.clear();
+                } else if tag == "Track" {
+                    cur_gx_track.clear();
                 } else if tag == "outerBoundaryIs" {
                     in_outer_boundary = true;
                 } else if tag == "innerBoundaryIs" {
@@ -1446,8 +1557,25 @@ fn parse_kml(bytes: &[u8]) -> Result<GeoDocument> {
                             }
                         }
                         "when" => {
-                            if !val_str.is_empty() {
+                            if !val_str.is_empty() && pm_time.is_none() {
                                 pm_time = Some(val_str.clone());
+                            }
+                        }
+                        "coord" => {
+                            // Google Earth `<gx:Track><gx:coord>lon lat [alt]</gx:coord>`
+                            let nums: Vec<f64> = val_str
+                                .split_whitespace()
+                                .filter_map(|t| t.parse::<f64>().ok())
+                                .collect();
+                            if nums.len() >= 2 && cur_gx_track.len() < MAX_GEO_VERTICES {
+                                cur_gx_track.push(Coord::new(nums[0], nums[1], nums.get(2).copied()));
+                            }
+                        }
+                        "Track" => {
+                            if cur_gx_track.len() >= 2 {
+                                pm_geoms.push(Geometry::LineString(std::mem::take(&mut cur_gx_track)));
+                            } else if let Some(pt) = cur_gx_track.pop() {
+                                pm_geoms.push(Geometry::Point(pt));
                             }
                         }
                         "value" | "SimpleData" => {
@@ -2411,14 +2539,30 @@ fn parse_shp(bytes: &[u8]) -> Result<GeoDocument> {
                         if parts.is_empty() {
                             None
                         } else if is_poly {
-                            // Shapefile uses CW exterior rings; normalize to RFC 7946 CCW exterior / CW holes.
-                            for (i, ring) in parts.iter_mut().enumerate() {
-                                let area = signed_ring_area_deg2(ring);
-                                if (i == 0 && area < 0.0) || (i > 0 && area > 0.0) {
+                            // ESRI Shapefile polygons: CW rings (area < 0) are exteriors, CCW rings (area > 0) are holes.
+                            // Group multiple exteriors into MultiPolygon and normalize every ring to RFC 7946 (CCW exterior, CW hole).
+                            let mut polys: Vec<Vec<Vec<Coord>>> = Vec::new();
+                            for mut ring in parts {
+                                let area = signed_ring_area_deg2(&ring);
+                                if area <= 0.0 || polys.is_empty() {
+                                    // Exterior ring: reverse CW -> CCW for RFC 7946
+                                    if area < 0.0 {
+                                        ring.reverse();
+                                    }
+                                    polys.push(vec![ring]);
+                                } else {
+                                    // Hole ring: reverse CCW -> CW for RFC 7946
                                     ring.reverse();
+                                    if let Some(last) = polys.last_mut() {
+                                        last.push(ring);
+                                    }
                                 }
                             }
-                            Some(Geometry::Polygon(parts))
+                            if polys.len() == 1 {
+                                Some(Geometry::Polygon(polys.remove(0)))
+                            } else {
+                                Some(Geometry::MultiPolygon(polys))
+                            }
                         } else if parts.len() == 1 {
                             Some(Geometry::LineString(parts.remove(0)))
                         } else {
@@ -2599,10 +2743,7 @@ fn encode_target(doc: &GeoDocument, target: Format, quality: Option<u8>) -> Resu
         Format::Kml => Ok(encode_kml(doc).into_bytes()),
         Format::Kmz => {
             let kml = encode_kml(doc);
-            Ok(encode_stored_zip_aligned(
-                &[("doc.kml".to_owned(), kml.as_bytes())],
-                1,
-            ))
+            Ok(encode_deflated_zip(&[("doc.kml".to_owned(), kml.as_bytes())]))
         }
         Format::Gpx => Ok(encode_gpx(doc).into_bytes()),
         Format::Topojson => Ok(encode_topojson(doc).into_bytes()),
@@ -3196,10 +3337,29 @@ fn encode_polyline(doc: &GeoDocument) -> String {
     lines.join("\n") + "\n"
 }
 
-#[expect(clippy::too_many_lines, reason = "ESRI Shapefile binary header and record encoder")]
+#[expect(clippy::too_many_lines, reason = "ESRI Shapefile 2D and 3D Z binary header and record encoder")]
 fn encode_shp(doc: &GeoDocument) -> Vec<u8> {
-    // Choose dominant ESRI shape type: 5 = Polygon, 3 = PolyLine, 1 = Point.
-    let shape_type: i32 = if doc
+    let mut has_z = false;
+    let mut z_min = f64::INFINITY;
+    let mut z_max = f64::NEG_INFINITY;
+    for feat in &doc.features {
+        feat.geometry.for_each_coord(&mut |c| {
+            if let Some(z) = c.ele
+                && z.is_finite()
+            {
+                has_z = true;
+                z_min = z_min.min(z);
+                z_max = z_max.max(z);
+            }
+        });
+    }
+    if !has_z {
+        z_min = 0.0;
+        z_max = 0.0;
+    }
+
+    // Choose dominant ESRI shape type: Polygon(5/15), PolyLine(3/13), or Point(1/11).
+    let base_type: i32 = if doc
         .features
         .iter()
         .any(|f| matches!(f.geometry, Geometry::Polygon(_) | Geometry::MultiPolygon(_)))
@@ -3214,60 +3374,73 @@ fn encode_shp(doc: &GeoDocument) -> Vec<u8> {
     } else {
         1
     };
+    let shape_type: i32 = if has_z { base_type + 10 } else { base_type };
 
     let mut records = Vec::new();
     let mut rec_num = 1i32;
 
     for feat in &doc.features {
         let mut payload = Vec::new();
-        match (shape_type, &feat.geometry) {
-            (1, Geometry::Point(c)) => {
-                payload.extend_from_slice(&1i32.to_le_bytes());
+        match (base_type, &feat.geometry) {
+            (1, geom) => {
+                let Some(c) = geom.first_coord() else {
+                    continue;
+                };
+                payload.extend_from_slice(&shape_type.to_le_bytes());
                 payload.extend_from_slice(&c.lon.to_le_bytes());
                 payload.extend_from_slice(&c.lat.to_le_bytes());
-            }
-            (1, other) => {
-                if let Some(c) = other.first_coord() {
-                    payload.extend_from_slice(&1i32.to_le_bytes());
-                    payload.extend_from_slice(&c.lon.to_le_bytes());
-                    payload.extend_from_slice(&c.lat.to_le_bytes());
-                } else {
-                    continue;
+                if has_z {
+                    payload.extend_from_slice(&c.ele.unwrap_or(0.0).to_le_bytes());
+                    payload.extend_from_slice(&0.0f64.to_le_bytes()); // M value
                 }
             }
             (3 | 5, geom) => {
-                let mut parts: Vec<Vec<Coord>> = match geom {
-                    Geometry::Point(c) => vec![vec![*c, *c]],
-                    Geometry::MultiPoint(pts) | Geometry::LineString(pts) => vec![pts.clone()],
-                    Geometry::MultiLineString(ls) | Geometry::Polygon(ls) => ls.clone(),
-                    Geometry::MultiPolygon(polys) => polys.iter().flatten().cloned().collect(),
+                // Pair each ring with whether it is an exterior ring (true) or a hole (false).
+                let mut tagged_parts: Vec<(Vec<Coord>, bool)> = match geom {
+                    Geometry::Point(c) => vec![(vec![*c, *c], true)],
+                    Geometry::MultiPoint(pts) | Geometry::LineString(pts) => vec![(pts.clone(), true)],
+                    Geometry::MultiLineString(ls) => ls.iter().cloned().map(|l| (l, true)).collect(),
+                    Geometry::Polygon(rings) => rings
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| (r.clone(), i == 0))
+                        .collect(),
+                    Geometry::MultiPolygon(polys) => polys
+                        .iter()
+                        .flat_map(|p| p.iter().enumerate().map(|(i, r)| (r.clone(), i == 0)))
+                        .collect(),
                 };
-                if shape_type == 5 {
-                    for (i, ring) in parts.iter_mut().enumerate() {
+                if base_type == 5 {
+                    for (ring, is_outer) in &mut tagged_parts {
                         if ring.len() >= 3 && !ring[0].same_xy(ring[ring.len() - 1]) {
                             ring.push(ring[0]);
                         }
-                        // ESRI Polygon exterior is CW, holes are CCW.
+                        // ESRI Polygon exterior is CW (area < 0), holes are CCW (area > 0).
                         let area = signed_ring_area_deg2(ring);
-                        if (i == 0 && area > 0.0) || (i > 0 && area < 0.0) {
+                        if (*is_outer && area > 0.0) || (!*is_outer && area < 0.0) {
                             ring.reverse();
                         }
                     }
                 }
-                parts.retain(|p| !p.is_empty());
-                if parts.is_empty() {
+                tagged_parts.retain(|(p, _)| !p.is_empty());
+                if tagged_parts.is_empty() {
                     continue;
                 }
                 let mut bx = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+                let mut rz_min = f64::INFINITY;
+                let mut rz_max = f64::NEG_INFINITY;
                 let mut flat_pts = Vec::new();
-                let mut part_offsets = Vec::with_capacity(parts.len());
-                for p in &parts {
+                let mut part_offsets = Vec::with_capacity(tagged_parts.len());
+                for (p, _) in &tagged_parts {
                     part_offsets.push(flat_pts.len() as i32);
                     for &c in p {
                         bx[0] = bx[0].min(c.lon);
                         bx[1] = bx[1].min(c.lat);
                         bx[2] = bx[2].max(c.lon);
                         bx[3] = bx[3].max(c.lat);
+                        let zv = c.ele.unwrap_or(0.0);
+                        rz_min = rz_min.min(zv);
+                        rz_max = rz_max.max(zv);
                         flat_pts.push(c);
                     }
                 }
@@ -3275,14 +3448,21 @@ fn encode_shp(doc: &GeoDocument) -> Vec<u8> {
                 for v in bx {
                     payload.extend_from_slice(&v.to_le_bytes());
                 }
-                payload.extend_from_slice(&(parts.len() as i32).to_le_bytes());
+                payload.extend_from_slice(&(tagged_parts.len() as i32).to_le_bytes());
                 payload.extend_from_slice(&(flat_pts.len() as i32).to_le_bytes());
                 for off in part_offsets {
                     payload.extend_from_slice(&off.to_le_bytes());
                 }
-                for c in flat_pts {
+                for c in &flat_pts {
                     payload.extend_from_slice(&c.lon.to_le_bytes());
                     payload.extend_from_slice(&c.lat.to_le_bytes());
+                }
+                if has_z {
+                    payload.extend_from_slice(&rz_min.to_le_bytes());
+                    payload.extend_from_slice(&rz_max.to_le_bytes());
+                    for c in &flat_pts {
+                        payload.extend_from_slice(&c.ele.unwrap_or(0.0).to_le_bytes());
+                    }
                 }
             }
             _ => continue,
@@ -3301,7 +3481,7 @@ fn encode_shp(doc: &GeoDocument) -> Vec<u8> {
     header.extend_from_slice(&((total_bytes / 2) as i32).to_be_bytes());
     header.extend_from_slice(&1000i32.to_le_bytes());
     header.extend_from_slice(&shape_type.to_le_bytes());
-    for v in [min_x, min_y, max_x, max_y, 0.0, 0.0, 0.0, 0.0] {
+    for v in [min_x, min_y, max_x, max_y, z_min, z_max, 0.0, 0.0] {
         header.extend_from_slice(&v.to_le_bytes());
     }
     header.extend_from_slice(&records);
@@ -3559,6 +3739,86 @@ fn render_map_svg(doc: &GeoDocument, width: u32, height: u32) -> String {
     }
     svg.push_str("  </g>\n");
 
+    // Dynamic geodesic scale bar (bottom-right above HUD footer)
+    let (bar_px, bar_label) = compute_scale_bar(&vp, width);
+    let bar_x2 = f64::from(width) - 22.0;
+    let bar_x1 = bar_x2 - bar_px;
+    let bar_y = f64::from(height) - 44.0;
+    svg.push_str("  <g id=\"scale-bar\">\n");
+    let _ = writeln!(
+        svg,
+        "    <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"24\" rx=\"4\" fill=\"#0F172A\" fill-opacity=\"0.82\" stroke=\"#1E293B\" stroke-width=\"1\" />",
+        bar_x1 - 10.0,
+        bar_y - 16.0,
+        bar_px + 20.0
+    );
+    let _ = writeln!(
+        svg,
+        "    <path d=\"M{bar_x1:.1},{:.1} L{bar_x1:.1},{bar_y:.1} L{bar_x2:.1},{bar_y:.1} L{bar_x2:.1},{:.1}\" fill=\"none\" stroke=\"#E2E8F0\" stroke-width=\"1.6\" />",
+        bar_y - 4.0,
+        bar_y - 4.0
+    );
+    let _ = writeln!(
+        svg,
+        "    <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#CBD5E1\" font-family=\"ui-monospace,monospace\" font-size=\"10\">{}</text>",
+        f64::midpoint(bar_x1, bar_x2),
+        bar_y - 5.0,
+        xml_escape(&bar_label)
+    );
+    svg.push_str("  </g>\n");
+
+    // Optional elevation profile sparkline inset (bottom-left above footer when elevation samples exist)
+    let elevations: Vec<f64> = collect_elevation_profile(doc);
+    if elevations.len() >= 2 {
+        let box_x = 18.0f64;
+        let box_y = f64::from(height) - 92.0;
+        let box_w = 184.0f64;
+        let box_h = 52.0f64;
+        let lo_e = elevations.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi_e = elevations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let span_e = (hi_e - lo_e).max(1.0);
+        let mut line_d = String::new();
+        let mut fill_d = String::new();
+        for (i, &e) in elevations.iter().enumerate() {
+            let t = (i as f64) / ((elevations.len() - 1) as f64);
+            let px = box_x + 8.0 + t * (box_w - 16.0);
+            let py = box_y + box_h - 10.0 - ((e - lo_e) / span_e) * (box_h - 22.0);
+            let cmd = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(line_d, "{cmd}{px:.1},{py:.1} ");
+            let _ = write!(fill_d, "{cmd}{px:.1},{py:.1} ");
+        }
+        let _ = write!(
+            fill_d,
+            "L{:.1},{:.1} L{:.1},{:.1} Z",
+            box_x + box_w - 8.0,
+            box_y + box_h - 8.0,
+            box_x + 8.0,
+            box_y + box_h - 8.0
+        );
+        svg.push_str("  <g id=\"elevation-profile\">\n");
+        let _ = writeln!(
+            svg,
+            "    <rect x=\"{box_x:.1}\" y=\"{box_y:.1}\" width=\"{box_w:.1}\" height=\"{box_h:.1}\" rx=\"6\" fill=\"#0F172A\" fill-opacity=\"0.86\" stroke=\"#1E293B\" stroke-width=\"1\" />"
+        );
+        let _ = writeln!(
+            svg,
+            "    <path d=\"{}\" fill=\"#10B981\" fill-opacity=\"0.22\" />",
+            fill_d.trim()
+        );
+        let _ = writeln!(
+            svg,
+            "    <path d=\"{}\" fill=\"none\" stroke=\"#34D399\" stroke-width=\"1.8\" stroke-linejoin=\"round\" />",
+            line_d.trim()
+        );
+        let _ = writeln!(
+            svg,
+            "    <text x=\"{:.1}\" y=\"{:.1}\" fill=\"#94A3B8\" font-family=\"ui-monospace,monospace\" font-size=\"9.5\">ELEV {lo_e:.0}m..{hi_e:.0}m</text>",
+            box_x + 8.0,
+            box_y + 12.0
+        );
+        svg.push_str("  </g>\n");
+    }
+
     // Top HUD bar + bottom scale/bbox strip (clean vector chrome for browsers/Illustrator)
     let title = doc.name.as_deref().unwrap_or("Export2 Cartographic Map");
     let _ = writeln!(
@@ -3685,6 +3945,18 @@ fn render_map_png(doc: &GeoDocument, width: u32, height: u32) -> Result<Vec<u8>>
             1,
             Rgba([56, 189, 248, 255]),
         );
+    } else {
+        let (_, scale_lbl) = compute_scale_bar(&MapViewport::from_doc(doc, width, height), width);
+        let scale_txt = format!("SCALE {}", scale_lbl.to_ascii_uppercase());
+        let sw = (scale_txt.len() as u32) * 6;
+        draw_bitmap_text(
+            &mut img,
+            width.saturating_sub(sw + 16),
+            height.saturating_sub(18),
+            &scale_txt,
+            1,
+            Rgba([203, 213, 225, 255]),
+        );
     }
 
     let mut out = Cursor::new(Vec::new());
@@ -3692,6 +3964,44 @@ fn render_map_png(doc: &GeoDocument, width: u32, height: u32) -> Result<Vec<u8>>
         .write_to(&mut out, ImageFormat::Png)
         .map_err(|e| Error::codec("png", format!("map PNG encode failed: {e}")))?;
     Ok(out.into_inner())
+}
+
+fn compute_scale_bar(vp: &MapViewport, width: u32) -> (f64, String) {
+    let mean_lat = f64::midpoint(vp.bbox[1], vp.bbox[3]).to_radians().cos().max(0.05);
+    let meters_per_rad = EARTH_RADIUS_M * mean_lat;
+    let meters_per_px = (meters_per_rad / vp.scale.max(1e-6)).max(0.01);
+    let target_m = meters_per_px * (f64::from(width) * 0.16).clamp(60.0, 150.0);
+    let steps = [
+        10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0, 25_000.0,
+        50_000.0, 100_000.0, 250_000.0, 500_000.0, 1_000_000.0,
+    ];
+    let snapped = steps
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - target_m).abs().total_cmp(&(b - target_m).abs()))
+        .unwrap_or(1_000.0);
+    let bar_px = (snapped / meters_per_px).clamp(44.0, 160.0);
+    let label = if snapped >= 1_000.0 {
+        format!("{:.0} km", snapped / 1_000.0)
+    } else {
+        format!("{snapped:.0} m")
+    };
+    (bar_px, label)
+}
+
+fn collect_elevation_profile(doc: &GeoDocument) -> Vec<f64> {
+    let mut vals = Vec::new();
+    for feat in &doc.features {
+        feat.geometry.for_each_coord(&mut |c| {
+            if let Some(z) = c.ele
+                && z.is_finite()
+                && vals.len() < 96
+            {
+                vals.push(z);
+            }
+        });
+    }
+    vals
 }
 
 fn rasterize_svg_to_rgba(svg: &str, width: u32, height: u32) -> Result<RgbaImage> {
