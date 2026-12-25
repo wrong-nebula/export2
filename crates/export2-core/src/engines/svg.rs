@@ -485,6 +485,7 @@ fn apply_single_svg_op(
         | Operation::BioStripHetatm
         | Operation::BioCenterMolecule
         | Operation::BioStripMetadata
+        | Operation::BioFindOrfs { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

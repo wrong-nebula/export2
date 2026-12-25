@@ -315,6 +315,7 @@ pub(crate) fn process(
             | Operation::BioStripHetatm
             | Operation::BioCenterMolecule
             | Operation::BioStripMetadata
+            | Operation::BioFindOrfs { .. }
             | Operation::Exec { .. } => {}
         }
     }

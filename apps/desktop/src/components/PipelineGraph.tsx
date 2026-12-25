@@ -238,6 +238,8 @@ function summarizeOp(op: Operation): string {
       return "center 3D centroid";
     case "bio-strip-metadata":
       return "strip bio metadata";
+    case "bio-find-orfs":
+      return `6-frame ORFs (>=${op.min_aa}aa)`;
     case "optimize":
       return "compact output";
   }

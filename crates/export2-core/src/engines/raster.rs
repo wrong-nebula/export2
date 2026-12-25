@@ -1215,6 +1215,7 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::BioStripHetatm
             | Operation::BioCenterMolecule
             | Operation::BioStripMetadata
+            | Operation::BioFindOrfs { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

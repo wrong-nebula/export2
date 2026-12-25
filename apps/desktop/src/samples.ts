@@ -1266,6 +1266,68 @@ export function getSampleAssets(): SampleAsset[] {
           "END\n",
       ),
     },
+    {
+      id: "sample-sdf",
+      label: "Caffeine SDF",
+      name: "caffeine.sdf",
+      kindLabel: "SDF V2000 · C8H10N4O2",
+      bytesBase64: utf8ToBase64(
+        "Caffeine\n" +
+          "  Export2 3D\n" +
+          "\n" +
+          " 14 15  0  0  0  0  0  0  0  0999 V2000\n" +
+          "   -1.3180    0.5430    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "   -0.0560    1.1320    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "    1.0450    0.2640    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "    0.8560   -1.1020    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "   -0.4120   -1.6820    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "   -1.5080   -0.8440    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "    2.3920    0.5340    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "    2.9780   -0.6740    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "    2.0660   -1.6920    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "    0.1020    2.3600    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "   -2.6480   -1.3040    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "   -2.4660    1.4480    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "   -0.6020   -3.1360    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "    3.0840    1.8160    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n" +
+          "  1  2  1  0  0  0  0\n" +
+          "  2  3  1  0  0  0  0\n" +
+          "  3  4  2  0  0  0  0\n" +
+          "  4  5  1  0  0  0  0\n" +
+          "  5  6  1  0  0  0  0\n" +
+          "  6  1  1  0  0  0  0\n" +
+          "  3  7  1  0  0  0  0\n" +
+          "  7  8  1  0  0  0  0\n" +
+          "  8  9  2  0  0  0  0\n" +
+          "  9  4  1  0  0  0  0\n" +
+          "  2 10  2  0  0  0  0\n" +
+          "  6 11  2  0  0  0  0\n" +
+          "  1 12  1  0  0  0  0\n" +
+          "  5 13  1  0  0  0  0\n" +
+          "  7 14  1  0  0  0  0\n" +
+          "M  END\n" +
+          "> <PUBCHEM_CID>\n" +
+          "2519\n\n" +
+          "> <SMILES>\n" +
+          "CN1C=NC2=C1C(=O)N(C(=O)N2C)C\n\n" +
+          "$$$$\n",
+      ),
+    },
+    {
+      id: "sample-biovcf",
+      label: "Variants VCF",
+      name: "egfr-panel.bio.vcf",
+      kindLabel: "BioVCF 4.2 · 4 variants",
+      bytesBase64: utf8ToBase64(
+        "##fileformat=VCFv4.2\n" +
+          "##source=Export2ClinicalDemo\n" +
+          "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+          "chr7\t55181378\trs121434568\tC\tT\t99.4\tPASS\tGENE=EGFR;AA=T790M;DP=148\n" +
+          "chr7\t55191822\trs121434569\tT\tG\t87.2\tPASS\tGENE=EGFR;AA=L858R;DP=112\n" +
+          "chr7\t55174772\tCOSM6223\tGGAATTAAGAGAAGC\tG\t64.0\tPASS\tGENE=EGFR;EXON=19DEL;DP=86\n" +
+          "chr12\t25245350\trs121913529\tC\tA\t14.5\tLowQual\tGENE=KRAS;AA=G12C;DP=9\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

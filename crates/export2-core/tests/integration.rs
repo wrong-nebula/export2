@@ -3201,4 +3201,37 @@ fn wave13_scientific_bio_genomics_and_molecular_structures() {
     assert_eq!(nl.recipe.rules[0].export.format, Some(Format::Fasta));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::BioReverseComplement)));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::BioTranslate { .. })));
+
+    // 7. Wave 13 Polish: 6-frame BioFindOrfs, DNA Tm, Caffeine SDF Euler ring count + bond prisms, PDB Ramachandran phi/psi inset
+    assert!(fa_bio.melting_temp_c.is_some());
+    let orf_dna = b">dual_orf\nATGGTGAGCAAGGGCGAGGAGCTGTTCACCTAA\n";
+    let orfs = process_bytes(
+        orf_dna,
+        Some(Path::new("dual.fasta")),
+        &[Operation::BioFindOrfs { min_aa: 8 }],
+        Some(Format::Fasta),
+        None,
+    )
+    .expect("bio-find-orfs");
+    let orf_text = String::from_utf8_lossy(&orfs.bytes);
+    assert!(orf_text.contains("frame=+1"));
+    assert!(orf_text.contains("MVSKGEELFT"));
+
+    let caffeine_sdf = b"Caffeine\n  Export2 3D\n\n 14 15  0  0  0  0  0  0  0  0999 V2000\n   -1.3180    0.5430    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.0560    1.1320    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.0450    0.2640    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.8560   -1.1020    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.4120   -1.6820    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.5080   -0.8440    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    2.3920    0.5340    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0\n    2.9780   -0.6740    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    2.0660   -1.6920    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0\n    0.1020    2.3600    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -2.6480   -1.3040    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -2.4660    1.4480    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.6020   -3.1360    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    3.0840    1.8160    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0  0  0  0\n  2  3  1  0  0  0  0\n  3  4  2  0  0  0  0\n  4  5  1  0  0  0  0\n  5  6  1  0  0  0  0\n  6  1  1  0  0  0  0\n  3  7  1  0  0  0  0\n  7  8  1  0  0  0  0\n  8  9  2  0  0  0  0\n  9  4  1  0  0  0  0\n  2 10  2  0  0  0  0\n  6 11  2  0  0  0  0\n  1 12  1  0  0  0  0\n  5 13  1  0  0  0  0\n  7 14  1  0  0  0  0\nM  END\n$$$$\n";
+    let caf_info = inspect_bytes(caffeine_sdf, Some(Path::new("caffeine.sdf"))).expect("inspect caffeine sdf");
+    let caf_bio = caf_info.bio.as_ref().expect("caf bio");
+    assert_eq!(caf_bio.ring_count, Some(2));
+    assert_eq!(caf_bio.bond_count, 15);
+    let caf_obj = process_bytes(caffeine_sdf, Some(Path::new("caffeine.sdf")), &[], Some(Format::Obj), None)
+        .expect("caffeine -> obj");
+    let caf_obj_str = String::from_utf8_lossy(&caf_obj.bytes);
+    // 14 atoms * 6 verts + 15 bonds * 12 prism verts = 264 vertices
+    assert!(caf_obj_str.lines().filter(|l| l.starts_with("v ")).count() >= 260);
+
+    let backbone_pdb = b"HEADER    BACKBONE TRI-PEPTIDE\nATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 10.00           N\nATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00 10.00           C\nATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00 10.00           C\nATOM      4  N   GLY A   2       3.328   1.540   0.000  1.00 10.00           N\nATOM      5  CA  GLY A   2       3.960   2.852   0.000  1.00 10.00           C\nATOM      6  C   GLY A   2       5.475   2.760   0.200  1.00 10.00           C\nATOM      7  N   CYS A   3       6.040   3.960   0.500  1.00 10.00           N\nATOM      8  CA  CYS A   3       7.492   4.060   0.800  1.00 10.00           C\nATOM      9  C   CYS A   3       8.200   5.300   1.200  1.00 10.00           C\nEND\n";
+    let bb_info = inspect_bytes(backbone_pdb, Some(Path::new("bb.pdb"))).expect("inspect backbone pdb");
+    assert!(bb_info.bio.as_ref().expect("bb bio").secondary_structure_summary.is_some());
+    let bb_svg = process_bytes(backbone_pdb, Some(Path::new("bb.pdb")), &[], Some(Format::Svg), None)
+        .expect("backbone pdb -> svg");
+    assert!(String::from_utf8_lossy(&bb_svg.bytes).contains("id=\"bio-ramachandran\""));
 }

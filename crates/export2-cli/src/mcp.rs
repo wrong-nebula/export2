@@ -1053,6 +1053,11 @@ fn tool_bio_convert(args: &Value) -> Result<Value, String> {
     {
         ops.push(Operation::BioStripMetadata);
     }
+    if let Some(min_aa) = args.get("find_orfs").and_then(Value::as_u64) {
+        ops.push(Operation::BioFindOrfs {
+            min_aa: min_aa as usize,
+        });
+    }
     let res = process_file_with_options_and_progress(
         &input,
         &output,
@@ -1235,6 +1240,7 @@ fn tool_list_formats() -> Value {
             "bio-strip-hetatm",
             "bio-center-molecule",
             "bio-strip-metadata",
+            "bio-find-orfs",
             "optimize",
             "exec"
         ]
@@ -1668,7 +1674,8 @@ fn tool_definitions() -> Value {
                     "min_qual": { "type": "number" },
                     "strip_hetatm": { "type": "boolean" },
                     "center": { "type": "boolean" },
-                    "strip_metadata": { "type": "boolean" }
+                    "strip_metadata": { "type": "boolean" },
+                    "find_orfs": { "type": "integer", "description": "Scan all 6 reading frames and extract protein ORFs >= min_aa." }
                 },
                 "required": ["input", "output"]
             }
