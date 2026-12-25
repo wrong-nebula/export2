@@ -1663,3 +1663,213 @@ fn wave5_video_subtitles_and_hw_transcode() {
     assert!(nl_sub.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SubClean { .. })));
     assert!(nl_sub.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SubWrap { max_chars: 42 })));
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end verification of streaming I/O, progress, pro filters, soft subs, concat, HLS, split, and PSNR/SSIM diff"
+)]
+fn wave6_video_pro_suite_streaming_tracks_concat_hls_diff() {
+    use std::path::Path;
+
+    // Build synthetic 64x48 10-frame Y4M video
+    let (w, h, frames) = (64usize, 48usize, 10usize);
+    let mut y4m = format!("YUV4MPEG2 W{w} H{h} F10:1 Ip A1:1 C420jpeg\n").into_bytes();
+    for f in 0..frames {
+        y4m.extend_from_slice(b"FRAME\n");
+        let y_val = (32 + f * 20) as u8;
+        y4m.extend(std::iter::repeat_n(y_val, w * h));
+        y4m.extend(std::iter::repeat_n(128u8, (w / 2) * (h / 2) * 2));
+    }
+
+    // 1. Pure-Rust pro video filter ops (Rotate 90 swaps W/H, Crop, Fade, Cleanup, Boomerang, HDR->SDR)
+    let rot_y4m = process_bytes(
+        &y4m,
+        Some(Path::new("clip.y4m")),
+        &[Operation::VideoRotate {
+            degrees: 90,
+            flip_h: true,
+            flip_v: false,
+        }],
+        Some(Format::Y4m),
+        None,
+    )
+    .expect("pure-Rust video rotate 90");
+    assert_eq!(rot_y4m.after.width, Some(48));
+    assert_eq!(rot_y4m.after.height, Some(64));
+
+    let boom_y4m = process_bytes(
+        &y4m,
+        Some(Path::new("clip.y4m")),
+        &[
+            Operation::VideoCrop {
+                x: 4,
+                y: 4,
+                width: 40,
+                height: 32,
+            },
+            Operation::VideoFade {
+                fade_in_secs: 0.2,
+                fade_out_secs: 0.2,
+                fade_audio: false,
+            },
+            Operation::VideoCleanup {
+                denoise: 1.5,
+                sharpen: 0.5,
+                stabilize: false,
+            },
+            Operation::VideoHdrToSdr {
+                mode: "hable".to_owned(),
+            },
+            Operation::VideoReverse { boomerang: true },
+        ],
+        Some(Format::Y4m),
+        None,
+    )
+    .expect("pure-Rust crop+fade+cleanup+hdr+boomerang");
+    assert_eq!(boom_y4m.after.width, Some(40));
+    assert_eq!(boom_y4m.after.height, Some(32));
+    // 10 frames forward + reversed tail (18 in pure-Rust, 20 in native FFmpeg concat)
+    let boom_frames = boom_y4m.after.video.as_ref().and_then(|v| v.frame_count).unwrap_or(0);
+    assert!((18..=20).contains(&boom_frames), "expected 18..=20 boomerang frames, got {boom_frames}");
+
+    // 2. Natural-language compiler for pro video intents
+    let nl_pro = export2_core::compile_natural_language_recipe(
+        "hdr to sdr rotate 90 boomerang 10-bit 2-pass stabilize stereo mp4",
+    );
+    assert!(nl_pro.recipe.validate().is_ok());
+    let nl_ops = &nl_pro.recipe.rules[0].ops;
+    assert!(nl_ops.iter().any(|o| matches!(o, Operation::VideoHdrToSdr { .. })));
+    assert!(nl_ops.iter().any(|o| matches!(o, Operation::VideoRotate { degrees: 90, .. })));
+    assert!(nl_ops.iter().any(|o| matches!(o, Operation::VideoReverse { boomerang: true })));
+    assert!(nl_ops.iter().any(|o| matches!(
+        o,
+        Operation::VideoEncodeOpts {
+            ten_bit: true,
+            two_pass: true,
+            ..
+        }
+    )));
+    assert!(nl_ops.iter().any(|o| matches!(o, Operation::VideoCleanup { stabilize: true, .. })));
+    assert!(nl_ops.iter().any(|o| matches!(o, Operation::VideoTracks { downmix_stereo: true, .. })));
+
+    // 3. Native FFmpeg streaming file-to-file I/O, live progress, soft subs, concat, HLS, split, PSNR/SSIM
+    if export2_core::probe_video_accel().ffmpeg_available {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let y4m_path = dir.path().join("src.y4m");
+        std::fs::write(&y4m_path, &y4m).expect("write y4m");
+
+        // 3a. Streaming file-to-file transcode with live progress callback + soft subtitle mux
+        let mp4_sub = dir.path().join("subbed.mp4");
+        let mut progress_events = 0usize;
+        let mut on_prog = |_p: export2_core::VideoProgress| {
+            progress_events += 1;
+        };
+        let streamed = export2_core::process_file_with_progress(
+            &y4m_path,
+            &mp4_sub,
+            &[
+                Operation::VideoMuxSubtitle {
+                    subtitle_text: "1\n00:00:00,000 --> 00:00:00,900\nSoft muxed subtitle\n".to_owned(),
+                    language: Some("eng".to_owned()),
+                    title: Some("English".to_owned()),
+                },
+                Operation::VideoFade {
+                    fade_in_secs: 0.1,
+                    fade_out_secs: 0.1,
+                    fade_audio: false,
+                },
+                Operation::VideoEncodeOpts {
+                    pix_fmt: None,
+                    ten_bit: false,
+                    gop: Some(10),
+                    two_pass: false,
+                    hwaccel_decode: false,
+                    vsync_cfr: true,
+                    tune: None,
+                    lossless_copy: false,
+                },
+            ],
+            Some(Format::Mp4),
+            Some(85),
+            Some(&mut on_prog),
+        )
+        .expect("streaming process_file_with_progress");
+        assert!(mp4_sub.exists());
+        assert!(streamed.bytes.is_empty(), "streaming fast-path must not buffer full video in RAM");
+        assert!(streamed.after.byte_size > 100);
+        assert!(progress_events > 0, "expected live ffmpeg progress callbacks");
+
+        // 3b. Extract embedded soft subtitle track back to WebVTT
+        let vtt_out = dir.path().join("extracted.vtt");
+        export2_core::process_file(&mp4_sub, &vtt_out, &[], Some(Format::Vtt), None)
+            .expect("extract embedded subtitle to VTT");
+        let vtt_text = std::fs::read_to_string(&vtt_out).expect("read vtt");
+        assert!(vtt_text.contains("WEBVTT") && vtt_text.contains("Soft muxed subtitle"));
+
+        // 3c. True 2-pass ABR target-size transcode
+        let mp4_2p = dir.path().join("twopass.mp4");
+        export2_core::process_file(
+            &mp4_sub,
+            &mp4_2p,
+            &[
+                Operation::TargetSize {
+                    max_kb: 500,
+                    min_quality: 35,
+                },
+                Operation::VideoEncodeOpts {
+                    pix_fmt: None,
+                    ten_bit: false,
+                    gop: None,
+                    two_pass: true,
+                    hwaccel_decode: false,
+                    vsync_cfr: false,
+                    tune: None,
+                    lossless_copy: false,
+                },
+            ],
+            Some(Format::Mp4),
+            None,
+        )
+        .expect("2-pass ABR encode");
+        assert!(mp4_2p.exists() && std::fs::metadata(&mp4_2p).unwrap().len() > 100);
+
+        // 3d. Multi-clip concat (lossless + xfade transition)
+        let concat_copy = dir.path().join("concat_copy.mp4");
+        export2_core::concat_videos(&[mp4_sub.clone(), mp4_sub.clone()], &concat_copy, None, 0.3)
+            .expect("lossless concat");
+        assert!(concat_copy.exists() && std::fs::metadata(&concat_copy).unwrap().len() > 100);
+
+        let concat_xfade = dir.path().join("concat_xfade.mp4");
+        export2_core::concat_videos(
+            &[mp4_sub.clone(), mp4_sub.clone()],
+            &concat_xfade,
+            Some("fade"),
+            0.25,
+        )
+        .expect("xfade concat");
+        assert!(concat_xfade.exists() && std::fs::metadata(&concat_xfade).unwrap().len() > 100);
+
+        // 3e. Adaptive multi-rendition HLS ladder
+        let hls_dir = dir.path().join("hls");
+        let hls = export2_core::export_hls_ladder(&concat_copy, &hls_dir, 2)
+            .expect("export HLS ladder");
+        assert!(hls.master_playlist.exists());
+        assert_ne!(hls.renditions.len(), 0);
+        assert!(hls.segment_count > 0);
+        let master_txt = std::fs::read_to_string(&hls.master_playlist).expect("read master.m3u8");
+        assert!(master_txt.contains("#EXT-X-STREAM-INF"));
+
+        // 3f. Lossless segment split
+        let split_dir = dir.path().join("splits");
+        let chunks = export2_core::split_video_segments(&concat_copy, &split_dir, 1)
+            .expect("lossless segment split");
+        assert_ne!(chunks.len(), 0);
+
+        // 3g. Objective PSNR / SSIM quality diff
+        let metrics = export2_core::measure_video_quality(&mp4_sub, &mp4_2p)
+            .expect("measure PSNR/SSIM video quality");
+        assert!(metrics.psnr_db.is_some(), "expected PSNR metric");
+        assert!(metrics.ssim.is_some(), "expected SSIM metric");
+    }
+}

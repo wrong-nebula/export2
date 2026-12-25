@@ -197,25 +197,34 @@ enum Command {
         fps: u32,
     },
 
-    /// Convert MP4/MOV/WebM video clips to looping GIF, WebP, MP4, or PNG thumbnails (via auto-detected `ffmpeg`).
-    Video {
-        /// Input video file path.
-        input: PathBuf,
-        /// Output file path (`.gif`, `.webp`, `.mp4`, `.png`).
+    /// Hardware-accelerated video transcoder (`HandBrake` + `FFmpeg` parity, streaming I/O, HLS, split, subtitles).
+    Video(Box<video::VideoArgs>),
+
+    /// Join multiple video clips losslessly (`-c copy`) or with smooth `xfade` transitions.
+    VideoConcat {
+        /// Ordered input video clips (at least 2).
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output video file path.
         #[arg(short, long)]
         output: PathBuf,
-        /// Optional framerate.
+        /// Optional `xfade` transition (e.g. `fade`, `wipeleft`, `slideleft`, `dissolve`); omit for lossless stream copy.
         #[arg(long)]
-        fps: Option<u32>,
-        /// Optional output width in pixels (aspect-preserving).
+        transition: Option<String>,
+        /// Transition overlap duration in seconds (default `0.5`).
+        #[arg(long, default_value_t = 0.5)]
+        duration: f32,
+    },
+
+    /// Measure objective perceptual video quality (PSNR, SSIM, and VMAF when supported) between two clips.
+    VideoDiff {
+        /// Original reference video path.
+        reference: PathBuf,
+        /// Transcoded / distorted video path.
+        distorted: PathBuf,
+        /// Emit metrics as JSON.
         #[arg(long)]
-        width: Option<u32>,
-        /// Optional start time in seconds.
-        #[arg(long)]
-        start: Option<f32>,
-        /// Optional duration in seconds.
-        #[arg(long)]
-        duration: Option<f32>,
+        json: bool,
     },
 
     /// Compile a plain-English automation goal into a deterministic Export² YAML recipe.
@@ -787,29 +796,18 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        Command::Video {
-            input,
+        Command::Video(args) => video::run_video(&args),
+        Command::VideoConcat {
+            inputs,
             output,
-            fps,
-            width,
-            start,
+            transition,
             duration,
-        } => {
-            video::convert_video(&video::VideoOptions {
-                input: &input,
-                output: &output,
-                fps,
-                width,
-                start_secs: start,
-                duration_secs: duration,
-            })?;
-            println!(
-                "Export² video: {} -> {}",
-                input.display(),
-                output.display()
-            );
-            Ok(())
-        }
+        } => video::run_video_concat(&inputs, &output, transition.as_deref(), duration),
+        Command::VideoDiff {
+            reference,
+            distorted,
+            json,
+        } => video::run_video_diff(&reference, &distorted, json),
         Command::Make {
             prompt,
             output,

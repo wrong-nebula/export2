@@ -36,9 +36,12 @@ export2 convert logo.svg -o logo.png \
   --recolor red:#1d4ed8 \
   --width 512
 
-# Hardware-accelerated video transcode or zero-copy MKV -> MP4 remux
+# Hardware-accelerated video transcode, 2-pass ABR, HDR->SDR, HLS ladder, concat, or PSNR/SSIM diff
 export2 video demo.mkv -o demo.mp4 --faststart
-export2 video raw.mov -o launch.mp4 --preset x-twitter
+export2 video raw.mov -o launch.mp4 --preset x-twitter --hwaccel --mux-subtitle captions.srt
+export2 video master.mov -o ./hls --hls
+export2 video-concat intro.mp4 main.mp4 -o cut.mp4 --transition fade --duration 0.5
+export2 video-diff master.mov launch.mp4
 
 # Clean SDH tags, fix overlaps, wrap to 42 chars, and convert SRT -> WebVTT
 export2 sub captions.srt -o captions.vtt --clean --wrap 42
@@ -66,7 +69,7 @@ bun run tauri dev  # Native Tauri v2 app
 
 | Domain | Formats | Operations |
 | :--- | :--- | :--- |
-| **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI, 11 presets, trim, mute, storyboard, burn captions |
+| **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Direct streaming file I/O + live progress, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation fallback, WebCodecs Studio player & trim scrubber, 11 presets, 2-pass ABR, 10-bit, HDR->SDR, multi-track/chapters/soft subs, embedded sub extraction, concat/xfade, adaptive HLS ladder, segment split, PSNR/SSIM/VMAF diff, rotate/crop/fade/denoise/stabilize/boomerang/overlay |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
 | **Raster & VFX** | PNG, JPEG, WebP, GIF, APNG, TIFF, EXR, HDR, DDS, KTX2, HEIC, PDF | Recolor, resize, trim, pad, blur, dither, tonemap, normal map, target size |
 | **Design & Vector** | PSD, SVG, SMIL, TSX, Vue, Svelte, SwiftUI, VectorDrawable, G-code | Strip layers, flatten groups, recolor, optimize, rasterize, codegen |
@@ -95,7 +98,7 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 
 Export² is engineered for speed without downgrading output quality (every optimization is verified bit-identical by SHA-256):
 
-- **Hardware-first video & zero-copy remuxing:** automatically selects `VideoToolbox` (Apple Silicon), `NVENC`, `QSV`, or `VAAPI` when available, uses `-c copy` stream remuxing for lossless container changes, and relocates MP4/MOV `moov` atoms in pure Rust for instant web faststart.
+- **Hardware-first streaming video & zero-copy remuxing:** streams multi-gigabyte videos directly file-to-file (`input -> output`) with live `-progress` telemetry (zero full-file RAM buffering), automatically selects `VideoToolbox` (Apple Silicon), `NVENC`, `QSV`, or `VAAPI` (plus zero-FFmpeg macOS `AVFoundation` fallback and browser `WebCodecs`), uses `-c copy` stream remuxing for lossless container changes, and relocates MP4/MOV `moov` atoms in pure Rust for instant web faststart.
 - **Multi-core & LUT-accelerated raster/shader kernels:** 256-entry channel LUTs for tonemapping and color adjustments, precomputed HSL color shifters, single-pass Sobel luma and separable seam weights, zero-clone resize/trim/deinterlace, single-decode perceptual diff, and Rayon row/frame parallelism on native.
 - **Compact footprint:** single native CLI binary (`~3.3 MB` release) and zero-import `export2_wasm.wasm` (`~3.0 MB` raw / `< 1 MB` gzip) running off the UI thread in a Web Worker over a zero-Base64 binary C-ABI.
 
@@ -116,7 +119,7 @@ Export² is engineered for speed without downgrading output quality (every optim
 | `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
 | `crates/export2-cli` | `export2` CLI and MCP server |
 | `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
-| `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision and Core ML |
+| `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision, Core ML (ANE), and AVFoundation |
 | `apps/desktop` | Tauri v2 and React studio app |
 | `packages/ui` | `@export2/ui` component library |
 | `examples` | Sample YAML pipelines |

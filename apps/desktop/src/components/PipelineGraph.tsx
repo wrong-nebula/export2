@@ -116,6 +116,42 @@ function summarizeOp(op: Operation): string {
       return `${op.cols}x${op.rows} storyboard`;
     case "video-burn-subtitles":
       return "burn captions";
+    case "video-tracks":
+      return `${op.keep_all_audio ? "all audio" : `audio #${op.audio_track ?? 0}`}${op.downmix_stereo ? " -> stereo" : ""}`;
+    case "video-mux-subtitle":
+      return `soft sub (${op.language ?? "eng"})`;
+    case "video-hdr-to-sdr":
+      return `HDR -> SDR (${op.mode})`;
+    case "video-encode-opts":
+      return [
+        op.ten_bit ? "10-bit" : "",
+        op.two_pass ? "2-pass" : "",
+        op.hwaccel_decode ? "HW-dec" : "",
+        op.vsync_cfr ? "CFR" : "",
+        op.lossless_copy ? "copy" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ") || "pro encode";
+    case "video-rotate":
+      return `${op.degrees}deg${op.flip_h ? " H" : ""}${op.flip_v ? " V" : ""}`;
+    case "video-crop":
+      return `${op.width}x${op.height}+${op.x}+${op.y}`;
+    case "video-fade":
+      return `in ${op.fade_in_secs}s / out ${op.fade_out_secs}s`;
+    case "video-cleanup":
+      return [
+        op.denoise > 0 ? `dn ${op.denoise}` : "",
+        op.sharpen > 0 ? `sh ${op.sharpen}` : "",
+        op.stabilize ? "stabilize" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ") || "cleanup";
+    case "video-reverse":
+      return op.boomerang ? "boomerang loop" : "reverse clip";
+    case "video-replace-audio":
+      return op.mix_original > 0 ? `mix ${op.audio_path}` : `swap ${op.audio_path}`;
+    case "video-overlay":
+      return `${op.overlay_path} @ ${op.anchor}`;
     case "sub-shift":
       return `${op.offset_ms >= 0 ? "+" : ""}${op.offset_ms} ms`;
     case "sub-speed":

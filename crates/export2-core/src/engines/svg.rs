@@ -425,6 +425,17 @@ fn apply_single_svg_op(
         | Operation::VideoExtractFrame { .. }
         | Operation::VideoContactSheet { .. }
         | Operation::VideoBurnSubtitles { .. }
+        | Operation::VideoTracks { .. }
+        | Operation::VideoMuxSubtitle { .. }
+        | Operation::VideoHdrToSdr { .. }
+        | Operation::VideoEncodeOpts { .. }
+        | Operation::VideoRotate { .. }
+        | Operation::VideoCrop { .. }
+        | Operation::VideoFade { .. }
+        | Operation::VideoCleanup { .. }
+        | Operation::VideoReverse { .. }
+        | Operation::VideoReplaceAudio { .. }
+        | Operation::VideoOverlay { .. }
         | Operation::SubShift { .. }
         | Operation::SubSpeed { .. }
         | Operation::SubClean { .. }

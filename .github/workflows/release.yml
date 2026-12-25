@@ -98,7 +98,7 @@ jobs:
         run: |
           mkdir -p staging
           swiftc -O \
-            -framework Foundation -framework Vision -framework CoreML -framework CoreImage -framework AppKit \
+            -framework Foundation -framework Vision -framework CoreML -framework CoreImage -framework AppKit -framework AVFoundation -framework CoreMedia \
             crates/export2-apple-ml/src/main.swift -o staging/export2-apple-ml
           strip -S staging/export2-apple-ml
 

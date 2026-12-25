@@ -724,6 +724,9 @@ fn run_exec_step(
 }
 
 /// Processes a single file on disk using explicit operations and output specification.
+///
+/// For native video pipelines, this streams directly file-to-file (`input_path -> output_path`)
+/// without buffering multi-gigabyte videos in RAM.
 #[cfg(feature = "native")]
 pub fn process_file(
     input_path: &Path,
@@ -732,14 +735,97 @@ pub fn process_file(
     target_format: Option<Format>,
     quality: Option<u8>,
 ) -> Result<ProcessedAsset> {
-    let bytes = fs::read(input_path).map_err(|err| Error::io(input_path, err))?;
+    process_file_with_progress(input_path, output_path, ops, target_format, quality, None)
+}
+
+/// Processes a single file on disk while emitting live [`crate::VideoProgress`] updates for
+/// native streaming video transcodes.
+#[cfg(feature = "native")]
+pub fn process_file_with_progress(
+    input_path: &Path,
+    output_path: &Path,
+    ops: &[Operation],
+    target_format: Option<Format>,
+    quality: Option<u8>,
+    on_progress: Option<&mut dyn FnMut(crate::engines::video_native::VideoProgress)>,
+) -> Result<ProcessedAsset> {
+    let started = Instant::now();
+    let (head, in_len) = peek_file_head(input_path, 262_144)?;
+    let source_format = Format::detect(Some(input_path), &head)?;
     let inferred_target = target_format.or_else(|| {
         output_path
             .extension()
             .and_then(|e| e.to_str())
             .and_then(|e| e.parse::<Format>().ok())
     });
+    let output_format = inferred_target.unwrap_or(match source_format {
+        Format::Psd => Format::Png,
+        Format::Ttf | Format::Otf => Format::Svg,
+        other => other,
+    });
 
+    let has_exec = ops.iter().any(|op| matches!(op, Operation::Exec { .. }));
+    let is_meta_export = matches!(
+        output_format,
+        Format::Tokens
+            | Format::Css
+            | Format::Ase
+            | Format::Gpl
+            | Format::Aco
+            | Format::Cube
+            | Format::Plist
+            | Format::Xcassets
+            | Format::Glsl
+            | Format::DataUri
+    );
+    let only_pure_faststart = output_format == source_format
+        && matches!(
+            source_format,
+            Format::Mp4 | Format::Mov | Format::M4v | Format::ThreeGp
+        )
+        && !ops.is_empty()
+        && ops
+            .iter()
+            .all(|op| matches!(op, Operation::VideoFaststart | Operation::Optimize));
+
+    if source_format.is_video()
+        && !has_exec
+        && !is_meta_export
+        && !only_pure_faststart
+        && crate::engines::video_native::should_use_native(source_format, output_format, ops)
+    {
+        let mut before = inspect_bytes_as(source_format, &head)
+            .unwrap_or_else(|_| AssetInspection::new(source_format, in_len as usize));
+        before.byte_size = in_len as usize;
+
+        let applied_ops = crate::engines::video_native::process_video_file_native(
+            input_path,
+            output_path,
+            source_format,
+            output_format,
+            ops,
+            quality,
+            on_progress,
+        )?;
+
+        let (out_head, out_len) = peek_file_head(output_path, 262_144)
+            .unwrap_or_else(|_| (Vec::new(), 0));
+        let mut after = inspect_bytes_as(output_format, &out_head)
+            .unwrap_or_else(|_| AssetInspection::new(output_format, out_len as usize));
+        after.byte_size = out_len as usize;
+
+        return Ok(ProcessedAsset {
+            source_format,
+            output_format,
+            bytes: Vec::new(),
+            before,
+            after,
+            applied_ops,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
+
+    let bytes = fs::read(input_path).map_err(|err| Error::io(input_path, err))?;
     let result = process_bytes(&bytes, Some(input_path), ops, inferred_target, quality)?;
 
     if let Some(parent) = output_path.parent()
@@ -749,6 +835,19 @@ pub fn process_file(
     }
     fs::write(output_path, &result.bytes).map_err(|err| Error::io(output_path, err))?;
     Ok(result)
+}
+
+#[cfg(feature = "native")]
+fn peek_file_head(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, u64)> {
+    use std::io::Read as _;
+    let file = fs::File::open(path).map_err(|err| Error::io(path, err))?;
+    let len = file.metadata().map_err(|err| Error::io(path, err))?.len();
+    let cap = usize::try_from(len).unwrap_or(max_bytes).min(max_bytes);
+    let mut buf = Vec::with_capacity(cap);
+    file.take(cap as u64)
+        .read_to_end(&mut buf)
+        .map_err(|err| Error::io(path, err))?;
+    Ok((buf, len))
 }
 
 /// Evaluates `recipe` against a single file and writes its first output under `output_root`.
