@@ -16,6 +16,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use export2_core::{
@@ -26,6 +27,9 @@ use serde_json::{Value, json};
 
 static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
 const MAX_RETAINED_JOBS: usize = 1000;
+const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_HEADER_COUNT: usize = 64;
+const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
 
 struct CreateJobRequest {
     input: String,
@@ -72,8 +76,18 @@ fn parse_create_job(body: &[u8]) -> std::result::Result<CreateJobRequest, String
     }
     Ok(CreateJobRequest {
         input,
-        output: val.get("output").and_then(Value::as_str).map(str::to_owned),
-        format: val.get("format").and_then(Value::as_str).map(str::to_owned),
+        output: val
+            .get("output")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        format: val
+            .get("format")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
         quality: val
             .get("quality")
             .and_then(Value::as_u64)
@@ -298,10 +312,19 @@ fn dispatch_webhook(url: &str, record: &JobRecord) {
 }
 
 fn handle_connection(mut stream: TcpStream, state: &ServerState) -> Result<()> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut req_line = String::new();
     if reader.read_line(&mut req_line)? == 0 {
         return Ok(());
+    }
+    if req_line.len() > MAX_HEADER_LINE_BYTES {
+        return write_json_response(
+            &mut stream,
+            "414 URI Too Long",
+            &json!({ "error": "request line too long" }),
+        );
     }
     let mut parts = req_line.split_whitespace();
     let method = parts.next().unwrap_or("");
@@ -309,20 +332,43 @@ fn handle_connection(mut stream: TcpStream, state: &ServerState) -> Result<()> {
 
     let mut content_length = 0usize;
     let mut auth_token: Option<String> = None;
+    let mut header_count = 0usize;
     loop {
         let mut hdr = String::new();
         let n = reader.read_line(&mut hdr)?;
         if n == 0 || hdr == "\r\n" || hdr == "\n" {
             break;
         }
+        header_count += 1;
+        if header_count > MAX_HEADER_COUNT || hdr.len() > MAX_HEADER_LINE_BYTES {
+            return write_json_response(
+                &mut stream,
+                "431 Request Header Fields Too Large",
+                &json!({ "error": "too many or oversized HTTP headers" }),
+            );
+        }
         if let Some((k, v)) = hdr.split_once(':') {
             let key = k.trim();
             let val = v.trim();
             if key.eq_ignore_ascii_case("content-length") {
-                content_length = val.parse::<usize>().unwrap_or(0).min(4 * 1024 * 1024);
+                let Ok(parsed_len) = val.parse::<usize>() else {
+                    return write_json_response(
+                        &mut stream,
+                        "400 Bad Request",
+                        &json!({ "error": "invalid Content-Length header" }),
+                    );
+                };
+                if parsed_len > MAX_BODY_BYTES {
+                    return write_json_response(
+                        &mut stream,
+                        "413 Payload Too Large",
+                        &json!({ "error": "request body exceeds 4 MiB limit" }),
+                    );
+                }
+                content_length = parsed_len;
             } else if key.eq_ignore_ascii_case("authorization") {
-                if let Some(tok) = val.strip_prefix("Bearer ").or_else(|| val.strip_prefix("bearer ")) {
-                    auth_token = Some(tok.trim().to_owned());
+                if val.len() >= 7 && val[..7].eq_ignore_ascii_case("bearer ") {
+                    auth_token = Some(val[7..].trim().to_owned());
                 }
             } else if key.eq_ignore_ascii_case("x-api-key") {
                 auth_token = Some(val.to_owned());
@@ -391,7 +437,10 @@ fn route_request(method: &str, clean_path: &str, body: &[u8], state: &ServerStat
         }
         ("POST", "/jobs") => handle_create_job(body, state),
         ("GET", p) if p.starts_with("/jobs/") => {
-            let id = p.trim_start_matches("/jobs/");
+            let id = p.strip_prefix("/jobs/").unwrap_or("");
+            if id.is_empty() || id.contains('/') {
+                return ("404 Not Found", json!({ "error": format!("job `{id}` not found") }));
+            }
             let found = state
                 .jobs
                 .lock()
@@ -403,10 +452,25 @@ fn route_request(method: &str, clean_path: &str, body: &[u8], state: &ServerStat
             }
         }
         ("DELETE", p) if p.starts_with("/jobs/") => {
-            let id = p.trim_start_matches("/jobs/");
-            let removed = state.jobs.lock().ok().and_then(|mut m| m.remove(id));
-            match removed {
-                Some(_) => ("200 OK", json!({ "deleted": id })),
+            let id = p.strip_prefix("/jobs/").unwrap_or("");
+            if id.is_empty() || id.contains('/') {
+                return ("404 Not Found", json!({ "error": format!("job `{id}` not found") }));
+            }
+            let Ok(mut map) = state.jobs.lock() else {
+                return (
+                    "500 Internal Server Error",
+                    json!({ "error": "job state lock poisoned" }),
+                );
+            };
+            match map.get(id) {
+                Some(rec) if rec.status == "queued" || rec.status == "running" => (
+                    "409 Conflict",
+                    json!({ "error": format!("job `{id}` is still {}; wait until finished before deleting", rec.status) }),
+                ),
+                Some(_) => {
+                    map.remove(id);
+                    ("200 OK", json!({ "deleted": id }))
+                }
                 None => ("404 Not Found", json!({ "error": format!("job `{id}` not found") })),
             }
         }
@@ -615,6 +679,19 @@ mod tests {
         }
         assert!(png_path.exists());
 
+        // Reject nested/duplicate prefix paths and empty IDs cleanly
+        let (st_dup, _) = route_request("GET", &format!("/jobs//jobs/{job_id}"), b"", &state);
+        assert_eq!(st_dup, "404 Not Found");
+        let (st_empty, _) = route_request("GET", "/jobs/", b"", &state);
+        assert_eq!(st_empty, "404 Not Found");
+
+        // Blank output & format strings fall back to None instead of empty PathBuf
+        let parsed_blank = parse_create_job(br#"{"input":"a.svg","output":"   ","format":""}"#);
+        assert!(matches!(
+            parsed_blank,
+            Ok(ref r) if r.output.is_none() && r.format.is_none()
+        ));
+
         // Delete job record
         let (st_del, _) = route_request("DELETE", &format!("/jobs/{job_id}"), b"", &state);
         assert_eq!(st_del, "200 OK");
@@ -624,5 +701,38 @@ mod tests {
         drop(state);
         let _ = handle.join();
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn delete_rejects_active_queued_or_running_jobs_with_conflict() {
+        let (tx, _rx) = mpsc::channel::<QueuedJob>();
+        let jobs = Arc::new(Mutex::new(BTreeMap::new()));
+        if let Ok(mut m) = jobs.lock() {
+            m.insert(
+                "job_active".to_owned(),
+                JobRecord {
+                    id: "job_active".to_owned(),
+                    seq: 1,
+                    status: "running".to_owned(),
+                    input: "a.mp4".to_owned(),
+                    output: "b.mp4".to_owned(),
+                    progress: None,
+                    input_bytes: None,
+                    output_bytes: None,
+                    applied_ops: Vec::new(),
+                    elapsed_ms: None,
+                    error: None,
+                },
+            );
+        }
+        let state = ServerState {
+            jobs,
+            tx: Mutex::new(tx),
+            output_dir: PathBuf::from("/tmp"),
+            workers: 1,
+            api_key: None,
+        };
+        let (st, _) = route_request("DELETE", "/jobs/job_active", b"", &state);
+        assert_eq!(st, "409 Conflict");
     }
 }

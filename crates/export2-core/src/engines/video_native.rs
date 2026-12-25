@@ -1081,6 +1081,14 @@ pub fn measure_video_quality(reference: &Path, distorted: &Path) -> Result<Video
     })
 }
 
+fn sanitize_f32(v: f32, fallback: f32, min: f32, max: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(min, max)
+    } else {
+        fallback.clamp(min, max)
+    }
+}
+
 /// Detects scene changes, extracts keyframe stills (`scene_001.jpg`, ...), and renders a sharp
 /// non-black `hero_thumbnail.jpg` into `output_dir`.
 pub fn detect_video_scenes(
@@ -1093,7 +1101,7 @@ pub fn detect_video_scenes(
         return Err(Error::codec("video", "scene detection requires ffmpeg on host"));
     }
     fs::create_dir_all(output_dir).map_err(|e| Error::io(output_dir, e))?;
-    let thr = threshold.clamp(0.05, 0.95);
+    let thr = sanitize_f32(threshold, 0.3, 0.05, 0.95);
     let max_n = max_frames.clamp(1, 200);
     let out_pat = output_dir.join("scene_%03d.jpg");
     let vf = format!("select='gt(scene,{thr:.3})',showinfo");
@@ -1179,7 +1187,7 @@ pub fn export_video_sprites_vtt(
         return Err(Error::codec("video", "sprite VTT export requires ffmpeg on host"));
     }
     fs::create_dir_all(output_dir).map_err(|e| Error::io(output_dir, e))?;
-    let step = f64::from(interval_secs.clamp(0.2, 60.0));
+    let step = f64::from(sanitize_f32(interval_secs, 2.0, 0.2, 60.0));
     let cols = columns.clamp(1, 20);
     let tw = (thumb_width.clamp(64, 640)) & !1;
     let meta = probe_file_meta(input_path, Format::Mp4);
@@ -1730,11 +1738,12 @@ fn run_native_pipeline_to_file(
                 log.push(format!("trim video from {start_secs:.2}s"));
             }
             Operation::VideoFps { fps } => {
-                vfilters.push(format!("fps={fps:.3}"));
-                log.push(format!("set framerate {fps:.2} fps"));
+                let f = sanitize_f32(*fps, 24.0, 1.0, 240.0);
+                vfilters.push(format!("fps={f:.3}"));
+                log.push(format!("set framerate {f:.2} fps"));
             }
             Operation::VideoSpeed { factor } => {
-                let f = f64::from((*factor).clamp(0.1, 16.0));
+                let f = f64::from(sanitize_f32(*factor, 1.0, 0.1, 16.0));
                 vfilters.push(format!("setpts=PTS/{f:.4}"));
                 afilters.extend(build_atempo_chain(f));
                 log.push(format!("video speed x{f:.2}"));
@@ -1871,8 +1880,8 @@ fn run_native_pipeline_to_file(
                 fade_out_secs,
                 fade_audio,
             } => {
-                let fi = f64::from(fade_in_secs.max(0.0));
-                let fo = f64::from(fade_out_secs.max(0.0));
+                let fi = f64::from(sanitize_f32(*fade_in_secs, 0.0, 0.0, 3600.0));
+                let fo = f64::from(sanitize_f32(*fade_out_secs, 0.0, 0.0, 3600.0));
                 if fi > 0.01 {
                     vfilters.push(format!("fade=t=in:st=0:d={fi:.3}"));
                     if *fade_audio {
@@ -1899,13 +1908,13 @@ fn run_native_pipeline_to_file(
                 if *stabilize {
                     stabilize_requested = true;
                 }
-                if *denoise > 0.05 {
-                    let d = denoise.clamp(0.1, 10.0);
+                if denoise.is_finite() && *denoise > 0.05 {
+                    let d = sanitize_f32(*denoise, 1.0, 0.1, 10.0);
                     vfilters.push(format!("hqdn3d={d:.2}:{:.2}:{:.2}:{:.2}", d * 0.75, d * 1.5, d * 1.2));
                     log.push(format!("temporal denoise (hqdn3d={d:.1})"));
                 }
-                if *sharpen > 0.05 {
-                    let s = sharpen.clamp(0.1, 3.0);
+                if sharpen.is_finite() && *sharpen > 0.05 {
+                    let s = sanitize_f32(*sharpen, 0.5, 0.1, 3.0);
                     vfilters.push(format!("unsharp=5:5:{s:.2}:5:5:0.0"));
                     log.push(format!("sharpen video (unsharp={s:.2})"));
                 }
@@ -1924,7 +1933,10 @@ fn run_native_pipeline_to_file(
                 audio_path,
                 mix_original,
             } => {
-                state.replace_audio = Some((PathBuf::from(audio_path), mix_original.clamp(0.0, 1.0)));
+                state.replace_audio = Some((
+                    PathBuf::from(audio_path),
+                    sanitize_f32(*mix_original, 0.0, 0.0, 1.0),
+                ));
                 log.push(format!("replace/mix audio track from `{audio_path}`"));
             }
             Operation::VideoOverlay {
@@ -1937,8 +1949,8 @@ fn run_native_pipeline_to_file(
                 state.overlay = Some((
                     PathBuf::from(overlay_path),
                     *anchor,
-                    scale.clamp(0.05, 1.0),
-                    opacity.clamp(0.05, 1.0),
+                    sanitize_f32(*scale, 0.2, 0.05, 1.0),
+                    sanitize_f32(*opacity, 0.9, 0.05, 1.0),
                     *margin,
                 ));
                 log.push(format!("overlay `{overlay_path}` ({anchor:?})"));
@@ -1995,16 +2007,18 @@ fn run_native_pipeline_to_file(
                 blur,
                 ..
             } => {
-                if brightness.abs() > 0.001 || contrast.abs() > 0.001 || saturation.abs() > 0.001 {
-                    let b = brightness.clamp(-1.0, 1.0);
-                    let c = (1.0 + contrast).clamp(0.1, 3.0);
-                    let s = (1.0 + saturation).clamp(0.0, 3.0);
+                let b = sanitize_f32(*brightness, 0.0, -1.0, 1.0);
+                let c_delta = sanitize_f32(*contrast, 0.0, -0.9, 2.0);
+                let s_delta = sanitize_f32(*saturation, 0.0, -1.0, 2.0);
+                if b.abs() > 0.001 || c_delta.abs() > 0.001 || s_delta.abs() > 0.001 {
+                    let c = (1.0 + c_delta).clamp(0.1, 3.0);
+                    let s = (1.0 + s_delta).clamp(0.0, 3.0);
                     vfilters.push(format!(
                         "eq=brightness={b:.3}:contrast={c:.3}:saturation={s:.3}"
                     ));
                 }
-                if *blur > 0.05 {
-                    vfilters.push(format!("gblur=sigma={:.2}", blur.clamp(0.1, 32.0)));
+                if blur.is_finite() && *blur > 0.05 {
+                    vfilters.push(format!("gblur=sigma={:.2}", sanitize_f32(*blur, 1.0, 0.1, 32.0)));
                 }
                 log.push("apply video color grading".into());
             }
@@ -2921,6 +2935,9 @@ fn probe_cropdetect(in_path: &Path) -> Option<String> {
 /// Runs EBU R128 pass-1 loudness measurement and returns a linear pass-2 `loudnorm` filter
 /// expression (falling back cleanly to single-pass `loudnorm` on short/silent streams).
 fn measure_loudnorm_filter(in_path: &Path, i: f32, tp: f32, lra: f32) -> String {
+    let i = sanitize_f32(i, -14.0, -70.0, -5.0);
+    let tp = sanitize_f32(tp, -1.5, -9.0, 0.0);
+    let lra = sanitize_f32(lra, 11.0, 1.0, 50.0);
     let base = format!("loudnorm=I={i:.1}:TP={tp:.1}:LRA={lra:.1}");
     let pass1_af = format!("{base}:print_format=json");
     let Ok(out) = Command::new(ffmpeg_bin())
@@ -2978,6 +2995,8 @@ fn build_silence_trim_filters(
     noise_db: f32,
     min_silence: f32,
 ) -> Option<(String, String, usize)> {
+    let noise_db = sanitize_f32(noise_db, -35.0, -90.0, -5.0);
+    let min_silence = sanitize_f32(min_silence, 0.5, 0.05, 60.0);
     let af = format!("silencedetect=noise={noise_db:.1}dB:d={min_silence:.2}");
     let out = Command::new(ffmpeg_bin())
         .args([

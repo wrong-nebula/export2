@@ -48,6 +48,8 @@ pub fn run_stdio() -> Result<()> {
     Ok(())
 }
 
+const MAX_MCP_CONTENT_LENGTH: usize = 16 * 1024 * 1024;
+
 fn read_message<R: BufRead>(reader: &mut R) -> io::Result<Option<String>> {
     let mut first = String::new();
     let n = reader.read_line(&mut first)?;
@@ -60,7 +62,18 @@ fn read_message<R: BufRead>(reader: &mut R) -> io::Result<Option<String>> {
         let len_str = first
             .split_once(':')
             .map_or("", |(_, v)| v.trim());
-        let content_len: usize = len_str.parse().unwrap_or(0);
+        let content_len: usize = len_str.parse().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid MCP Content-Length header: `{len_str}`"),
+            )
+        })?;
+        if content_len > MAX_MCP_CONTENT_LENGTH {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("MCP Content-Length {content_len} exceeds 16 MiB cap"),
+            ));
+        }
         let mut header_line = String::new();
         loop {
             header_line.clear();
@@ -903,4 +916,25 @@ fn tool_definitions() -> Value {
             }
         }
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_message_rejects_oversized_or_malformed_content_length_without_panic() {
+        let mut huge = Cursor::new(b"Content-Length: 999999999999999\r\n\r\n".to_vec());
+        assert!(matches!(
+            read_message(&mut huge),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData
+        ));
+
+        let mut bad = Cursor::new(b"Content-Length: not-a-number\r\n\r\n".to_vec());
+        assert!(matches!(
+            read_message(&mut bad),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData
+        ));
+    }
 }

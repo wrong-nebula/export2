@@ -1161,6 +1161,110 @@ export function buildCliCommand(
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
+    if (hasVideoOp) {
+      // Emit strictly flags accepted by `export2 video` (crates/export2-cli/src/video.rs :: VideoArgs)
+      switch (op.op) {
+        case "resize":
+          if (op.width) parts.push(`--width ${op.width}`);
+          if (op.height) parts.push(`--height ${op.height}`);
+          break;
+        case "target-size":
+          parts.push(`--target-size ${op.max_kb}kb`);
+          break;
+        case "video-preset":
+          parts.push(`--preset ${shellQuote(op.preset)}`);
+          break;
+        case "video-codec":
+          parts.push(`--codec ${shellQuote(op.codec)}`);
+          break;
+        case "video-trim":
+          if (op.start_secs > 0) parts.push(`--start ${op.start_secs}`);
+          if (op.end_secs != null) parts.push(`--end ${op.end_secs}`);
+          else if (op.duration_secs != null) parts.push(`--duration ${op.duration_secs}`);
+          break;
+        case "video-fps":
+          parts.push(`--fps ${op.fps}`);
+          break;
+        case "video-speed":
+          parts.push(`--speed ${op.factor}`);
+          break;
+        case "video-mute":
+          parts.push("--mute");
+          break;
+        case "video-faststart":
+          parts.push("--faststart");
+          break;
+        case "video-deinterlace":
+          parts.push("--deinterlace");
+          break;
+        case "video-autocrop":
+          parts.push("--autocrop");
+          break;
+        case "video-contact-sheet":
+          parts.push(`--storyboard ${op.cols}x${op.rows}`);
+          break;
+        case "video-tracks":
+          if (op.audio_track != null) parts.push(`--audio-track ${op.audio_track}`);
+          if (op.subtitle_track != null) parts.push(`--subtitle-track ${op.subtitle_track}`);
+          if (op.keep_all_audio) parts.push("--keep-all-audio");
+          if (!op.keep_chapters) parts.push("--no-chapters");
+          if (op.audio_codec) parts.push(`--audio-codec ${shellQuote(op.audio_codec)}`);
+          if (op.audio_bitrate_kbps != null) parts.push(`--audio-bitrate ${op.audio_bitrate_kbps}`);
+          if (op.downmix_stereo) parts.push("--stereo");
+          break;
+        case "video-hdr-to-sdr":
+          parts.push(`--hdr-to-sdr ${shellQuote(op.mode)}`);
+          break;
+        case "video-encode-opts":
+          if (op.pix_fmt) parts.push(`--pix-fmt ${shellQuote(op.pix_fmt)}`);
+          if (op.ten_bit) parts.push("--ten-bit");
+          if (op.two_pass) parts.push("--two-pass");
+          if (op.hwaccel_decode) parts.push("--hwaccel");
+          if (op.vsync_cfr) parts.push("--cfr");
+          if (op.tune) parts.push(`--tune ${shellQuote(op.tune)}`);
+          if (op.lossless_copy) parts.push("--lossless");
+          if (op.gop != null) parts.push(`--gop ${op.gop}`);
+          break;
+        case "video-rotate":
+          if (op.degrees) parts.push(`--rotate ${op.degrees}`);
+          if (op.flip_h) parts.push("--flip-h");
+          if (op.flip_v) parts.push("--flip-v");
+          break;
+        case "video-crop":
+          parts.push(`--crop ${op.width}x${op.height}+${op.x}+${op.y}`);
+          break;
+        case "video-fade":
+          if (op.fade_in_secs > 0) parts.push(`--fade-in ${op.fade_in_secs}`);
+          if (op.fade_out_secs > 0) parts.push(`--fade-out ${op.fade_out_secs}`);
+          break;
+        case "video-cleanup":
+          if (op.denoise > 0) parts.push(`--denoise ${op.denoise}`);
+          if (op.sharpen > 0) parts.push(`--sharpen ${op.sharpen}`);
+          if (op.stabilize) parts.push("--stabilize");
+          break;
+        case "video-reverse":
+          parts.push(op.boomerang ? "--boomerang" : "--reverse");
+          break;
+        case "video-replace-audio":
+          parts.push(`--replace-audio ${shellQuote(op.audio_path)}`);
+          if (op.mix_original > 0) parts.push(`--mix-audio ${op.mix_original}`);
+          break;
+        case "video-overlay":
+          parts.push(`--overlay ${shellQuote(op.overlay_path)}`);
+          parts.push(`--overlay-anchor ${shellQuote(op.anchor)}`);
+          parts.push(`--overlay-scale ${op.scale}`);
+          parts.push(`--overlay-opacity ${op.opacity}`);
+          break;
+        case "video-loudnorm":
+          parts.push(`--loudnorm --target-lufs ${op.target_lufs} --true-peak ${op.true_peak_db}`);
+          break;
+        case "video-trim-silence":
+          parts.push(`--trim-silence --silence-db ${op.noise_db} --min-silence ${op.min_silence_secs}`);
+          break;
+      }
+      continue;
+    }
+
     switch (op.op) {
       case "strip-layers":
         if (op.target.mode === "matching") {
@@ -1221,7 +1325,7 @@ export function buildCliCommand(
         parts.push(`--duotone ${shellQuote(`${op.shadow}:${op.highlight}`)}`);
         break;
       case "aspect-frame":
-        parts.push(`--aspect "${op.ratio_w}:${op.ratio_h}" --aspect-width ${op.width} --aspect-mode ${op.mode}`);
+        parts.push(`--aspect ${shellQuote(`${op.ratio_w}:${op.ratio_h}`)} --aspect-width ${op.width} --aspect-mode ${shellQuote(op.mode)}`);
         break;
       case "stamp":
         parts.push(`--stamp ${shellQuote(op.text)}`);
@@ -1253,78 +1357,17 @@ export function buildCliCommand(
         if (op.ground_y) parts.push("--ground-y");
         if (op.normalize_unit) parts.push("--normalize-3d");
         break;
-      case "video-preset":
-        parts.push(`--preset ${op.preset}`);
-        break;
-      case "video-codec":
-        parts.push(`--codec ${op.codec}`);
-        break;
-      case "video-trim":
-        if (op.start_secs > 0) parts.push(`--start ${op.start_secs}`);
-        if (op.end_secs != null) parts.push(`--end ${op.end_secs}`);
-        else if (op.duration_secs != null) parts.push(`--duration ${op.duration_secs}`);
-        break;
-      case "video-fps":
-        parts.push(`--fps ${op.fps}`);
-        break;
-      case "video-speed":
-        parts.push(`--speed ${op.factor}`);
-        break;
-      case "video-mute":
-        parts.push("--mute");
-        break;
-      case "video-faststart":
-        parts.push("--faststart");
-        break;
-      case "video-deinterlace":
-        parts.push("--deinterlace");
-        break;
-      case "video-autocrop":
-        parts.push("--autocrop");
-        break;
-      case "video-hdr-to-sdr":
-        parts.push(`--hdr-to-sdr ${op.mode}`);
-        break;
-      case "video-encode-opts":
-        if (op.ten_bit) parts.push("--ten-bit");
-        if (op.two_pass) parts.push("--two-pass");
-        if (op.hwaccel_decode) parts.push("--hwaccel");
-        if (op.vsync_cfr) parts.push("--cfr");
-        if (op.lossless_copy) parts.push("--lossless");
-        if (op.gop != null) parts.push(`--gop ${op.gop}`);
-        break;
-      case "video-rotate":
-        if (op.degrees) parts.push(`--rotate ${op.degrees}`);
-        if (op.flip_h) parts.push("--flip-h");
-        if (op.flip_v) parts.push("--flip-v");
-        break;
-      case "video-crop":
-        parts.push(`--crop ${op.width}x${op.height}+${op.x}+${op.y}`);
-        break;
-      case "video-fade":
-        if (op.fade_in_secs > 0) parts.push(`--fade-in ${op.fade_in_secs}`);
-        if (op.fade_out_secs > 0) parts.push(`--fade-out ${op.fade_out_secs}`);
-        break;
-      case "video-cleanup":
-        if (op.denoise > 0) parts.push(`--denoise ${op.denoise}`);
-        if (op.sharpen > 0) parts.push(`--sharpen ${op.sharpen}`);
-        if (op.stabilize) parts.push("--stabilize");
-        break;
-      case "video-reverse":
-        parts.push(op.boomerang ? "--boomerang" : "--reverse");
-        break;
-      case "video-loudnorm":
-        parts.push(`--loudnorm --target-lufs ${op.target_lufs}`);
-        break;
-      case "video-trim-silence":
-        parts.push(`--trim-silence --silence-db ${op.noise_db}`);
-        break;
       case "optimize":
         parts.push("--optimize");
         break;
     }
   }
-  if (quality && (targetFormat === "jpeg" || targetFormat === "webp")) {
+  if (
+    quality &&
+    (targetFormat === "jpeg" ||
+      targetFormat === "webp" ||
+      (hasVideoOp && ["mp4", "mov", "mkv", "webm", "m4v"].includes(targetFormat)))
+  ) {
     parts.push(`--quality ${quality}`);
   }
   return parts.join(" \\\n  ");

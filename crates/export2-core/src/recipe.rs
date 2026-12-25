@@ -729,18 +729,22 @@ pub struct ColorSwap {
 pub enum VideoPreset {
     /// Fast web-ready 1080p H.264 MP4 with `+faststart` and AAC 160k.
     #[default]
+    #[serde(rename = "web-1080p", alias = "web1080p")]
     Web1080p,
     /// Compact web-ready 720p H.264 MP4 with `+faststart` and AAC 128k.
+    #[serde(rename = "web-720p", alias = "web720p")]
     Web720p,
     /// Vertical 1080x1920 9:16 social cut (Reels / Shorts / `TikTok`).
     SocialVertical,
     /// High-compatibility 1080p60 H.264 MP4 tuned for X / Twitter.
     XTwitter,
     /// Automatically bitrate-budgeted H.264 MP4 guaranteed under 8 MB.
+    #[serde(rename = "discord-8mb", alias = "discord8mb")]
     Discord8mb,
     /// Hardware-accelerated Apple H.265/HEVC (`hvc1` tag) MP4/MOV.
     AppleHevc,
     /// Studio editing intermediate Apple `ProRes` 422 MOV.
+    #[serde(rename = "prores-422", alias = "prores422")]
     Prores422,
     /// High-efficiency archival AV1 + Opus video.
     ArchiveAv1,
@@ -761,8 +765,10 @@ pub enum VideoCodec {
     #[default]
     Auto,
     /// H.264 / AVC (`h264_videotoolbox` / `h264_nvenc` / `libx264`).
+    #[serde(alias = "avc", alias = "x264")]
     H264,
     /// H.265 / HEVC (`hevc_videotoolbox` / `hevc_nvenc` / `libx265`).
+    #[serde(alias = "hevc", alias = "x265")]
     H265,
     /// AV1 (`av1_nvenc` / `libsvtav1`).
     Av1,
