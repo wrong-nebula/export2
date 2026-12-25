@@ -6,7 +6,7 @@
 
 Convert and edit creative files in one step.
 
-Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 129 image, photo/RAW, document/office, data/spreadsheet, vector, animation, video, subtitle, 3D, audio, font, and palette formats (136 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
+Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 140 image, photo/RAW, document/office, data/spreadsheet, localization/config, vector, animation, video, subtitle, 3D, audio, font, and palette formats (147 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, iOS/Android/Flutter localization sync & `.env` secret scrubbing, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
 
 ![Export² multi-format pipeline preview](./docs/preview.png)
 
@@ -65,13 +65,18 @@ export2 data sales.csv -o clean.xlsx --dedupe --filter revenue:gte:2000 --sort r
 export2 data metrics.xlsx -o seed.sql --select customer,email,revenue --limit 100 --mask-pii
 export2 data-merge sales.csv events.jsonl -o workbook.xlsx
 
+# Localization, App Configs, Calendar & Contacts: iOS/Android/Flutter sync, secret scrubbing & multi-locale merge
+export2 loc app.xcstrings -o strings.xml --fill-missing --placeholders printf --sort
+export2 loc .env -o .env.example --redact-secrets
+export2 loc-merge en.arb fr.arb es.strings -o unified.xcstrings
+
 # Run a recipe across a folder (bounded workers, atomic writes, resumable), or watch for incoming files
 export2 run examples/design-pipeline.yaml ./raw -o ./dist --jobs 4 --atomic --skip-existing
 export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
 
-# Perceptual diff heatmap, policy audit with auto-fix (PII, rows, pages, metadata), or MCP stdio server
+# Perceptual diff heatmap, policy audit with auto-fix (PII, secrets, missing locales, rows, pages), or MCP stdio server
 export2 diff before.png after.png --heatmap diff.png
-export2 check ./assets --forbid-pii --max-rows 5000 --fix
+export2 check ./assets --forbid-pii --forbid-secrets --forbid-missing-translations --fix
 export2 mcp
 ```
 
@@ -90,6 +95,7 @@ bun run tauri dev  # Native Tauri v2 app
 | :--- | :--- | :--- |
 | **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
+| **Localization & Configs** | XCSTRINGS, `.strings`, Android `strings.xml`, ARB, PO/POT, XLIFF, `.properties`, INI, `.env`, ICS, VCF | Pure-Rust cross-platform catalog sync (`iOS <-> Android <-> Flutter <-> Gettext <-> XLIFF <-> CSV/XLSX`), missing-translation fill, placeholder mismatch audit & normalization (`%@`/`%s`/`{0}`/`{{0}}`), `.env` secret detection & redaction, multi-locale merge (`loc-merge`), and per-locale explode |
 | **Data & Spreadsheets** | CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL | Pure-Rust Excel OOXML/CSV/JSONL/YAML/TOML/XML/SQL schema inference, PII detection & masking (`--mask-pii`), column select, row filter/sort/dedupe/limit, multi-sheet workbook merge (`data-merge`) & explode, and cross-export to Markdown/HTML/PDF/PNG tables |
 | **Documents & Office** | PDF, DOCX, PPTX, EPUB, Markdown, RTF | Pure-Rust PDF 1.x/OOXML/EPUB/RTF inspect, cross-convert, multi-page PDF writer with diagonal watermarks, page/slide slicing, in-place embedded image compression, metadata stripping, multi-document PDF merge (`doc-merge`), and asset explosion (`explode`) |
 | **Photo, RAW & Print** | AVIF, JXL, DNG, CR2, NEF, ARW, TIFF (RGB/CMYK), PDF (`/DeviceCMYK`), HEIC, JPEG | Pure-Rust EXIF/GPS/ICC/XMP inspection, linear-light RAW develop (EV, WB, highlights/shadows, vibrance), auto-orient, strip GPS, copyright/artist tagging, 300 DPI bleed + crop marks + FOGRA39/SWOP CMYK TIFF & PDF (`/MediaBox`/`/BleedBox`/`/TrimBox`) |
@@ -107,6 +113,7 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 
 - **Video & Streaming:** `mp4`, `mov`, `mkv`, `webm`, `avi`, `m4v`, `3gp`, `flv`, `ts`, `ogv`, `y4m`, `mjpeg`, `m3u8`
 - **Subtitles & Lyrics:** `srt`, `vtt`, `ass`, `ssa`, `sbv`, `sub`, `lrc`, `ttml`, `scc`, `subjson`
+- **Localization & Configs:** `xcstrings`, `strings`, `android.xml`, `arb`, `po`, `pot`, `xliff`, `xlf`, `properties`, `ini`, `cfg`, `env`, `ics`, `vcf`
 - **Data & Spreadsheets:** `csv`, `tsv`, `xlsx`, `json`, `jsonl`, `yaml`, `toml`, `xml`, `sql`
 - **Documents & Office:** `pdf`, `md`, `docx`, `pptx`, `epub`, `rtf`
 - **Photo & Camera RAW:** `avif`, `jxl`, `dng`, `cr2`, `nef`, `arw`
@@ -143,7 +150,7 @@ Export² is engineered for speed without downgrading output quality (every optim
 | Path | Role |
 | :--- | :--- |
 | `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
-| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 21-tool MCP server |
+| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 23-tool MCP server |
 | `docker/` | Production CPU (`Dockerfile`) and NVIDIA NVENC (`Dockerfile.nvidia`) container images |
 | `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
 | `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision, Core ML (ANE), and AVFoundation |
@@ -164,7 +171,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (81 tests across 19 suites) and 8 concurrent stateful Tear MBT suites
+# Property-based (88 tests across 20 suites) and 9 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear

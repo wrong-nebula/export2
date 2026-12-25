@@ -134,7 +134,18 @@ export type Format =
   | "yaml"
   | "toml"
   | "xmldata"
-  | "sql";
+  | "sql"
+  | "xcstrings"
+  | "strings"
+  | "android-xml"
+  | "arb"
+  | "po"
+  | "xliff"
+  | "properties"
+  | "ini"
+  | "env"
+  | "ics"
+  | "vcf";
 
 export type MediaKind =
   | "raster"
@@ -148,7 +159,8 @@ export type MediaKind =
   | "video"
   | "subtitle"
   | "document"
-  | "data";
+  | "data"
+  | "localization";
 
 export interface LayerInfo {
   name: string;
@@ -257,6 +269,25 @@ export interface DataInfo {
   preview_rows: string[][];
 }
 
+export interface CatalogPreviewRow {
+  key: string;
+  value: string;
+  translation?: string | null;
+  section?: string | null;
+  note?: string | null;
+}
+
+export interface LocalizationInfo {
+  kind: string;
+  entry_count: number;
+  locales: string[];
+  missing_translations: number;
+  placeholder_mismatches: string[];
+  duplicate_keys: number;
+  secret_keys: string[];
+  preview_entries: CatalogPreviewRow[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -272,6 +303,7 @@ export interface AssetInspection {
   photo?: PhotoInfo | null;
   document?: DocumentInfo | null;
   data?: DataInfo | null;
+  localization?: LocalizationInfo | null;
   export_targets: Format[];
 }
 
@@ -471,6 +503,12 @@ export type Operation =
   | { op: "data-dedupe"; columns?: string[] | null }
   | { op: "data-limit"; offset: number; limit: number }
   | { op: "data-mask-pii"; columns?: string[] | null }
+  | { op: "loc-sort-keys"; descending: boolean }
+  | { op: "loc-dedupe-keys" }
+  | { op: "loc-filter"; locale?: string | null; missing_only: boolean; prefix?: string | null }
+  | { op: "loc-fill-missing"; fallback?: string | null }
+  | { op: "loc-normalize-placeholders"; style: string }
+  | { op: "loc-redact-secrets" }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -589,6 +627,9 @@ export interface AssetPolicy {
   forbid_author_metadata?: boolean;
   max_rows?: number | null;
   forbid_pii?: boolean;
+  forbid_missing_translations?: boolean;
+  forbid_placeholder_mismatches?: boolean;
+  forbid_secrets?: boolean;
 }
 
 export interface PolicyViolation {

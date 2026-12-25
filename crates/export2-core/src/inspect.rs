@@ -40,6 +40,9 @@ pub struct AssetInspection {
     /// Tabular / structured dataset schema and PII inspection metadata (CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<DataInfo>,
+    /// Localization, app config, calendar, or contacts catalog summary (XCSTRINGS, STRINGS, Android XML, ARB, PO, XLIFF, PROPERTIES, INI, ENV, ICS, VCF).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub localization: Option<LocalizationInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -63,6 +66,7 @@ impl AssetInspection {
             photo: None,
             document: None,
             data: None,
+            localization: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -294,4 +298,47 @@ pub struct DataInfo {
     /// Up to 5 leading rows for instant inspection and preview.
     #[serde(default)]
     pub preview_rows: Vec<Vec<String>>,
+}
+
+/// Preview row for a localization, config, calendar, or contact catalog entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogPreviewRow {
+    /// Entry key, UID, or contact display name.
+    pub key: String,
+    /// Source string, config value, event summary, or primary email/phone.
+    pub value: String,
+    /// Primary target translation or secondary field (e.g. `dtstart` or `tel`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
+    /// Optional INI section, Gettext `msgctxt`, or record type (`VEVENT`/`VCARD`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// Optional translator comment, location, or organization note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Structural and audit summary for localization catalogs, app configs, calendars, and contacts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalizationInfo {
+    /// Catalog category (`"localization"`, `"config"`, `"calendar"`, or `"contacts"`).
+    pub kind: String,
+    /// Total number of entries/keys/events/contacts.
+    pub entry_count: usize,
+    /// Languages or scopes discovered in the catalog.
+    #[serde(default)]
+    pub locales: Vec<String>,
+    /// Count of empty / missing translations across target locales.
+    pub missing_translations: usize,
+    /// Keys whose translation placeholders (`%s`, `%@`, `{name}`, `{{var}}`) do not match source.
+    #[serde(default)]
+    pub placeholder_mismatches: Vec<String>,
+    /// Count of duplicate keys detected in the source catalog.
+    pub duplicate_keys: usize,
+    /// Keys carrying detected unmasked secrets (`API_KEY`, `SECRET`, `TOKEN`, `PASSWORD`, credentials).
+    #[serde(default)]
+    pub secret_keys: Vec<String>,
+    /// Up to 12 leading entries for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_entries: Vec<CatalogPreviewRow>,
 }

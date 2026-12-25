@@ -50,7 +50,7 @@ fn mcp_stdio_initialize_list_inspect_and_convert() {
         "method": "tools/list"
     }));
     let list = tools["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(list.len(), 21);
+    assert_eq!(list.len(), 23);
 
     // 2b. video_accel_probe over MCP
     let probe = send(&json!({

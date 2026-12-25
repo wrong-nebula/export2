@@ -59,11 +59,22 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Toml
         | Format::XmlData
         | Format::Sql => crate::engines::data::explode_data(format, bytes, &stem)?,
+        Format::Xcstrings
+        | Format::AppleStrings
+        | Format::AndroidXml
+        | Format::Arb
+        | Format::Po
+        | Format::Xliff
+        | Format::Properties
+        | Format::Ini
+        | Format::Dotenv
+        | Format::Ics
+        | Format::Vcf => crate::engines::localization::explode_localization(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),
                 format!(
-                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, PDF/DOCX/PPTX/EPUB documents, and spreadsheet/data files (got {other})"
+                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, PDF/DOCX/PPTX/EPUB documents, spreadsheet/data files, and localization/config catalogs (got {other})"
                 ),
             ));
         }

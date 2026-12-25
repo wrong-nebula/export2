@@ -1001,6 +1001,71 @@ export function getSampleAssets(): SampleAsset[] {
           '{"event_id":"ev_4","action":"audit","user_ip":"192.168.14.9","description":"pii_scan","latency_ms":12}\n',
       ),
     },
+    {
+      id: "sample-xcstrings",
+      label: "Catalog XCSTRINGS",
+      name: "app-catalog.xcstrings",
+      kindLabel: "XCSTRINGS · 3 locales",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            sourceLanguage: "en",
+            version: "1.0",
+            strings: {
+              "nav.home": {
+                comment: "Primary home tab label",
+                localizations: {
+                  en: { stringUnit: { state: "translated", value: "Home" } },
+                  fr: { stringUnit: { state: "translated", value: "Accueil" } },
+                  es: { stringUnit: { state: "translated", value: "Inicio" } },
+                },
+              },
+              "welcome.greeting": {
+                comment: "Hero greeting banner",
+                localizations: {
+                  en: { stringUnit: { state: "translated", value: "Welcome back, %@!" } },
+                  fr: { stringUnit: { state: "translated", value: "Bon retour, %@ !" } },
+                  es: { stringUnit: { state: "new", value: "" } },
+                },
+              },
+              "export.count": {
+                comment: "Export summary badge",
+                localizations: {
+                  en: { stringUnit: { state: "translated", value: "Exported %lld files to %@" } },
+                  fr: { stringUnit: { state: "translated", value: "%lld fichiers exportes" } },
+                  es: { stringUnit: { state: "translated", value: "%lld archivos exportados a %@" } },
+                },
+              },
+              "action.cancel": {
+                comment: "Dismiss button",
+                localizations: {
+                  en: { stringUnit: { state: "translated", value: "Cancel" } },
+                  fr: { stringUnit: { state: "translated", value: "Annuler" } },
+                  es: { stringUnit: { state: "translated", value: "Cancelar" } },
+                },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-env",
+      label: "Config ENV",
+      name: "deploy.env",
+      kindLabel: "ENV · secrets audit",
+      bytesBase64: utf8ToBase64(
+        "# Production deployment configuration\n" +
+          "APP_NAME=export2-studio\n" +
+          "APP_REGION=us-west-2\n" +
+          "LOG_LEVEL=info\n" +
+          "TOKEN_TTL_SECS=3600\n" +
+          "STRIPE_SECRET_KEY=sk_live_demo9876543210abcdef\n" +
+          "DATABASE_URL=postgres://admin:supersecret@db.internal:5432/export2\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

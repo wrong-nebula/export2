@@ -13,7 +13,8 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, merge_data_to_xlsx, merge_documents_to_pdf, pack_atlas, probe_video_accel, process_bytes_with_options,
+    inspect_file, merge_data_to_xlsx, merge_documents_to_pdf, merge_localizations, pack_atlas,
+    probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -119,6 +120,15 @@ enum Command {
         /// Fail on spreadsheets/datasets containing unmasked PII (emails, phones, SSNs, IPs, secrets).
         #[arg(long)]
         forbid_pii: bool,
+        /// Flag localization catalogs with missing / empty translations (auto-fixable with `--fix`).
+        #[arg(long)]
+        forbid_missing_translations: bool,
+        /// Flag localization catalogs with mismatched placeholders (`%s`, `%@`, `{name}`).
+        #[arg(long)]
+        forbid_placeholder_mismatches: bool,
+        /// Flag `.env` / config / localization files containing unmasked secrets (auto-fixable with `--fix`).
+        #[arg(long)]
+        forbid_secrets: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -374,6 +384,68 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+
+    /// Localization, app configs, calendar & contacts: cross-convert `xcstrings`, `.strings`, Android `strings.xml`, `.arb`, `.po`, `.xliff`, `.properties`, `.ini`, `.env`, `.ics`, `.vcf`, `CSV`/`XLSX`.
+    Loc(Box<LocArgs>),
+
+    /// Merge multiple localization or config files (e.g. `en.arb`, `fr.arb`, `de.po`) into one unified `.xcstrings`, `.xliff`, `.xlsx`, or `.csv`.
+    LocMerge {
+        /// Ordered input localization/config files to merge.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination unified catalog path (`.xcstrings`, `.xliff`, `.xlsx`, `.csv`, `.env`, `.ics`, `.vcf`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "CLI boolean flags map directly to clap options"
+)]
+struct LocArgs {
+    /// Input localization, config, calendar, contacts, or spreadsheet file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit output format (`xcstrings`, `strings`, `android-xml`, `arb`, `po`, `xliff`, `properties`, `ini`, `env`, `ics`, `vcf`, `csv`, `xlsx`, `markdown`, `html`, `pdf`, `png`).
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Deterministically sort catalog keys alphabetically.
+    #[arg(long)]
+    sort: bool,
+    /// Sort descending when `--sort` is set.
+    #[arg(long)]
+    desc: bool,
+    /// Deduplicate repeated keys (keeping last entry).
+    #[arg(long)]
+    dedupe: bool,
+    /// Keep only translations for this locale alongside the source language.
+    #[arg(long)]
+    locale: Option<String>,
+    /// Keep only entries with empty / missing translations.
+    #[arg(long)]
+    missing_only: bool,
+    /// Keep only entries whose key starts with this prefix.
+    #[arg(long)]
+    prefix: Option<String>,
+    /// Fill missing / empty translations from source text (optionally pass a prefix like `[TODO] `).
+    #[arg(long, num_args = 0..=1, default_missing_value = "")]
+    fill_missing: Option<String>,
+    /// Normalize format placeholders (`printf`, `apple`, `icu`, `mustache`).
+    #[arg(long)]
+    placeholders: Option<String>,
+    /// Redact detected unmasked secrets (`API_KEY`, `SECRET`, `TOKEN`, `PASSWORD`, DSNs) with `REDACTED`.
+    #[arg(long)]
+    redact_secrets: bool,
+    /// Emit structured JSON summary.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -975,6 +1047,9 @@ fn main() -> Result<()> {
             forbid_author_metadata,
             max_rows,
             forbid_pii,
+            forbid_missing_translations,
+            forbid_placeholder_mismatches,
+            forbid_secrets,
             fix,
             json,
         } => cmd_check(
@@ -990,6 +1065,9 @@ fn main() -> Result<()> {
                 forbid_author_metadata,
                 max_rows,
                 forbid_pii,
+                forbid_missing_translations,
+                forbid_placeholder_mismatches,
+                forbid_secrets,
             },
             fix,
             json,
@@ -1173,6 +1251,12 @@ fn main() -> Result<()> {
         Command::DocMerge { inputs, output } => cmd_doc_merge(&inputs, &output),
         Command::Data(args) => cmd_data(*args),
         Command::DataMerge { inputs, output } => cmd_data_merge(&inputs, &output),
+        Command::Loc(args) => cmd_loc(*args),
+        Command::LocMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_loc_merge(&inputs, &output, format),
     }
 }
 
@@ -1304,6 +1388,120 @@ fn cmd_data_merge(inputs: &[PathBuf], output: &Path) -> Result<()> {
         output.display(),
         merged.len()
     );
+    Ok(())
+}
+
+fn infer_loc_target_from_path(path: &Path) -> Option<Format> {
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        let lower = name.to_ascii_lowercase();
+        if lower == ".env" || lower.starts_with(".env.") {
+            return Some(Format::Dotenv);
+        }
+        if lower == "strings.xml" || lower.ends_with(".android.xml") {
+            return Some(Format::AndroidXml);
+        }
+    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .and_then(|e| {
+            if e.eq_ignore_ascii_case("json") {
+                Some(Format::JsonData)
+            } else if e.eq_ignore_ascii_case("xml") {
+                Some(Format::AndroidXml)
+            } else {
+                e.parse::<Format>().ok()
+            }
+        })
+}
+
+fn cmd_loc_merge(inputs: &[PathBuf], output: &Path, explicit_format: Option<Format>) -> Result<()> {
+    let mut buffers = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let b = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        buffers.push(b);
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = buffers
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let target = explicit_format
+        .or_else(|| infer_loc_target_from_path(output))
+        .unwrap_or(Format::Xcstrings);
+    let merged = merge_localizations(&refs, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² loc-merge: {} files -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_loc(args: LocArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.dedupe {
+        ops.push(Operation::LocDedupeKeys);
+    }
+    if args.locale.is_some() || args.missing_only || args.prefix.is_some() {
+        ops.push(Operation::LocFilter {
+            locale: args.locale,
+            missing_only: args.missing_only,
+            prefix: args.prefix,
+        });
+    }
+    if let Some(fb) = args.fill_missing {
+        let is_non_empty = !fb.trim().is_empty();
+        ops.push(Operation::LocFillMissing {
+            fallback: is_non_empty.then_some(fb),
+        });
+    }
+    if let Some(style) = args.placeholders {
+        ops.push(Operation::LocNormalizePlaceholders { style });
+    }
+    if args.redact_secrets {
+        ops.push(Operation::LocRedactSecrets);
+    }
+    if args.sort {
+        ops.push(Operation::LocSortKeys {
+            descending: args.desc,
+        });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_loc_target_from_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "localization_after": res.after.localization,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² loc: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+    }
     Ok(())
 }
 
@@ -2546,6 +2744,25 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
         }
         if !data.pii_columns.is_empty() {
             println!("  PII warning: {}", data.pii_columns.join(", "));
+        }
+    }
+    if let Some(loc) = &info.localization {
+        println!(
+            "  catalog ({}): {} entry(ies) | locales: {} | missing: {} | dupes: {}",
+            loc.kind,
+            loc.entry_count,
+            loc.locales.join(", "),
+            loc.missing_translations,
+            loc.duplicate_keys
+        );
+        if !loc.placeholder_mismatches.is_empty() {
+            println!(
+                "  placeholder mismatches: {}",
+                loc.placeholder_mismatches.join(", ")
+            );
+        }
+        if !loc.secret_keys.is_empty() {
+            println!("  secret warning: {}", loc.secret_keys.join(", "));
         }
     }
     Ok(())

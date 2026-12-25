@@ -19,7 +19,8 @@ use export2_core::{
     AssetInspection, AssetPolicy, BundleEntry, CombineInput, Format, Operation, Rgba,
     assemble_apng_bytes, assemble_gif_bytes, check_bytes, compile_natural_language_recipe,
     contact_sheet_bytes, create_zip_bundle, diff_bytes, explode_bytes, inspect_bytes,
-    merge_data_to_xlsx, merge_documents_to_pdf, pack_atlas_bytes, process_bytes,
+    merge_data_to_xlsx, merge_documents_to_pdf, merge_localizations, pack_atlas_bytes,
+    process_bytes,
 };
 use serde::{Deserialize, Serialize};
 
@@ -407,7 +408,18 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
         | Format::Yaml
         | Format::Toml
         | Format::XmlData
-        | Format::Sql => {
+        | Format::Sql
+        | Format::Xcstrings
+        | Format::AppleStrings
+        | Format::AndroidXml
+        | Format::Arb
+        | Format::Po
+        | Format::Xliff
+        | Format::Properties
+        | Format::Ini
+        | Format::Dotenv
+        | Format::Ics
+        | Format::Vcf => {
             let fallback = format!("preview.{}", format.extension());
             let effective_hint = hint.unwrap_or_else(|| Path::new(&fallback));
             process_bytes(bytes, Some(effective_hint), &[], Some(Format::Png), None)
@@ -477,7 +489,18 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::Yaml
         | Format::Toml
         | Format::XmlData
-        | Format::Sql => {
+        | Format::Sql
+        | Format::Xcstrings
+        | Format::AppleStrings
+        | Format::AndroidXml
+        | Format::Arb
+        | Format::Po
+        | Format::Xliff
+        | Format::Properties
+        | Format::Ini
+        | Format::Dotenv
+        | Format::Ics
+        | Format::Vcf => {
             let fallback = format!("preview.{}", format.extension());
             process_bytes(
                 bytes,
@@ -1200,6 +1223,70 @@ pub extern "C" fn export2_doc_merge(ptr: *const u8, len: usize) {
 pub extern "C" fn export2_data_merge(ptr: *const u8, len: usize) {
     dispatch_c_abi(ptr, len, |s| {
         let v = data_merge_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmLocMergeRequest {
+    items: Vec<WasmCombineItem>,
+    #[serde(default)]
+    target_format: Option<Format>,
+}
+
+/// Merges multiple localization or config catalogs into one unified target catalog with live preview PNG.
+#[must_use]
+pub fn loc_merge_json(request_json: &str) -> String {
+    match loc_merge_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+fn loc_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmLocMergeRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid request JSON: {e}"))?;
+    if req.items.is_empty() {
+        return Err("loc_merge requires at least one catalog item".to_owned());
+    }
+    let target = req.target_format.unwrap_or(Format::Xcstrings);
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.items.len());
+    for item in req.items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.name))?;
+        decoded.push((item.name, bytes));
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = decoded
+        .iter()
+        .map(|(name, bytes)| (bytes.as_slice(), Some(Path::new(name.as_str()))))
+        .collect();
+    let merged_bytes = merge_localizations(&refs, target).map_err(|e| e.to_string())?;
+    let fallback_name = format!("merged.{}", target.extension());
+    let info = inspect_bytes(&merged_bytes, Some(Path::new(&fallback_name)))
+        .map_err(|e| e.to_string())?;
+    let preview_png = preview_png_for_output(target, &merged_bytes)
+        .map(|png| base64::engine::general_purpose::STANDARD.encode(png));
+    let loc = info.localization.as_ref();
+    Ok(serde_json::json!({
+        "format": target,
+        "outputBase64": base64::engine::general_purpose::STANDARD.encode(&merged_bytes),
+        "previewPngBase64": preview_png,
+        "byteSize": merged_bytes.len(),
+        "inputCount": decoded.len(),
+        "entryCount": loc.map_or(0, |l| l.entry_count),
+        "locales": loc.map_or_else(Vec::new, |l| l.locales.clone()),
+        "missingTranslations": loc.map_or(0, |l| l.missing_translations),
+    }))
+}
+
+/// C-ABI WASM entrypoint for `merge_localizations` (N-to-1 multi-locale catalog merge).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_loc_merge(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = loc_merge_inner(s)?;
         serde_json::to_string(&v).map_err(|e| e.to_string())
     });
 }

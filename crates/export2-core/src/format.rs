@@ -38,6 +38,8 @@ pub enum MediaKind {
     Document,
     /// Spreadsheets, tabular datasets, and structured configs (CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL).
     Data,
+    /// Localization catalogs, app configs, calendars, and contacts (XCSTRINGS, STRINGS, Android XML, ARB, PO, XLIFF, PROPERTIES, INI, ENV, ICS, VCF).
+    Localization,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -304,10 +306,35 @@ pub enum Format {
     XmlData,
     /// SQL `CREATE TABLE` + `INSERT INTO` batch script (`.sql`).
     Sql,
+    /// Apple Xcode String Catalog JSON (`.xcstrings`).
+    Xcstrings,
+    /// Apple iOS/macOS Localizable Strings (`.strings`).
+    #[serde(rename = "strings")]
+    AppleStrings,
+    /// Android `strings.xml` resource catalog (`.android.xml`).
+    #[serde(rename = "android-xml")]
+    AndroidXml,
+    /// Flutter Application Resource Bundle JSON (`.arb`).
+    Arb,
+    /// GNU Gettext Portable Object translation catalog (`.po`, `.pot`).
+    Po,
+    /// OASIS XLIFF 1.2 / 2.0 localization interchange XML (`.xliff`, `.xlf`).
+    Xliff,
+    /// Java / JVM Properties resource bundle (`.properties`).
+    Properties,
+    /// INI / CFG sectioned configuration file (`.ini`, `.cfg`).
+    Ini,
+    /// Environment variable configuration file (`.env`).
+    #[serde(rename = "env")]
+    Dotenv,
+    /// RFC 5545 iCalendar event schedule (`.ics`).
+    Ics,
+    /// RFC 6350 vCard contacts bundle (`.vcf`).
+    Vcf,
 }
 
 impl Format {
-    /// Returns a slice of all 129 core media formats supported by `export2-core`.
+    /// Returns a slice of all 140 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -329,7 +356,9 @@ impl Format {
             Self::Sub, Self::Lrc, Self::Ttml, Self::Scc, Self::SubJson, Self::Avif, Self::Jxl,
             Self::Dng, Self::Cr2, Self::Nef, Self::Arw, Self::Markdown, Self::Docx, Self::Pptx,
             Self::Epub, Self::Rtf, Self::Csv, Self::Tsv, Self::Xlsx, Self::JsonData, Self::Jsonl,
-            Self::Yaml, Self::Toml, Self::XmlData, Self::Sql,
+            Self::Yaml, Self::Toml, Self::XmlData, Self::Sql, Self::Xcstrings, Self::AppleStrings,
+            Self::AndroidXml, Self::Arb, Self::Po, Self::Xliff, Self::Properties, Self::Ini,
+            Self::Dotenv, Self::Ics, Self::Vcf,
         ]
     }
 }
@@ -623,6 +652,50 @@ const DATA_EXPORT_TARGETS: &[Format] = &[
     Format::Toml,
     Format::XmlData,
     Format::Sql,
+    Format::Xcstrings,
+    Format::AppleStrings,
+    Format::AndroidXml,
+    Format::Arb,
+    Format::Po,
+    Format::Xliff,
+    Format::Properties,
+    Format::Ini,
+    Format::Dotenv,
+    Format::Ics,
+    Format::Vcf,
+    Format::Markdown,
+    Format::Html,
+    Format::Pdf,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Ascii,
+    Format::Plist,
+    Format::DataUri,
+];
+
+const LOCALIZATION_EXPORT_TARGETS: &[Format] = &[
+    Format::Xcstrings,
+    Format::AppleStrings,
+    Format::AndroidXml,
+    Format::Arb,
+    Format::Po,
+    Format::Xliff,
+    Format::Properties,
+    Format::Ini,
+    Format::Dotenv,
+    Format::Ics,
+    Format::Vcf,
+    Format::Csv,
+    Format::Tsv,
+    Format::Xlsx,
+    Format::JsonData,
+    Format::Jsonl,
+    Format::Yaml,
+    Format::Toml,
+    Format::XmlData,
+    Format::Sql,
     Format::Markdown,
     Format::Html,
     Format::Pdf,
@@ -768,6 +841,17 @@ impl Format {
             Self::Yaml => "yaml",
             Self::Toml => "toml",
             Self::Sql => "sql",
+            Self::Xcstrings => "xcstrings",
+            Self::AppleStrings => "strings",
+            Self::AndroidXml => "android.xml",
+            Self::Arb => "arb",
+            Self::Po => "po",
+            Self::Xliff => "xliff",
+            Self::Properties => "properties",
+            Self::Ini => "ini",
+            Self::Dotenv => "env",
+            Self::Ics => "ics",
+            Self::Vcf => "vcf",
         }
     }
 
@@ -895,6 +979,17 @@ impl Format {
             | Self::Toml
             | Self::XmlData
             | Self::Sql => MediaKind::Data,
+            Self::Xcstrings
+            | Self::AppleStrings
+            | Self::AndroidXml
+            | Self::Arb
+            | Self::Po
+            | Self::Xliff
+            | Self::Properties
+            | Self::Ini
+            | Self::Dotenv
+            | Self::Ics
+            | Self::Vcf => MediaKind::Localization,
         }
     }
 
@@ -934,6 +1029,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Data)
     }
 
+    /// Returns `true` when this format is a localization, app config, calendar, or contact format.
+    #[must_use]
+    pub const fn is_localization(self) -> bool {
+        matches!(self.kind(), MediaKind::Localization)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -961,9 +1062,13 @@ impl Format {
             Self::Eps | Self::Ps => "application/postscript",
             Self::Svg | Self::Smil => "image/svg+xml",
             Self::Tsx => "text/tsx",
-            Self::VectorDrawable | Self::Mjcf | Self::Dae | Self::X3d | Self::XmlData => {
-                "application/xml"
-            }
+            Self::VectorDrawable
+            | Self::Mjcf
+            | Self::Dae
+            | Self::X3d
+            | Self::XmlData
+            | Self::AndroidXml
+            | Self::Xliff => "application/xml",
             Self::SwiftUi => "text/x-swift",
             Self::Html => "text/html",
             Self::Psd => "image/vnd.adobe.photoshop",
@@ -972,7 +1077,9 @@ impl Format {
             | Self::Xcassets
             | Self::Geojson
             | Self::SubJson
-            | Self::JsonData => "application/json",
+            | Self::JsonData
+            | Self::Xcstrings
+            | Self::Arb => "application/json",
             Self::Css => "text/css",
             Self::DotLottie => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -999,7 +1106,12 @@ impl Format {
             | Self::Sbv
             | Self::Sub
             | Self::Lrc
-            | Self::Scc => "text/plain",
+            | Self::Scc
+            | Self::AppleStrings
+            | Self::Po
+            | Self::Properties
+            | Self::Ini
+            | Self::Dotenv => "text/plain",
             Self::Stl => "model/stl",
             Self::Usdz => "model/vnd.usdz+zip",
             Self::Ase | Self::Aco => "application/octet-stream",
@@ -1062,6 +1174,8 @@ impl Format {
             Self::Yaml => "application/yaml",
             Self::Toml => "application/toml",
             Self::Sql => "application/sql",
+            Self::Ics => "text/calendar",
+            Self::Vcf => "text/vcard",
         }
     }
 
@@ -1224,6 +1338,17 @@ impl Format {
             | Self::Toml
             | Self::XmlData
             | Self::Sql => DATA_EXPORT_TARGETS,
+            Self::Xcstrings
+            | Self::AppleStrings
+            | Self::AndroidXml
+            | Self::Arb
+            | Self::Po
+            | Self::Xliff
+            | Self::Properties
+            | Self::Ini
+            | Self::Dotenv
+            | Self::Ics
+            | Self::Vcf => LOCALIZATION_EXPORT_TARGETS,
         }
     }
 
@@ -1234,11 +1359,35 @@ impl Format {
     /// Returns [`Error::UnsupportedFormat`] when neither bytes nor filename match a supported format.
     pub fn detect(path: Option<&Path>, bytes: &[u8]) -> Result<Self> {
         // Motion JPEG streams begin with a standard JPEG SOI (`FFD8FF`), so honour explicit `.mjpeg`/`.mjpg` hints first.
-        if let Some(p) = path
-            && let Some(ext) = p.extension().and_then(|e| e.to_str())
-            && (ext.eq_ignore_ascii_case("mjpeg") || ext.eq_ignore_ascii_case("mjpg"))
-        {
-            return Ok(Self::Mjpeg);
+        if let Some(p) = path {
+            if let Some(fname) = p.file_name().and_then(|n| n.to_str()) {
+                let lower_name = fname.to_ascii_lowercase();
+                if lower_name == ".env" || lower_name.starts_with(".env.") {
+                    return Ok(Self::Dotenv);
+                }
+                if lower_name == "strings.xml" || lower_name.ends_with(".android.xml") {
+                    return Ok(Self::AndroidXml);
+                }
+            }
+            if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                if ext.eq_ignore_ascii_case("mjpeg") || ext.eq_ignore_ascii_case("mjpg") {
+                    return Ok(Self::Mjpeg);
+                }
+                // Text-based localization & config files often start with `# ` comments; honour explicit extensions first.
+                match ext.to_ascii_lowercase().as_str() {
+                    "xcstrings" => return Ok(Self::Xcstrings),
+                    "strings" => return Ok(Self::AppleStrings),
+                    "arb" => return Ok(Self::Arb),
+                    "po" | "pot" => return Ok(Self::Po),
+                    "xliff" | "xlf" => return Ok(Self::Xliff),
+                    "properties" => return Ok(Self::Properties),
+                    "ini" | "cfg" => return Ok(Self::Ini),
+                    "env" => return Ok(Self::Dotenv),
+                    "ics" => return Ok(Self::Ics),
+                    "vcf" | "vcard" => return Ok(Self::Vcf),
+                    _ => {}
+                }
+            }
         }
         if let Some(detected) = Self::sniff_bytes(bytes) {
             return Ok(detected);
@@ -1564,6 +1713,12 @@ impl Format {
         // Text-based XML / JSON / 3D / Palette / Subtitle / Playlist / G-Code detection.
         let prefix = std::str::from_utf8(&bytes[..bytes.len().min(4096)]).ok()?;
         let trimmed = prefix.trim_start_matches('\u{feff}').trim_start();
+        if trimmed.starts_with("BEGIN:VCALENDAR") {
+            return Some(Self::Ics);
+        }
+        if trimmed.starts_with("BEGIN:VCARD") {
+            return Some(Self::Vcf);
+        }
         if trimmed.starts_with("{\\rtf") {
             return Some(Self::Rtf);
         }
@@ -1683,6 +1838,12 @@ impl Format {
                 }) {
                     return Some(Self::Geojson);
                 }
+                if val.get("sourceLanguage").is_some() && val.get("strings").is_some() {
+                    return Some(Self::Xcstrings);
+                }
+                if val.get("@@locale").is_some() {
+                    return Some(Self::Arb);
+                }
                 if val.is_array() || val.is_object() {
                     return Some(Self::JsonData);
                 }
@@ -1698,6 +1859,20 @@ impl Format {
                     return Some(Self::Jsonl);
                 }
             }
+        }
+        if (trimmed.starts_with("<?xml") || trimmed.starts_with("<xliff"))
+            && trimmed.contains("<xliff")
+        {
+            return Some(Self::Xliff);
+        }
+        if (trimmed.starts_with("<?xml") || trimmed.starts_with("<resources"))
+            && trimmed.contains("<resources")
+            && trimmed.contains("<string")
+        {
+            return Some(Self::AndroidXml);
+        }
+        if trimmed.contains("msgid \"") && trimmed.contains("msgstr \"") {
+            return Some(Self::Po);
         }
         if (trimmed.starts_with("<?xml")
             || trimmed.starts_with("<rows")
@@ -1985,6 +2160,17 @@ impl fmt::Display for Format {
             Self::Toml => "toml",
             Self::XmlData => "xmldata",
             Self::Sql => "sql",
+            Self::Xcstrings => "xcstrings",
+            Self::AppleStrings => "strings",
+            Self::AndroidXml => "android-xml",
+            Self::Arb => "arb",
+            Self::Po => "po",
+            Self::Xliff => "xliff",
+            Self::Properties => "properties",
+            Self::Ini => "ini",
+            Self::Dotenv => "env",
+            Self::Ics => "ics",
+            Self::Vcf => "vcf",
         })
     }
 }
@@ -2129,6 +2315,17 @@ impl FromStr for Format {
             "toml" => Ok(Self::Toml),
             "xmldata" | "xml-data" => Ok(Self::XmlData),
             "sql" => Ok(Self::Sql),
+            "xcstrings" => Ok(Self::Xcstrings),
+            "strings" | "applestrings" | "apple-strings" => Ok(Self::AppleStrings),
+            "android-xml" | "androidxml" | "android.xml" => Ok(Self::AndroidXml),
+            "arb" => Ok(Self::Arb),
+            "po" | "pot" | "gettext" => Ok(Self::Po),
+            "xliff" | "xlf" => Ok(Self::Xliff),
+            "properties" => Ok(Self::Properties),
+            "ini" | "cfg" => Ok(Self::Ini),
+            "env" | "dotenv" => Ok(Self::Dotenv),
+            "ics" | "ical" | "icalendar" => Ok(Self::Ics),
+            "vcf" | "vcard" => Ok(Self::Vcf),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

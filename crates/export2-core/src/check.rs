@@ -52,6 +52,15 @@ pub struct AssetPolicy {
     /// Flag spreadsheets/datasets that contain unmasked PII (emails, phones, SSNs, IPs, secrets).
     #[serde(default)]
     pub forbid_pii: bool,
+    /// Flag localization catalogs that have empty / missing translations.
+    #[serde(default)]
+    pub forbid_missing_translations: bool,
+    /// Flag localization catalogs with mismatched placeholders (`%s`, `%@`, `{name}`) across locales.
+    #[serde(default)]
+    pub forbid_placeholder_mismatches: bool,
+    /// Flag `.env` / config / localization files containing unmasked secrets or credentials.
+    #[serde(default)]
+    pub forbid_secrets: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -271,7 +280,9 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
     }
     if !matches!(
         info.kind,
-        crate::format::MediaKind::Document | crate::format::MediaKind::Data
+        crate::format::MediaKind::Document
+            | crate::format::MediaKind::Data
+            | crate::format::MediaKind::Localization
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -285,7 +296,9 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
     }
     if !matches!(
         info.kind,
-        crate::format::MediaKind::Document | crate::format::MediaKind::Data
+        crate::format::MediaKind::Document
+            | crate::format::MediaKind::Data
+            | crate::format::MediaKind::Localization
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -380,6 +393,45 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if policy.forbid_missing_translations
+        && let Some(loc) = &info.localization
+        && loc.missing_translations > 0
+    {
+        out.push(PolicyViolation {
+            code: "missing-translations".to_owned(),
+            message: format!(
+                "catalog has {} missing translation(s)",
+                loc.missing_translations
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_placeholder_mismatches
+        && let Some(loc) = &info.localization
+        && !loc.placeholder_mismatches.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "placeholder-mismatch".to_owned(),
+            message: format!(
+                "placeholder mismatch in key(s): {}",
+                loc.placeholder_mismatches.join(", ")
+            ),
+            fixable: false,
+        });
+    }
+    if policy.forbid_secrets
+        && let Some(loc) = &info.localization
+        && !loc.secret_keys.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "config-secrets".to_owned(),
+            message: format!(
+                "contains unmasked secret(s) in key(s): {}",
+                loc.secret_keys.join(", ")
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -427,6 +479,12 @@ fn build_fix_ops(
             offset: 0,
             limit: max_r,
         });
+    }
+    if has("missing-translations") {
+        ops.push(Operation::LocFillMissing { fallback: None });
+    }
+    if has("config-secrets") {
+        ops.push(Operation::LocRedactSecrets);
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

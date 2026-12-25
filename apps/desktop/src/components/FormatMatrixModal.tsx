@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Localization & Config"
     | "Data & Spreadsheets"
     | "Documents & Office"
     | "Photo & Camera RAW"
@@ -36,6 +37,19 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Localization, Config, Calendar & Contacts (11)
+  { format: "xcstrings", ext: ".xcstrings", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Apple Xcode String Catalog JSON multi-locale inspect, placeholder audit, merge & cross-export", sampleId: "sample-xcstrings" },
+  { format: "strings", ext: ".strings", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Apple iOS/macOS Localizable.strings <-> xcstrings, Android XML, Flutter ARB, PO & XLSX", sampleId: "sample-xcstrings" },
+  { format: "android-xml", ext: ".android.xml", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Android strings.xml resource catalog with apostrophe escaping & placeholder normalization", sampleId: "sample-xcstrings" },
+  { format: "arb", ext: ".arb", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Flutter Application Resource Bundle (@@locale + @key descriptions) <-> iOS/Android/XLSX", sampleId: "sample-xcstrings" },
+  { format: "po", ext: ".po", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "GNU Gettext PO/POT translation catalog (msgid/msgstr/msgctxt) <-> XLIFF, xcstrings & CSV", sampleId: "sample-xcstrings" },
+  { format: "xliff", ext: ".xliff", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "OASIS XLIFF 1.2 / 2.0 localization interchange XML for TMS & translator workflows", sampleId: "sample-xcstrings" },
+  { format: "properties", ext: ".properties", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Java / JVM .properties resource bundle <-> .env, .ini, JSON, YAML & CSV", sampleId: "sample-env" },
+  { format: "ini", ext: ".ini", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Sectioned INI/CFG application config <-> .env, .properties, TOML, YAML & JSON", sampleId: "sample-env" },
+  { format: "env", ext: ".env", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Dotenv config with token-boundary secret detection & one-click REDACTED scrubbing", sampleId: "sample-env" },
+  { format: "ics", ext: ".ics", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "RFC 5545 iCalendar VEVENT schedule <-> CSV, XLSX, JSON, Markdown & PDF", sampleId: "sample-xcstrings" },
+  { format: "vcf", ext: ".vcf", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "RFC 6350 vCard contacts directory <-> CSV, XLSX, JSON, Markdown & PDF", sampleId: "sample-xcstrings" },
+
   // Data & Spreadsheets (9)
   { format: "csv", ext: ".csv", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "RFC 4180 CSV schema inference, PII redaction, filter/sort/dedupe -> XLSX, SQL, JSONL & PNG", sampleId: "sample-csv" },
   { format: "tsv", ext: ".tsv", category: "Data & Spreadsheets", io: "Read / Write", engine: "export2-wasm", summary: "Tab-separated values tabular data <-> CSV, XLSX, JSON, YAML, TOML & Markdown", sampleId: "sample-csv" },
@@ -205,6 +219,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Localization & Config",
   "Data & Spreadsheets",
   "Documents & Office",
   "Photo & Camera RAW",
