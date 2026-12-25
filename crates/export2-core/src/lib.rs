@@ -47,8 +47,8 @@ pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};
 pub use crate::format::{Format, MediaKind};
 pub use crate::inspect::{
-    AnimationInfo, AssetInspection, LayerInfo, MaterialInfo, Scene3dInfo, SubtitleCuePreview,
-    SubtitleInfo, VideoInfo,
+    AnimationInfo, AssetInspection, LayerInfo, MaterialInfo, PhotoInfo, Scene3dInfo,
+    SubtitleCuePreview, SubtitleInfo, VideoInfo,
 };
 pub use crate::macos::{
     AneInferResult, AppleMlProbe, MacOsCapabilities, VisionClassifyResult, VisionLabel,

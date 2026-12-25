@@ -84,6 +84,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         }),
         video: None,
         subtitle: None,
+        photo: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -436,6 +437,11 @@ fn apply_3d_op(
         | Operation::SubClean { .. }
         | Operation::SubWrap { .. }
         | Operation::SubStyle { .. }
+        | Operation::RawDevelop { .. }
+        | Operation::AutoOrient
+        | Operation::StripGps
+        | Operation::PrintPrep { .. }
+        | Operation::CopyrightTag { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1098,6 +1104,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         }),
         video: None,
         subtitle: None,
+        photo: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1126,6 +1133,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         }),
         video: None,
         subtitle: None,
+        photo: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

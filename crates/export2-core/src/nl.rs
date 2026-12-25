@@ -47,6 +47,12 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
         ("gltf", Format::Gltf),
         ("tiff", Format::Tiff),
         ("tga", Format::Tga),
+        ("avif", Format::Avif),
+        ("jxl", Format::Jxl),
+        ("dng", Format::Dng),
+        ("cr2", Format::Cr2),
+        ("nef", Format::Nef),
+        ("arw", Format::Arw),
         ("mp4", Format::Mp4),
         ("mov", Format::Mov),
         ("mkv", Format::Mkv),
@@ -299,9 +305,56 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
         });
     }
 
-    // 10. Metadata, optimize, video & subtitle ops, & target KB/MB size
-    if lower.contains("strip metadata") || lower.contains("exif") {
+    // 10. Metadata, photo/print, optimize, video & subtitle ops, & target KB/MB size
+    if lower.contains("strip gps") || lower.contains("remove gps") || lower.contains("strip location") {
+        ops.push(Operation::StripGps);
+    } else if lower.contains("strip metadata") || lower.contains("exif") {
         ops.push(Operation::StripMetadata);
+    }
+    if lower.contains("auto orient") || lower.contains("auto-orient") || lower.contains("fix orientation") {
+        ops.push(Operation::AutoOrient);
+    }
+    if lower.contains("raw develop")
+        || lower.contains("develop raw")
+        || lower.contains("warmer")
+        || lower.contains("lift shadows")
+        || lower.contains("recover highlights")
+    {
+        ops.push(Operation::RawDevelop {
+            exposure_ev: if lower.contains("brighter") || lower.contains("+1 ev") {
+                0.75
+            } else {
+                0.2
+            },
+            temperature: if lower.contains("warmer") {
+                0.25
+            } else if lower.contains("cooler") {
+                -0.25
+            } else {
+                0.0
+            },
+            tint: 0.0,
+            highlights: if lower.contains("recover highlights") { -0.4 } else { -0.15 },
+            shadows: if lower.contains("lift shadows") { 0.45 } else { 0.2 },
+            vibrance: 0.2,
+        });
+    }
+    if lower.contains("print prep")
+        || lower.contains("print-prep")
+        || lower.contains("cmyk")
+        || lower.contains("bleed")
+        || lower.contains("crop marks")
+        || lower.contains("300 dpi")
+        || lower.contains("300dpi")
+        || lower.contains("prepress")
+    {
+        ops.push(Operation::PrintPrep {
+            dpi: extract_number_with_suffix(&lower, "dpi").unwrap_or(300).clamp(72, 1200),
+            bleed_mm: if lower.contains("no bleed") { 0.0 } else { 3.0 },
+            crop_marks: !lower.contains("no crop marks"),
+            cmyk_softproof: lower.contains("cmyk") || lower.contains("prepress") || lower.contains("print prep") || lower.contains("print-prep"),
+            ink_limit_pct: 300,
+        });
     }
     if lower.contains("optimize") || lower.contains("compact") || lower.contains("minify") {
         ops.push(Operation::Optimize);
@@ -594,6 +647,10 @@ fn detect_target_format(lower: &str) -> Option<Format> {
     let pairs: &[(&str, Format)] = &[
         ("heic", Format::Heic),
         ("heif", Format::Heic),
+        ("avif", Format::Avif),
+        ("jxl", Format::Jxl),
+        ("jpeg xl", Format::Jxl),
+        ("dng", Format::Dng),
         ("jp2", Format::Jp2),
         ("farbfeld", Format::Ff),
         ("pgm", Format::Pgm),

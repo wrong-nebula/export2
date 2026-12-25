@@ -2026,3 +2026,141 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
     assert!(chunked.output.exists());
     assert!(chunked.chunk_count >= 1);
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
+fn wave8_photo_raw_exif_and_cmyk_print_prep() {
+    use std::path::Path;
+    assert_eq!(Format::all().len(), 115);
+
+    // 1. Create a colorful 48x32 PNG fixture
+    let mut img = image::RgbaImage::new(48, 32);
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        *px = image::Rgba([
+            (x * 5).min(255) as u8,
+            (y * 7).min(255) as u8,
+            ((x + y) * 3).min(255) as u8,
+            255,
+        ]);
+    }
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+        .expect("encode png");
+
+    // 2. AVIF and JPEG XL encode + sniff + decode round-trips
+    for (target, name) in [(Format::Avif, "out.avif"), (Format::Jxl, "out.jxl")] {
+        let encoded = process_bytes(
+            &png_bytes,
+            Some(Path::new("src.png")),
+            &[],
+            Some(target),
+            Some(85),
+        )
+        .unwrap_or_else(|e| panic!("png -> {target} failed: {e}"));
+        assert_eq!(Format::sniff_bytes(&encoded.bytes), Some(target));
+        let back = process_bytes(
+            &encoded.bytes,
+            Some(Path::new(name)),
+            &[],
+            Some(Format::Png),
+            None,
+        )
+        .unwrap_or_else(|e| panic!("{target} -> png failed: {e}"));
+        assert_eq!(back.after.width, Some(48));
+        assert_eq!(back.after.height, Some(32));
+    }
+
+    // 3. Adobe DNG encode + copyright tag + inspect EXIF + RAW develop -> PNG
+    let dng = process_bytes(
+        &png_bytes,
+        Some(Path::new("src.png")),
+        &[Operation::CopyrightTag {
+            artist: Some("Studio Lens".to_owned()),
+            copyright: Some("Copyright 2026 Studio".to_owned()),
+        }],
+        Some(Format::Dng),
+        None,
+    )
+    .expect("encode dng");
+    assert_eq!(Format::sniff_bytes(&dng.bytes), Some(Format::Dng));
+    let dng_info = inspect_bytes(&dng.bytes, None).expect("inspect dng");
+    let dng_photo = dng_info.photo.as_ref().expect("dng photo info");
+    assert_eq!(dng_photo.artist.as_deref(), Some("Studio Lens"));
+    assert_eq!(dng_photo.copyright.as_deref(), Some("Copyright 2026 Studio"));
+
+    let developed = process_bytes(
+        &dng.bytes,
+        Some(Path::new("raw.dng")),
+        &[Operation::RawDevelop {
+            exposure_ev: 0.5,
+            temperature: 0.2,
+            tint: 0.0,
+            highlights: -0.25,
+            shadows: 0.3,
+            vibrance: 0.2,
+        }],
+        Some(Format::Png),
+        None,
+    )
+    .expect("raw-develop dng -> png");
+    assert_eq!(developed.after.width, Some(48));
+    assert_eq!(developed.after.height, Some(32));
+    assert_ne!(developed.bytes, png_bytes);
+
+    // 4. JPEG CopyrightTag -> EXIF + XMP inspect round-trip
+    let tagged_jpg = process_bytes(
+        &png_bytes,
+        Some(Path::new("src.png")),
+        &[Operation::CopyrightTag {
+            artist: Some("Alex Photo".to_owned()),
+            copyright: Some("All Rights Reserved 2026".to_owned()),
+        }],
+        Some(Format::Jpeg),
+        Some(90),
+    )
+    .expect("tagged jpeg");
+    let jpg_info = inspect_bytes(&tagged_jpg.bytes, None).expect("inspect tagged jpeg");
+    let jpg_photo = jpg_info.photo.as_ref().expect("jpeg photo info");
+    assert_eq!(jpg_photo.artist.as_deref(), Some("Alex Photo"));
+    assert_eq!(jpg_photo.copyright.as_deref(), Some("All Rights Reserved 2026"));
+    assert!(jpg_photo.has_xmp);
+
+    // 5. PrintPrep -> 4-channel CMYK TIFF round-trip & /DeviceCMYK PDF with /TrimBox + /BleedBox
+    let print_ops = [Operation::PrintPrep {
+        dpi: 300,
+        bleed_mm: 2.0,
+        crop_marks: true,
+        cmyk_softproof: true,
+        ink_limit_pct: 300,
+    }];
+    let cmyk_tiff = process_bytes(
+        &png_bytes,
+        Some(Path::new("src.png")),
+        &print_ops,
+        Some(Format::Tiff),
+        None,
+    )
+    .expect("print-prep -> cmyk tiff");
+    assert_eq!(Format::sniff_bytes(&cmyk_tiff.bytes), Some(Format::Tiff));
+    let tiff_info = inspect_bytes(&cmyk_tiff.bytes, None).expect("inspect cmyk tiff");
+    assert_eq!(
+        tiff_info.photo.as_ref().and_then(|p| p.color_space.as_deref()),
+        Some("CMYK")
+    );
+    assert!(tiff_info.width.unwrap_or(0) > 48);
+    assert!(tiff_info.height.unwrap_or(0) > 32);
+
+    let cmyk_pdf = process_bytes(
+        &png_bytes,
+        Some(Path::new("src.png")),
+        &print_ops,
+        Some(Format::Pdf),
+        None,
+    )
+    .expect("print-prep -> cmyk pdf");
+    let pdf_str = String::from_utf8_lossy(&cmyk_pdf.bytes);
+    assert!(pdf_str.contains("/DeviceCMYK"), "expected /DeviceCMYK in PDF");
+    assert!(pdf_str.contains("/BleedBox"), "expected /BleedBox in PDF");
+    assert!(pdf_str.contains("/TrimBox"), "expected /TrimBox in PDF");
+}

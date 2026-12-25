@@ -42,6 +42,11 @@ pub(crate) fn decode_rgba(bytes: &[u8], format: Format) -> Result<RgbaImage> {
         Format::Heic | Format::Jp2 => {
             return crate::engines::formats_ext::decode_apple_raster(format, bytes);
         }
+        Format::Avif => return crate::engines::photo::decode_avif(bytes),
+        Format::Jxl => return crate::engines::photo::decode_jxl(bytes),
+        Format::Dng | Format::Cr2 | Format::Nef | Format::Arw => {
+            return crate::engines::photo::decode_camera_raw(format, bytes);
+        }
         _ => {}
     }
     let img_fmt = to_image_format(format)?;
@@ -126,6 +131,9 @@ pub(crate) fn encode_rgba(img: &RgbaImage, format: Format, quality: Option<u8>) 
         Format::Ras => Ok(crate::engines::formats_ext::encode_ras(img)),
         Format::Cur => crate::engines::formats_ext::encode_cur(img),
         Format::Heic | Format::Jp2 => crate::engines::formats_ext::encode_apple_raster(format, img),
+        Format::Avif => crate::engines::photo::encode_avif(img, quality),
+        Format::Jxl => crate::engines::photo::encode_jxl(img, quality),
+        Format::Dng => Ok(crate::engines::photo::encode_dng(img, None, None)),
         Format::Ps => crate::engines::formats_ext::encode_postscript(img),
         other => Err(Error::UnsupportedConversion {
             from: "raster".to_owned(),
@@ -371,8 +379,8 @@ fn decode_tiff(bytes: &[u8]) -> Result<RgbaImage> {
 
     let ifd = rd32(4)? as usize;
     let count = usize::from(rd16(ifd)?);
-    let (mut w, mut h, mut spp, mut compression, mut strip_off, mut strip_len) =
-        (0u32, 0u32, 4u32, 1u32, 0usize, 0usize);
+    let (mut w, mut h, mut spp, mut compression, mut photometric, mut strip_off, mut strip_len) =
+        (0u32, 0u32, 4u32, 1u32, 2u32, 0usize, 0usize);
     for i in 0..count {
         let e = ifd + 2 + i * 12;
         let tag = rd16(e)?;
@@ -386,16 +394,22 @@ fn decode_tiff(bytes: &[u8]) -> Result<RgbaImage> {
             256 => w = val,
             257 => h = val,
             259 => compression = val,
+            262 => photometric = val,
             273 => strip_off = val as usize,
             277 => spp = val,
             279 => strip_len = val as usize,
             _ => {}
         }
     }
+    if photometric == 5 || compression != 1 || !matches!(spp, 3 | 4) {
+        if let Ok(decoded) = crate::engines::photo::decode_camera_raw(Format::Tiff, bytes) {
+            return Ok(decoded);
+        }
+    }
     if compression != 1 || w == 0 || h == 0 || !matches!(spp, 3 | 4) {
         return Err(Error::codec(
             "tiff",
-            "only uncompressed 8-bit RGB/RGBA baseline TIFF is supported",
+            "only uncompressed 8-bit RGB/RGBA/CMYK baseline TIFF is supported",
         ));
     }
     let needed = (w as usize)
@@ -543,14 +557,17 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         scene3d: None,
         video: None,
         subtitle: None,
+        photo: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
 
-/// Inspects a raster image for dimensions and dominant palette colors.
+/// Inspects a raster image for dimensions, dominant palette colors, and EXIF/ICC/XMP metadata.
 pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
     let img = decode_rgba(bytes, format)?;
-    Ok(inspect_rgba(&img, format, bytes.len()))
+    let mut info = inspect_rgba(&img, format, bytes.len());
+    info.photo = crate::engines::photo::inspect_photo_metadata(format, bytes);
+    Ok(info)
 }
 
 /// Executes raster operations on an already-decoded [`RgbaImage`] in place and encodes to `target_format`.
@@ -605,7 +622,7 @@ pub(crate) fn process(
     process_rgba(&mut img, source_format, target_format, ops, quality)
 }
 
-/// Encodes `img` honoring any trailing [`Operation::TargetSize`] byte budget in `ops`.
+/// Encodes `img` honoring [`Operation::TargetSize`], CMYK [`Operation::PrintPrep`], and [`Operation::CopyrightTag`].
 pub(crate) fn encode_rgba_with_ops(
     img: &RgbaImage,
     target_format: Format,
@@ -613,6 +630,22 @@ pub(crate) fn encode_rgba_with_ops(
     quality: Option<u8>,
     log: &mut Vec<String>,
 ) -> Result<Vec<u8>> {
+    let print_cmyk = ops.iter().rev().find_map(|op| match op {
+        Operation::PrintPrep {
+            dpi,
+            bleed_mm,
+            crop_marks,
+            cmyk_softproof: true,
+            ink_limit_pct,
+        } => Some((*dpi, *bleed_mm, *crop_marks, *ink_limit_pct)),
+        _ => None,
+    });
+    let copyright_tag = ops.iter().rev().find_map(|op| match op {
+        Operation::CopyrightTag { artist, copyright } => {
+            Some((artist.as_deref(), copyright.as_deref()))
+        }
+        _ => None,
+    });
     let target_budget = ops.iter().rev().find_map(|op| match op {
         Operation::TargetSize {
             max_kb,
@@ -620,14 +653,46 @@ pub(crate) fn encode_rgba_with_ops(
         } => Some((*max_kb, *min_quality)),
         _ => None,
     });
-    if let Some((max_kb, min_q)) = target_budget {
+
+    let mut out = if let Some((max_kb, min_q)) = target_budget {
         let (bytes_out, note) =
             encode_under_budget(img, target_format, quality, max_kb, min_q)?;
         log.push(note);
-        Ok(bytes_out)
+        bytes_out
+    } else if let Some((dpi, _bleed_mm, _crop_marks, ink_limit_pct)) = print_cmyk
+        && target_format == Format::Tiff
+    {
+        log.push(format!(
+            "encode 4-channel CMYK TIFF ({dpi} DPI, TAC {ink_limit_pct}%)"
+        ));
+        crate::engines::photo::encode_tiff_cmyk(img, dpi, ink_limit_pct)
+    } else if let Some((dpi, bleed_mm, crop_marks, ink_limit_pct)) = print_cmyk
+        && target_format == Format::Pdf
+    {
+        log.push(format!(
+            "encode /DeviceCMYK prepress PDF ({dpi} DPI, bleed {bleed_mm:.1}mm)"
+        ));
+        crate::engines::photo::encode_pdf_cmyk(img, dpi, bleed_mm, crop_marks, ink_limit_pct)
+    } else if let Some((artist, copyright)) = copyright_tag
+        && target_format == Format::Dng
+    {
+        crate::engines::photo::encode_dng(img, artist, copyright)
     } else {
-        encode_rgba(img, target_format, quality)
+        encode_rgba(img, target_format, quality)?
+    };
+
+    if let Some((artist, copyright)) = copyright_tag
+        && matches!(target_format, Format::Jpeg | Format::Png)
+    {
+        out = crate::engines::photo::inject_copyright_metadata(
+            target_format,
+            out,
+            artist,
+            copyright,
+        );
     }
+
+    Ok(out)
 }
 
 /// Applies all raster-compatible operations to an in-memory [`RgbaImage`].
@@ -922,6 +987,56 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             Operation::StripMetadata => {
                 log.push("strip-metadata (clean re-encode)".to_owned());
             }
+            Operation::RawDevelop {
+                exposure_ev,
+                temperature,
+                tint,
+                highlights,
+                shadows,
+                vibrance,
+            } => {
+                crate::engines::photo::apply_raw_develop(
+                    img,
+                    *exposure_ev,
+                    *temperature,
+                    *tint,
+                    *highlights,
+                    *shadows,
+                    *vibrance,
+                );
+                log.push(format!(
+                    "raw-develop (ev={exposure_ev:+.2}, temp={temperature:+.2}, tint={tint:+.2}, hi={highlights:+.2}, sh={shadows:+.2}, vib={vibrance:+.2})"
+                ));
+            }
+            Operation::StripGps => {
+                log.push("strip-gps (GPS & location tags removed on re-encode)".to_owned());
+            }
+            Operation::PrintPrep {
+                dpi,
+                bleed_mm,
+                crop_marks,
+                cmyk_softproof,
+                ink_limit_pct,
+            } => {
+                crate::engines::photo::apply_print_prep(
+                    img,
+                    *dpi,
+                    *bleed_mm,
+                    *crop_marks,
+                    *cmyk_softproof,
+                    *ink_limit_pct,
+                );
+                log.push(format!(
+                    "print-prep ({dpi} DPI, bleed={bleed_mm:.1}mm, crop_marks={crop_marks}, cmyk={cmyk_softproof}, tac={ink_limit_pct}%)"
+                ));
+            }
+            Operation::CopyrightTag { artist, copyright } => {
+                log.push(format!(
+                    "copyright-tag (artist={}, copyright={})",
+                    artist.as_deref().unwrap_or("-"),
+                    copyright.as_deref().unwrap_or("-")
+                ));
+            }
             Operation::Tonemap { mode, exposure } => {
                 crate::engines::raster_pro::apply_tonemap(img, *mode, *exposure);
                 log.push(format!("tonemap {mode:?} (ev={exposure:+.1})"));
@@ -1060,6 +1175,7 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::SubClean { .. }
             | Operation::SubWrap { .. }
             | Operation::SubStyle { .. }
+            | Operation::AutoOrient
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

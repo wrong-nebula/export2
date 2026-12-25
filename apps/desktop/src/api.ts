@@ -85,7 +85,7 @@ export interface PickedFolderResult {
 }
 
 const SUPPORTED_EXT_RX =
-  /\.(png|jpe?g|webp|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
+  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|geojson|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
 
 const FORMAT_MIME: Record<Format, string> = {
   png: "image/png",
@@ -204,13 +204,19 @@ const FORMAT_MIME: Record<Format, string> = {
   ttml: "application/ttml+xml",
   scc: "text/plain",
   subjson: "application/json",
+  avif: "image/avif",
+  jxl: "image/jxl",
+  dng: "image/x-adobe-dng",
+  cr2: "image/x-canon-cr2",
+  nef: "image/x-nikon-nef",
+  arw: "image/x-sony-arw",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
   const existing = new Set<Format>(info.export_targets);
   if (info.kind === "raster" || info.kind === "design") {
     for (const f of [
-      "png", "webp", "jpeg", "heic", "jp2", "gif", "apng", "bmp", "qoi", "ppm", "ff", "pgm", "pbm",
+      "png", "webp", "avif", "jxl", "jpeg", "dng", "heic", "jp2", "gif", "apng", "bmp", "qoi", "ppm", "ff", "pgm", "pbm",
       "xbm", "xpm", "sgi", "ras", "hdr", "exr", "pcx", "fits", "dds", "ktx2", "tiff", "tga", "ico",
       "cur", "icns", "pdf", "eps", "ps", "svg", "smil", "html", "ascii", "ansi", "ai", "dxf",
       "gcode", "ase", "gpl", "aco", "cube", "tokens", "css", "plist", "xcassets", "glsl",
@@ -221,7 +227,7 @@ function enrichExportTargets(info: AssetInspection): AssetInspection {
   } else if (info.kind === "vector") {
     for (const f of [
       "svg", "smil", "tsx", "vue", "svelte", "vectordrawable", "swiftui", "hpgl", "geojson",
-      "html", "gcode", "ai", "pdf", "eps", "ps", "dxf", "png", "webp", "heic", "qoi", "ico",
+      "html", "gcode", "ai", "pdf", "eps", "ps", "dxf", "png", "webp", "avif", "jxl", "heic", "qoi", "ico",
       "cur", "icns", "ascii", "ansi", "ase", "gpl", "aco", "tokens", "css", "plist", "xcassets",
       "glsl", "datauri", "glb", "step", "3mf",
     ] as Format[]) {
@@ -1166,10 +1172,52 @@ export function buildCliCommand(
   };
   const ext = extMap[targetFormat] ?? targetFormat;
   const hasVideoOp = ops.some((o) => o.op.startsWith("video-"));
-  const subcmd = hasVideoOp ? "video" : "convert";
+  const hasPhotoOp =
+    !hasVideoOp &&
+    ops.some(
+      (o) =>
+        o.op === "raw-develop" ||
+        o.op === "auto-orient" ||
+        o.op === "strip-gps" ||
+        o.op === "print-prep" ||
+        o.op === "copyright-tag",
+    );
+  const subcmd = hasVideoOp ? "video" : hasPhotoOp ? "photo" : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
+    if (hasPhotoOp) {
+      // Emit strictly flags accepted by `export2 photo` (crates/export2-cli/src/main.rs :: PhotoArgs)
+      switch (op.op) {
+        case "raw-develop":
+          if (Math.abs(op.exposure_ev) > 0.005) parts.push(`--ev ${op.exposure_ev.toFixed(2)}`);
+          if (Math.abs(op.temperature) > 0.005) parts.push(`--temp ${op.temperature.toFixed(2)}`);
+          if (Math.abs(op.tint) > 0.005) parts.push(`--tint ${op.tint.toFixed(2)}`);
+          if (Math.abs(op.highlights) > 0.005) parts.push(`--highlights ${op.highlights.toFixed(2)}`);
+          if (Math.abs(op.shadows) > 0.005) parts.push(`--shadows ${op.shadows.toFixed(2)}`);
+          if (Math.abs(op.vibrance) > 0.005) parts.push(`--vibrance ${op.vibrance.toFixed(2)}`);
+          break;
+        case "auto-orient":
+          parts.push("--auto-orient");
+          break;
+        case "strip-gps":
+          parts.push("--strip-gps");
+          break;
+        case "print-prep":
+          parts.push("--print-prep");
+          if (op.dpi !== 300) parts.push(`--dpi ${op.dpi}`);
+          if (Math.abs(op.bleed_mm - 3.0) > 0.05) parts.push(`--bleed-mm ${op.bleed_mm.toFixed(1)}`);
+          if (op.crop_marks) parts.push("--crop-marks");
+          if (op.cmyk_softproof) parts.push("--cmyk");
+          if (op.ink_limit_pct !== 300) parts.push(`--ink-limit ${op.ink_limit_pct}`);
+          break;
+        case "copyright-tag":
+          if (op.artist) parts.push(`--artist ${shellQuote(op.artist)}`);
+          if (op.copyright) parts.push(`--copyright ${shellQuote(op.copyright)}`);
+          break;
+      }
+      continue;
+    }
     if (hasVideoOp) {
       // Emit strictly flags accepted by `export2 video` (crates/export2-cli/src/video.rs :: VideoArgs)
       switch (op.op) {
@@ -1375,6 +1423,8 @@ export function buildCliCommand(
     quality &&
     (targetFormat === "jpeg" ||
       targetFormat === "webp" ||
+      targetFormat === "avif" ||
+      targetFormat === "jxl" ||
       (hasVideoOp && ["mp4", "mov", "mkv", "webm", "m4v"].includes(targetFormat)))
   ) {
     parts.push(`--quality ${quality}`);
@@ -1623,9 +1673,25 @@ export function buildYamlRecipe(
       } else if (op.op === "sub-wrap") {
         lines.push(`        max_chars: ${op.max_chars}`);
       } else if (op.op === "sub-style") {
-        if (op.font) lines.push(`        font: ${JSON.stringify(op.font)}`);
+        if (op.font) lines.push(`        font: ${yamlScalar(op.font)}`);
         if (op.font_size != null) lines.push(`        font_size: ${op.font_size}`);
-        if (op.color) lines.push(`        color: ${JSON.stringify(op.color)}`);
+        if (op.color) lines.push(`        color: ${yamlScalar(op.color)}`);
+      } else if (op.op === "raw-develop") {
+        lines.push(`        exposure_ev: ${op.exposure_ev}`);
+        lines.push(`        temperature: ${op.temperature}`);
+        lines.push(`        tint: ${op.tint}`);
+        lines.push(`        highlights: ${op.highlights}`);
+        lines.push(`        shadows: ${op.shadows}`);
+        lines.push(`        vibrance: ${op.vibrance}`);
+      } else if (op.op === "print-prep") {
+        lines.push(`        dpi: ${op.dpi}`);
+        lines.push(`        bleed_mm: ${op.bleed_mm}`);
+        lines.push(`        crop_marks: ${op.crop_marks}`);
+        lines.push(`        cmyk_softproof: ${op.cmyk_softproof}`);
+        lines.push(`        ink_limit_pct: ${op.ink_limit_pct}`);
+      } else if (op.op === "copyright-tag") {
+        if (op.artist) lines.push(`        artist: ${yamlScalar(op.artist)}`);
+        if (op.copyright) lines.push(`        copyright: ${yamlScalar(op.copyright)}`);
       }
     }
   }

@@ -31,6 +31,9 @@ pub struct AssetInspection {
     /// Subtitle / timed-text metadata (SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<SubtitleInfo>,
+    /// Camera EXIF, GPS, ICC color profile, and XMP photography metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<PhotoInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -51,6 +54,7 @@ impl AssetInspection {
             scene3d: None,
             video: None,
             subtitle: None,
+            photo: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -167,4 +171,58 @@ pub struct SubtitleInfo {
     pub styles: Vec<String>,
     /// First few cues for fast inspection and UI preview.
     pub preview_cues: Vec<SubtitleCuePreview>,
+}
+
+/// Camera EXIF, GPS, ICC color profile, and XMP photography metadata.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhotoInfo {
+    /// Camera manufacturer (EXIF `Make`, e.g. `"Canon"`, `"Sony"`, `"Apple"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub make: Option<String>,
+    /// Camera model (EXIF `Model`, e.g. `"EOS R5"`, `"iPhone 16 Pro"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Processing software tag (EXIF `Software`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<String>,
+    /// Capture timestamp (EXIF `DateTimeOriginal` or `DateTime`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_time: Option<String>,
+    /// EXIF Orientation (`1..=8`, where `1` is normal upright).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<u16>,
+    /// ISO sensitivity rating.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iso: Option<u32>,
+    /// Lens aperture f-number (e.g. `2.8`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub f_number: Option<f64>,
+    /// Shutter speed formatted as a human-readable string (e.g. `"1/250s"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure_time: Option<String>,
+    /// Lens focal length in millimeters (e.g. `50.0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focal_length_mm: Option<f64>,
+    /// Whether embedded GPS location metadata is present.
+    pub has_gps: bool,
+    /// Decimal GPS latitude when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gps_lat: Option<f64>,
+    /// Decimal GPS longitude when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gps_lon: Option<f64>,
+    /// Copyright notice (EXIF `Copyright` or XMP `dc:rights`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copyright: Option<String>,
+    /// Photographer / creator name (EXIF `Artist` or XMP `dc:creator`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    /// Color space label (e.g. `"sRGB"`, `"Display P3"`, `"CMYK"`, `"Linear RAW"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_space: Option<String>,
+    /// Embedded ICC profile description name when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icc_profile: Option<String>,
+    /// Whether an XMP XML metadata packet is embedded.
+    pub has_xmp: bool,
 }

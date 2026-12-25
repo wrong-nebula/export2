@@ -183,6 +183,7 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "video_scenes" => tool_video_scenes(args),
         "video_sprites_vtt" => tool_video_sprites_vtt(args),
         "video_chunked_transcode" => tool_video_chunked_transcode(args),
+        "photo_metadata" => tool_photo_metadata(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -545,6 +546,19 @@ fn tool_video_chunked_transcode(args: &Value) -> Result<Value, String> {
     serde_json::to_value(rep).map_err(|e| e.to_string())
 }
 
+fn tool_photo_metadata(args: &Value) -> Result<Value, String> {
+    let path = require_str(args, "path")?;
+    let info = inspect_file(Path::new(path)).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "path": path,
+        "format": info.format,
+        "width": info.width,
+        "height": info.height,
+        "byte_size": info.byte_size,
+        "photo": info.photo,
+    }))
+}
+
 fn tool_list_formats() -> Value {
     let formats: Vec<Value> = Format::all()
         .iter()
@@ -629,6 +643,11 @@ fn tool_list_formats() -> Value {
             "sub-clean",
             "sub-wrap",
             "sub-style",
+            "raw-develop",
+            "auto-orient",
+            "strip-gps",
+            "print-prep",
+            "copyright-tag",
             "optimize",
             "exec"
         ]
@@ -913,6 +932,17 @@ fn tool_definitions() -> Value {
                     "ops": ops_schema
                 },
                 "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "photo_metadata",
+            "description": "Inspect camera EXIF (Make, Model, ISO, aperture, shutter, focal length, orientation), GPS coordinates, ICC color profile, and XMP copyright/artist metadata across JPEG, PNG, WebP, TIFF, HEIC, AVIF, JXL, and Camera RAW (DNG, CR2, NEF, ARW).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Path to photo or Camera RAW file." }
+                },
+                "required": ["path"]
             }
         }
     ])

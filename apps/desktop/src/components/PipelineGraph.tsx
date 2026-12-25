@@ -166,6 +166,16 @@ function summarizeOp(op: Operation): string {
       return `${op.max_chars} chars/line`;
     case "sub-style":
       return `${op.font ?? "Inter"} ${op.font_size ?? 22}px`;
+    case "raw-develop":
+      return `EV ${op.exposure_ev >= 0 ? "+" : ""}${op.exposure_ev.toFixed(1)} · WB ${op.temperature >= 0 ? "+" : ""}${Math.round(op.temperature * 100)}`;
+    case "auto-orient":
+      return "EXIF upright";
+    case "strip-gps":
+      return "remove GPS & location";
+    case "print-prep":
+      return `${op.dpi} DPI · ${op.bleed_mm}mm${op.cmyk_softproof ? " CMYK" : ""}`;
+    case "copyright-tag":
+      return op.copyright || op.artist || "EXIF/XMP rights";
     case "optimize":
       return "compact output";
   }
