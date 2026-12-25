@@ -313,3 +313,144 @@ propTest(
     },
   ),
 );
+
+// 8. Apple .strings \UXXXX and Java .properties \uXXXX Unicode escapes decode cleanly
+propTest(
+  "Apple .strings \\UXXXX and Java .properties \\uXXXX Unicode escapes decode cleanly to UTF-8",
+  { maxRuns: 24 },
+  property(
+    gen.constantFrom(
+      { hex: "00e9", expected: "é" },
+      { hex: "00fc", expected: "ü" },
+      { hex: "20ac", expected: "€" },
+      { hex: "4e2d", expected: "中" },
+    ),
+    ({ hex, expected }) => {
+      const stringsDoc = `"lbl" = "Item \\U${hex}";\n`;
+      const sOut = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: utf8ToB64(stringsDoc),
+        fileName: "en.strings",
+        ops: [],
+        targetFormat: "arb",
+      });
+      expect(Buffer.from(sOut.outputBase64, "base64").toString("utf8")).toContain(expected);
+
+      const propsDoc = `lbl=Item \\u${hex}\n`;
+      const pOut = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: utf8ToB64(propsDoc),
+        fileName: "app.properties",
+        ops: [],
+        targetFormat: "arb",
+      });
+      expect(Buffer.from(pOut.outputBase64, "base64").toString("utf8")).toContain(expected);
+    },
+  ),
+);
+
+// 9. Xcode .xcstrings variations.plural <-> Android <plurals> lossless round-trip
+propTest(
+  "xcstrings variations.plural round-trips cleanly through Android <plurals> XML and back",
+  { maxRuns: 16 },
+  property(gen.constantFrom("items_count", "messages_unread", "files_ready"), (key) => {
+    const xc = JSON.stringify({
+      sourceLanguage: "en",
+      version: "1.0",
+      strings: {
+        [key]: {
+          localizations: {
+            en: {
+              variations: {
+                plural: {
+                  one: { stringUnit: { state: "translated", value: "%lld item" } },
+                  other: { stringUnit: { state: "translated", value: "%lld items" } },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    const android = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: utf8ToB64(xc),
+      fileName: "plurals.xcstrings",
+      ops: [],
+      targetFormat: "android-xml",
+    });
+    const androidText = Buffer.from(android.outputBase64, "base64").toString("utf8");
+    expect(androidText).toContain(`<plurals name="${key}">`);
+    expect(androidText).toContain('quantity="one"');
+    expect(androidText).toContain('quantity="other"');
+
+    const back = callWasm<{ outputBase64: string; after: { localization?: LocalizationInfo | null } }>(
+      "export2_process",
+      {
+        bytesBase64: android.outputBase64,
+        fileName: "strings.xml",
+        ops: [],
+        targetFormat: "xcstrings",
+      },
+    );
+    const backText = Buffer.from(back.outputBase64, "base64").toString("utf8");
+    expect(backText).toContain('"variations"');
+    expect(backText).toContain('"plural"');
+    expect(back.after.localization?.entry_count).toBe(2);
+  }),
+);
+
+// 10. Flutter ARB emits @key.placeholders metadata for named ICU {var} placeholders
+propTest(
+  "Flutter ARB encoder emits gen-l10n @key.placeholders for named ICU placeholders",
+  { maxRuns: 20 },
+  property(gen.constantFrom("userName", "itemCount", "workspace"), (ph) => {
+    const src = `"banner" = "Welcome {${ph}}!";\n`;
+    const arb = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: utf8ToB64(src),
+      fileName: "en.strings",
+      ops: [],
+      targetFormat: "arb",
+    });
+    const parsed = JSON.parse(Buffer.from(arb.outputBase64, "base64").toString("utf8")) as Record<
+      string,
+      unknown
+    >;
+    const meta = parsed["@banner"] as { placeholders?: Record<string, { type: string }> } | undefined;
+    expect(meta?.placeholders?.[ph]?.type).toBe("String");
+  }),
+);
+
+// 11. ICS RRULE + TZID and VCF multi-EMAIL/TEL survive round-trip cleanly
+propTest(
+  "ICS RRULE/TZID and VCF multi-EMAIL/TEL fields survive pure-Rust round-trips without data loss",
+  { maxRuns: 16 },
+  property(gen.constantFrom("America/New_York", "Europe/Zurich", "Asia/Tokyo"), (tz) => {
+    const ics =
+      "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:e-1\r\n" +
+      `DTSTART;TZID=${tz}:20260601T090000\r\nDTEND;TZID=${tz}:20260601T100000\r\n` +
+      "RRULE:FREQ=WEEKLY;BYDAY=MO\r\nSUMMARY:Sync\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const icsOut = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: utf8ToB64(ics),
+      fileName: "sync.ics",
+      ops: [],
+      targetFormat: "ics",
+    });
+    const icsText = Buffer.from(icsOut.outputBase64, "base64").toString("utf8");
+    expect(icsText).toContain(`TZID=${tz}`);
+    expect(icsText).toContain("RRULE:FREQ=WEEKLY;BYDAY=MO");
+
+    const vcf =
+      "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada Lovelace\r\n" +
+      "EMAIL:ada@work.org\r\nEMAIL:ada@home.org\r\n" +
+      "TEL:+1-555-0100\r\nTEL:+1-555-0200\r\nEND:VCARD\r\n";
+    const vcfOut = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: utf8ToB64(vcf),
+      fileName: "ada.vcf",
+      ops: [],
+      targetFormat: "vcf",
+    });
+    const vcfText = Buffer.from(vcfOut.outputBase64, "base64").toString("utf8");
+    expect(vcfText).toContain("ada@work.org");
+    expect(vcfText).toContain("ada@home.org");
+    expect(vcfText).toContain("+1-555-0100");
+    expect(vcfText).toContain("+1-555-0200");
+  }),
+);

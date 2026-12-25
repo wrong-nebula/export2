@@ -2594,4 +2594,76 @@ fn wave11_localization_configs_calendar_contacts() {
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LocFillMissing { .. })));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LocSortKeys { .. })));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LocNormalizePlaceholders { .. })));
+
+    // 9. Wave 11 polish: Unicode \UXXXX/\uXXXX, plurals round-trip, ARB @key.placeholders, PO plurals+fuzzy, ICS RRULE/TZID, VCF multi-email/tel
+    let apple_uni = br#""cafe" = "Caf\U00e9 \U2014 Open";"#;
+    let apple_out = process_bytes(apple_uni, Some(Path::new("fr.strings")), &[], Some(Format::Arb), None)
+        .expect("apple unicode -> arb");
+    assert!(String::from_utf8_lossy(&apple_out.bytes).contains("Café"));
+
+    let props_uni = br"greeting=Caf\u00E9 \u4E2D\u6587";
+    let props_out = process_bytes(props_uni, Some(Path::new("app.properties")), &[], Some(Format::JsonData), None)
+        .expect("properties unicode -> json");
+    let props_txt = String::from_utf8_lossy(&props_out.bytes);
+    assert!(props_txt.contains("Café") && props_txt.contains("中文"));
+
+    let plural_xc = br#"{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "files_exported": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": { "stringUnit": { "state": "translated", "value": "%lld file" } },
+              "other": { "stringUnit": { "state": "translated", "value": "%lld files" } }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": { "stringUnit": { "state": "translated", "value": "%lld fichier" } },
+              "other": { "stringUnit": { "state": "translated", "value": "%lld fichiers" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}"#;
+    let android_plurals = process_bytes(plural_xc, Some(Path::new("p.xcstrings")), &[], Some(Format::AndroidXml), None)
+        .expect("xcstrings plurals -> android xml");
+    let android_str = String::from_utf8_lossy(&android_plurals.bytes);
+    assert!(android_str.contains("<plurals name=\"files_exported\">"));
+    assert!(android_str.contains("quantity=\"one\""));
+    assert!(android_str.contains("quantity=\"other\""));
+    let back_xc = process_bytes(&android_plurals.bytes, Some(Path::new("strings.xml")), &[], Some(Format::Xcstrings), None)
+        .expect("android plurals -> xcstrings");
+    assert!(String::from_utf8_lossy(&back_xc.bytes).contains("\"variations\""));
+
+    let po_plural = b"#, fuzzy\nmsgid \"%d item\"\nmsgid_plural \"%d items\"\nmsgstr[0] \"%d article\"\nmsgstr[1] \"%d articles\"\n";
+    let po_info = inspect_bytes(po_plural, Some(Path::new("fr.po"))).expect("inspect po plural");
+    assert_eq!(po_info.localization.as_ref().expect("po").entry_count, 2);
+
+    let arb_src = br#""welcome" = "Hi {user}, you have {count} alerts";"#;
+    let arb_out = process_bytes(arb_src, Some(Path::new("en.strings")), &[], Some(Format::Arb), None)
+        .expect("strings -> arb placeholders");
+    let arb_str = String::from_utf8_lossy(&arb_out.bytes);
+    assert!(arb_str.contains("\"@welcome\"") && arb_str.contains("\"placeholders\"") && arb_str.contains("\"user\""));
+
+    let rrule_ics = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:sync-1\r\nDTSTART;TZID=America/New_York:20260601T093000\r\nDTEND;TZID=America/New_York:20260601T100000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\nSUMMARY:Weekly Sync\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let ics_rt = process_bytes(rrule_ics, Some(Path::new("s.ics")), &[], Some(Format::Ics), None)
+        .expect("ics rrule/tzid round-trip");
+    let ics_str = String::from_utf8_lossy(&ics_rt.bytes);
+    assert!(ics_str.contains("TZID=America/New_York"));
+    assert!(ics_str.contains("RRULE:FREQ=WEEKLY;BYDAY=MO"));
+
+    let multi_vcf = b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Grace Hopper\r\nEMAIL:grace@navy.mil\r\nEMAIL:grace@compiler.org\r\nTEL:+1-555-0101\r\nTEL:+1-555-0202\r\nEND:VCARD\r\n";
+    let vcf_rt = process_bytes(multi_vcf, Some(Path::new("g.vcf")), &[], Some(Format::Vcf), None)
+        .expect("vcf multi-email/tel round-trip");
+    let vcf_str = String::from_utf8_lossy(&vcf_rt.bytes);
+    assert!(vcf_str.contains("grace@navy.mil") && vcf_str.contains("grace@compiler.org"));
+    assert!(vcf_str.contains("+1-555-0101") && vcf_str.contains("+1-555-0202"));
 }

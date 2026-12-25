@@ -47,7 +47,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
   { format: "properties", ext: ".properties", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Java / JVM .properties resource bundle <-> .env, .ini, JSON, YAML & CSV", sampleId: "sample-env" },
   { format: "ini", ext: ".ini", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Sectioned INI/CFG application config <-> .env, .properties, TOML, YAML & JSON", sampleId: "sample-env" },
   { format: "env", ext: ".env", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "Dotenv config with token-boundary secret detection & one-click REDACTED scrubbing", sampleId: "sample-env" },
-  { format: "ics", ext: ".ics", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "RFC 5545 iCalendar VEVENT schedule <-> CSV, XLSX, JSON, Markdown & PDF", sampleId: "sample-xcstrings" },
+  { format: "ics", ext: ".ics", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "RFC 5545 iCalendar VEVENT schedule (RRULE + TZID) <-> CSV, XLSX, JSON, Markdown & PDF", sampleId: "sample-ics" },
   { format: "vcf", ext: ".vcf", category: "Localization & Config", io: "Read / Write", engine: "export2-wasm", summary: "RFC 6350 vCard contacts directory <-> CSV, XLSX, JSON, Markdown & PDF", sampleId: "sample-xcstrings" },
 
   // Data & Spreadsheets (9)

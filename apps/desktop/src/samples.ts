@@ -1066,6 +1066,33 @@ export function getSampleAssets(): SampleAsset[] {
           "DATABASE_URL=postgres://admin:supersecret@db.internal:5432/export2\n",
       ),
     },
+    {
+      id: "sample-ics",
+      label: "Schedule ICS",
+      name: "release-schedule.ics",
+      kindLabel: "ICS · recurring events",
+      bytesBase64: utf8ToBase64(
+        "BEGIN:VCALENDAR\r\n" +
+          "VERSION:2.0\r\n" +
+          "PRODID:-//Export2//Release Calendar//EN\r\n" +
+          "BEGIN:VEVENT\r\n" +
+          "UID:e2-standup@export2\r\n" +
+          "DTSTART;TZID=America/New_York:20260601T093000\r\n" +
+          "DTEND;TZID=America/New_York:20260601T100000\r\n" +
+          "RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR\r\n" +
+          "SUMMARY:Export2 Release Sync\r\n" +
+          "LOCATION:Studio Room A\r\n" +
+          "END:VEVENT\r\n" +
+          "BEGIN:VEVENT\r\n" +
+          "UID:e2-launch@export2\r\n" +
+          "DTSTART:20260615T160000Z\r\n" +
+          "DTEND:20260615T173000Z\r\n" +
+          "SUMMARY:Export2 v0.2 Public Ship\r\n" +
+          "LOCATION:Global Livestream\r\n" +
+          "END:VEVENT\r\n" +
+          "END:VCALENDAR\r\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

@@ -1016,6 +1016,23 @@ fn parse_catalog(format: Format, bytes: &[u8]) -> Result<Catalog> {
     Ok(cat)
 }
 
+fn is_plural_quantity(qty: &str) -> bool {
+    matches!(qty, "zero" | "one" | "two" | "few" | "many" | "other")
+}
+
+fn split_plural_key(key: &str) -> Option<(&str, &str)> {
+    let (base, qty) = key.rsplit_once('#')?;
+    if !base.is_empty() && is_plural_quantity(qty) {
+        Some((base, qty))
+    } else {
+        None
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "parses Apple Xcode String Catalog stringUnit and variations.plural entries"
+)]
 fn parse_xcstrings(text: &str) -> Result<Catalog> {
     let val: serde_json::Value = serde_json::from_str(text)
         .map_err(|e| Error::codec("xcstrings", format!("invalid JSON: {e}")))?;
@@ -1040,6 +1057,68 @@ fn parse_xcstrings(text: &str) -> Result<Catalog> {
             .get("comment")
             .and_then(serde_json::Value::as_str)
             .map(ToOwned::to_owned);
+
+        let locs_opt = item
+            .get("localizations")
+            .and_then(serde_json::Value::as_object);
+
+        // Check if any locale uses Apple `variations.plural`
+        let mut plural_qtys: Vec<String> = Vec::new();
+        if let Some(locs) = locs_opt {
+            for (loc, loc_val) in locs {
+                cat.ensure_locale(loc);
+                if let Some(pmap) = loc_val
+                    .get("variations")
+                    .and_then(|v| v.get("plural"))
+                    .and_then(serde_json::Value::as_object)
+                {
+                    for qty in pmap.keys() {
+                        if !plural_qtys.iter().any(|q| q == qty) {
+                            plural_qtys.push(qty.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        if !plural_qtys.is_empty()
+            && let Some(locs) = locs_opt
+        {
+            for qty in &plural_qtys {
+                if cat.entries.len() >= MAX_CATALOG_ENTRIES {
+                    break;
+                }
+                let mut entry = CatalogEntry {
+                    key: format!("{key}#{qty}"),
+                    section: None,
+                    source: String::new(),
+                    translations: Vec::new(),
+                    comment: comment.clone(),
+                    extra: Vec::new(),
+                };
+                for (loc, loc_val) in locs {
+                    let val_str = loc_val
+                        .get("variations")
+                        .and_then(|v| v.get("plural"))
+                        .and_then(|p| p.get(qty))
+                        .and_then(|q| q.get("stringUnit"))
+                        .and_then(|su| su.get("value"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    if loc.eq_ignore_ascii_case(source_lang) {
+                        val_str.clone_into(&mut entry.source);
+                    } else {
+                        entry.set_translation(loc, val_str.to_owned());
+                    }
+                }
+                if entry.source.is_empty() {
+                    entry.source.clone_from(&entry.key);
+                }
+                cat.entries.push(entry);
+            }
+            continue;
+        }
+
         let mut entry = CatalogEntry {
             key: key.clone(),
             section: None,
@@ -1048,13 +1127,8 @@ fn parse_xcstrings(text: &str) -> Result<Catalog> {
             comment,
             extra: Vec::new(),
         };
-
-        if let Some(locs) = item
-            .get("localizations")
-            .and_then(serde_json::Value::as_object)
-        {
+        if let Some(locs) = locs_opt {
             for (loc, loc_val) in locs {
-                cat.ensure_locale(loc);
                 let text_val = loc_val
                     .get("stringUnit")
                     .and_then(|su| su.get("value"))
@@ -1151,6 +1225,10 @@ fn parse_apple_strings(text: &str) -> Result<Catalog> {
     Ok(cat)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "parses Android <string>, <plurals>, and <string-array> elements in one XML pass"
+)]
 fn parse_android_xml(text: &str) -> Result<Catalog> {
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(false);
@@ -1158,6 +1236,8 @@ fn parse_android_xml(text: &str) -> Result<Catalog> {
     let mut pending_comment: Option<String> = None;
     let mut current_key: Option<String> = None;
     let mut current_val = String::new();
+    let mut active_plurals: Option<String> = None;
+    let mut active_array: Option<(String, usize)> = None;
     let mut saw_resources = false;
 
     loop {
@@ -1174,6 +1254,37 @@ fn parse_android_xml(text: &str) -> Result<Catalog> {
                         }
                     }
                     current_val.clear();
+                } else if name.eq_ignore_ascii_case("plurals") {
+                    for attr in e.attributes().flatten() {
+                        if xml_local_name(attr.key.as_ref()).eq_ignore_ascii_case("name") {
+                            active_plurals =
+                                Some(String::from_utf8_lossy(attr.value.as_ref()).into_owned());
+                        }
+                    }
+                } else if name.eq_ignore_ascii_case("string-array") {
+                    for attr in e.attributes().flatten() {
+                        if xml_local_name(attr.key.as_ref()).eq_ignore_ascii_case("name") {
+                            active_array = Some((
+                                String::from_utf8_lossy(attr.value.as_ref()).into_owned(),
+                                0,
+                            ));
+                        }
+                    }
+                } else if name.eq_ignore_ascii_case("item") {
+                    if let Some(base) = &active_plurals {
+                        let mut qty = "other".to_owned();
+                        for attr in e.attributes().flatten() {
+                            if xml_local_name(attr.key.as_ref()).eq_ignore_ascii_case("quantity") {
+                                qty = String::from_utf8_lossy(attr.value.as_ref()).into_owned();
+                            }
+                        }
+                        current_key = Some(format!("{base}#{qty}"));
+                        current_val.clear();
+                    } else if let Some((base, idx)) = &mut active_array {
+                        current_key = Some(format!("{base}[{idx}]"));
+                        *idx += 1;
+                        current_val.clear();
+                    }
                 }
             }
             Ok(Event::Empty(e)) => {
@@ -1214,7 +1325,8 @@ fn parse_android_xml(text: &str) -> Result<Catalog> {
                 }
             }
             Ok(Event::End(e)) => {
-                if xml_local_name(e.name().as_ref()).eq_ignore_ascii_case("string")
+                let name = xml_local_name(e.name().as_ref());
+                if (name.eq_ignore_ascii_case("string") || name.eq_ignore_ascii_case("item"))
                     && let Some(key) = current_key.take()
                     && cat.entries.len() < MAX_CATALOG_ENTRIES
                 {
@@ -1227,6 +1339,10 @@ fn parse_android_xml(text: &str) -> Result<Catalog> {
                         extra: Vec::new(),
                     });
                     current_val.clear();
+                } else if name.eq_ignore_ascii_case("plurals") {
+                    active_plurals = None;
+                } else if name.eq_ignore_ascii_case("string-array") {
+                    active_array = None;
                 }
             }
             Ok(Event::Eof) => break,
@@ -1282,7 +1398,7 @@ fn parse_arb(text: &str) -> Result<Catalog> {
 
 #[expect(
     clippy::too_many_lines,
-    reason = "stateful GNU Gettext PO/POT parser covering headers, msgctxt, multi-line msgid/msgstr"
+    reason = "stateful GNU Gettext PO/POT parser covering headers, msgctxt, fuzzy, msgid_plural, and msgstr[n]"
 )]
 fn parse_po(text: &str) -> Result<Catalog> {
     let mut cat = Catalog::new(CatalogKind::Localization, "en");
@@ -1292,8 +1408,10 @@ fn parse_po(text: &str) -> Result<Catalog> {
     let mut pending_comment: Vec<String> = Vec::new();
     let mut current_ctx: Option<String> = None;
     let mut current_id: Option<String> = None;
+    let mut current_plural_id: Option<String> = None;
     let mut current_str: Option<String> = None;
-    let mut active_field: u8 = 0; // 1=msgctxt, 2=msgid, 3=msgstr
+    let mut current_plural_strs: Vec<(usize, String)> = Vec::new();
+    let mut active_field: u8 = 0; // 1=msgctxt, 2=msgid, 3=msgstr, 4=msgid_plural, 5=msgstr[n]
 
     let flush = |cat: &mut Catalog,
                  target_locale: &mut String,
@@ -1301,9 +1419,13 @@ fn parse_po(text: &str) -> Result<Catalog> {
                  pending_comment: &mut Vec<String>,
                  current_ctx: &mut Option<String>,
                  current_id: &mut Option<String>,
-                 current_str: &mut Option<String>| {
+                 current_plural_id: &mut Option<String>,
+                 current_str: &mut Option<String>,
+                 current_plural_strs: &mut Vec<(usize, String)>| {
         if let Some(id) = current_id.take() {
+            let plural_id = current_plural_id.take();
             let msgstr = current_str.take().unwrap_or_default();
+            let plural_strs = std::mem::take(current_plural_strs);
             let ctx = current_ctx.take();
             let note = if pending_comment.is_empty() {
                 None
@@ -1313,7 +1435,6 @@ fn parse_po(text: &str) -> Result<Catalog> {
             pending_comment.clear();
 
             if id.is_empty() {
-                // Parse PO header for `Language: xx`
                 for line in msgstr.lines() {
                     if let Some((k, v)) = line.split_once(':')
                         && k.trim().eq_ignore_ascii_case("Language")
@@ -1324,6 +1445,43 @@ fn parse_po(text: &str) -> Result<Catalog> {
                             *has_explicit_target = true;
                         }
                     }
+                }
+                return;
+            }
+            if let Some(pid) = plural_id {
+                let singular_tr = plural_strs
+                    .iter()
+                    .find(|(idx, _)| *idx == 0)
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or_default();
+                let plural_tr = plural_strs
+                    .iter()
+                    .find(|(idx, _)| *idx == 1)
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or_default();
+                if cat.entries.len() < MAX_CATALOG_ENTRIES {
+                    let mut one_entry = CatalogEntry {
+                        key: format!("{id}#one"),
+                        section: ctx.clone(),
+                        source: id.clone(),
+                        translations: Vec::new(),
+                        comment: note.clone(),
+                        extra: Vec::new(),
+                    };
+                    one_entry.set_translation(target_locale, singular_tr);
+                    cat.entries.push(one_entry);
+                }
+                if cat.entries.len() < MAX_CATALOG_ENTRIES {
+                    let mut other_entry = CatalogEntry {
+                        key: format!("{id}#other"),
+                        section: ctx,
+                        source: pid,
+                        translations: Vec::new(),
+                        comment: note,
+                        extra: Vec::new(),
+                    };
+                    other_entry.set_translation(target_locale, plural_tr);
+                    cat.entries.push(other_entry);
                 }
                 return;
             }
@@ -1352,7 +1510,9 @@ fn parse_po(text: &str) -> Result<Catalog> {
                 &mut pending_comment,
                 &mut current_ctx,
                 &mut current_id,
+                &mut current_plural_id,
                 &mut current_str,
+                &mut current_plural_strs,
             );
             active_field = 0;
             continue;
@@ -1361,6 +1521,12 @@ fn parse_po(text: &str) -> Result<Catalog> {
             let t = rest.trim();
             if !t.is_empty() {
                 pending_comment.push(t.to_owned());
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#,") {
+            if rest.contains("fuzzy") {
+                pending_comment.push("[fuzzy]".to_owned());
             }
             continue;
         }
@@ -1375,10 +1541,15 @@ fn parse_po(text: &str) -> Result<Catalog> {
                 &mut pending_comment,
                 &mut current_ctx,
                 &mut current_id,
+                &mut current_plural_id,
                 &mut current_str,
+                &mut current_plural_strs,
             );
             current_ctx = Some(parse_c_quoted_fragment(rest.trim()));
             active_field = 1;
+        } else if let Some(rest) = line.strip_prefix("msgid_plural") {
+            current_plural_id = Some(parse_c_quoted_fragment(rest.trim()));
+            active_field = 4;
         } else if let Some(rest) = line.strip_prefix("msgid")
             && !rest.starts_with('_')
         {
@@ -1390,20 +1561,26 @@ fn parse_po(text: &str) -> Result<Catalog> {
                     &mut pending_comment,
                     &mut current_ctx,
                     &mut current_id,
+                    &mut current_plural_id,
                     &mut current_str,
+                    &mut current_plural_strs,
                 );
             }
             current_id = Some(parse_c_quoted_fragment(rest.trim()));
             active_field = 2;
         } else if let Some(rest) = line.strip_prefix("msgstr") {
             let trimmed = rest.trim();
-            let frag = if let Some((_, after)) = trimmed.split_once(']') {
-                parse_c_quoted_fragment(after.trim())
+            if let Some(bracketed) = trimmed.strip_prefix('[')
+                && let Some((idx_str, after)) = bracketed.split_once(']')
+            {
+                let idx = idx_str.trim().parse::<usize>().unwrap_or(0);
+                let frag = parse_c_quoted_fragment(after.trim());
+                current_plural_strs.push((idx, frag));
+                active_field = 5;
             } else {
-                parse_c_quoted_fragment(trimmed)
-            };
-            current_str = Some(frag);
-            active_field = 3;
+                current_str = Some(parse_c_quoted_fragment(trimmed));
+                active_field = 3;
+            }
         } else if line.starts_with('"') {
             let frag = parse_c_quoted_fragment(line);
             match active_field {
@@ -1422,6 +1599,16 @@ fn parse_po(text: &str) -> Result<Catalog> {
                         s.push_str(&frag);
                     }
                 }
+                4 => {
+                    if let Some(s) = &mut current_plural_id {
+                        s.push_str(&frag);
+                    }
+                }
+                5 => {
+                    if let Some((_, last)) = current_plural_strs.last_mut() {
+                        last.push_str(&frag);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1434,7 +1621,9 @@ fn parse_po(text: &str) -> Result<Catalog> {
         &mut pending_comment,
         &mut current_ctx,
         &mut current_id,
+        &mut current_plural_id,
         &mut current_str,
+        &mut current_plural_strs,
     );
 
     if has_explicit_target || !cat.entries.is_empty() {
@@ -1731,6 +1920,8 @@ fn parse_ics(text: &str) -> Result<Catalog> {
                 let location = find("LOCATION");
                 let desc = find("DESCRIPTION");
                 let organizer = find("ORGANIZER");
+                let rrule = find("RRULE");
+                let tzid = find("TZID");
 
                 let mut extra = Vec::new();
                 if !dtstart.is_empty() {
@@ -1738,6 +1929,12 @@ fn parse_ics(text: &str) -> Result<Catalog> {
                 }
                 if !dtend.is_empty() {
                     extra.push(("dtend".to_owned(), dtend));
+                }
+                if let Some(tz) = tzid {
+                    extra.push(("tzid".to_owned(), tz));
+                }
+                if let Some(rr) = rrule {
+                    extra.push(("rrule".to_owned(), rr));
                 }
                 if let Some(loc) = &location {
                     extra.push(("location".to_owned(), loc.clone()));
@@ -1765,7 +1962,16 @@ fn parse_ics(text: &str) -> Result<Catalog> {
             continue;
         }
         if in_event && let Some((raw_k, v)) = trimmed.split_once(':') {
-            let prop_name = raw_k.split(';').next().unwrap_or(raw_k).trim().to_owned();
+            let mut key_parts = raw_k.split(';');
+            let prop_name = key_parts.next().unwrap_or(raw_k).trim().to_owned();
+            for param in key_parts {
+                if let Some((pk, pv)) = param.split_once('=')
+                    && pk.trim().eq_ignore_ascii_case("TZID")
+                    && !pv.trim().is_empty()
+                {
+                    fields.push(("TZID".to_owned(), pv.trim().to_owned()));
+                }
+            }
             fields.push((prop_name, unescape_ics_text(v.trim())));
         }
     }
@@ -1803,17 +2009,25 @@ fn parse_vcf(text: &str) -> Result<Catalog> {
                 let full_name = find("FN")
                     .or_else(|| find("N"))
                     .unwrap_or_else(|| format!("Contact {card_idx}"));
-                let email = find("EMAIL").unwrap_or_default();
-                let tel = find("TEL").unwrap_or_default();
+                let emails: Vec<String> = fields
+                    .iter()
+                    .filter(|(fk, fv)| fk.eq_ignore_ascii_case("EMAIL") && !fv.is_empty())
+                    .map(|(_, fv)| fv.clone())
+                    .collect();
+                let tels: Vec<String> = fields
+                    .iter()
+                    .filter(|(fk, fv)| fk.eq_ignore_ascii_case("TEL") && !fv.is_empty())
+                    .map(|(_, fv)| fv.clone())
+                    .collect();
                 let org = find("ORG");
                 let title = find("TITLE");
                 let note = find("NOTE").or_else(|| org.clone());
 
                 let mut extra = Vec::new();
-                if !email.is_empty() {
-                    extra.push(("email".to_owned(), email.clone()));
+                for em in &emails {
+                    extra.push(("email".to_owned(), em.clone()));
                 }
-                if !tel.is_empty() {
+                for tel in &tels {
                     extra.push(("tel".to_owned(), tel.clone()));
                 }
                 if let Some(o) = org {
@@ -1823,13 +2037,11 @@ fn parse_vcf(text: &str) -> Result<Catalog> {
                     extra.push(("title".to_owned(), t));
                 }
 
-                let primary_val = if !email.is_empty() {
-                    email
-                } else if !tel.is_empty() {
-                    tel
-                } else {
-                    full_name.clone()
-                };
+                let primary_val = emails
+                    .first()
+                    .or_else(|| tels.first())
+                    .cloned()
+                    .unwrap_or_else(|| full_name.clone());
                 let mut entry = CatalogEntry {
                     key: full_name,
                     section: Some("VCARD".to_owned()),
@@ -1838,8 +2050,8 @@ fn parse_vcf(text: &str) -> Result<Catalog> {
                     comment: note,
                     extra,
                 };
-                if let Some(t) = entry.extra_val("tel").map(ToOwned::to_owned) {
-                    entry.set_translation("tel", t);
+                if let Some(t) = tels.first() {
+                    entry.set_translation("tel", t.clone());
                 }
                 cat.entries.push(entry);
             }
@@ -2010,6 +2222,10 @@ fn encode_catalog(catalog: &Catalog, target: Format, quality: Option<u8>) -> Res
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "encodes Apple Xcode String Catalog stringUnit and grouped variations.plural entries"
+)]
 fn encode_xcstrings(catalog: &Catalog) -> Result<String> {
     let mut strings_obj = serde_json::Map::new();
     let src_loc = if catalog.source_locale.is_empty() {
@@ -2018,7 +2234,16 @@ fn encode_xcstrings(catalog: &Catalog) -> Result<String> {
         catalog.source_locale.as_str()
     };
 
+    // Group `base#qty` plural entries into Xcode `variations.plural`
+    let mut plural_groups: BTreeMap<String, Vec<(&str, &CatalogEntry)>> = BTreeMap::new();
     for entry in &catalog.entries {
+        if let Some((base, qty)) = split_plural_key(&entry.key) {
+            plural_groups
+                .entry(base.to_owned())
+                .or_default()
+                .push((qty, entry));
+            continue;
+        }
         let mut entry_obj = serde_json::Map::new();
         if let Some(note) = &entry.comment {
             entry_obj.insert(
@@ -2059,6 +2284,59 @@ fn encode_xcstrings(catalog: &Catalog) -> Result<String> {
         strings_obj.insert(entry.key.clone(), serde_json::Value::Object(entry_obj));
     }
 
+    for (base, forms) in plural_groups {
+        let mut entry_obj = serde_json::Map::new();
+        if let Some(note) = forms.iter().find_map(|(_, e)| e.comment.as_ref()) {
+            entry_obj.insert(
+                "comment".to_owned(),
+                serde_json::Value::String(note.clone()),
+            );
+        }
+        let mut locs = serde_json::Map::new();
+        let mut all_locs = vec![src_loc.to_owned()];
+        for (_, e) in &forms {
+            for (loc, _) in &e.translations {
+                if !all_locs.iter().any(|l| l.eq_ignore_ascii_case(loc)) {
+                    all_locs.push(loc.clone());
+                }
+            }
+        }
+        for loc in all_locs {
+            let mut pmap = serde_json::Map::new();
+            for (qty, e) in &forms {
+                let val = if loc.eq_ignore_ascii_case(src_loc) {
+                    e.source.as_str()
+                } else {
+                    e.translation_for(&loc).unwrap_or("")
+                };
+                let state = if val.trim().is_empty() {
+                    "new"
+                } else {
+                    "translated"
+                };
+                pmap.insert(
+                    (*qty).to_owned(),
+                    serde_json::json!({
+                        "stringUnit": {
+                            "state": state,
+                            "value": val,
+                        }
+                    }),
+                );
+            }
+            locs.insert(
+                loc,
+                serde_json::json!({
+                    "variations": {
+                        "plural": pmap,
+                    }
+                }),
+            );
+        }
+        entry_obj.insert("localizations".to_owned(), serde_json::Value::Object(locs));
+        strings_obj.insert(base, serde_json::Value::Object(entry_obj));
+    }
+
     let root = serde_json::json!({
         "sourceLanguage": src_loc,
         "strings": strings_obj,
@@ -2087,7 +2365,15 @@ fn encode_apple_strings(catalog: &Catalog) -> String {
 
 fn encode_android_xml(catalog: &Catalog) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n");
+    let mut plurals: BTreeMap<String, Vec<(&str, &CatalogEntry)>> = BTreeMap::new();
     for entry in &catalog.entries {
+        if let Some((base, qty)) = split_plural_key(&entry.key) {
+            plurals
+                .entry(base.to_owned())
+                .or_default()
+                .push((qty, entry));
+            continue;
+        }
         if let Some(note) = &entry.comment {
             let safe_note = note.replace("--", "- -");
             let _ = writeln!(out, "    <!-- {safe_note} -->");
@@ -2098,6 +2384,22 @@ fn encode_android_xml(catalog: &Catalog) -> String {
             xml_escape(&entry.key),
             escape_android_string(&entry.source)
         );
+    }
+    for (base, forms) in plurals {
+        if let Some(note) = forms.iter().find_map(|(_, e)| e.comment.as_ref()) {
+            let safe_note = note.replace("--", "- -");
+            let _ = writeln!(out, "    <!-- {safe_note} -->");
+        }
+        let _ = writeln!(out, "    <plurals name=\"{}\">", xml_escape(&base));
+        for (qty, entry) in forms {
+            let _ = writeln!(
+                out,
+                "        <item quantity=\"{}\">{}</item>",
+                xml_escape(qty),
+                escape_android_string(&entry.source)
+            );
+        }
+        out.push_str("    </plurals>\n");
     }
     out.push_str("</resources>\n");
     out
@@ -2114,11 +2416,26 @@ fn encode_arb(catalog: &Catalog, locale: &str) -> Result<String> {
             entry.key.clone(),
             serde_json::Value::String(entry.source.clone()),
         );
-        if let Some(note) = &entry.comment {
-            map.insert(
-                format!("@{}", entry.key),
-                serde_json::json!({ "description": note }),
-            );
+        let named_phs: Vec<String> = extract_placeholders(&entry.source)
+            .into_iter()
+            .filter_map(|p| p.name)
+            .collect();
+        if entry.comment.is_some() || !named_phs.is_empty() {
+            let mut meta = serde_json::Map::new();
+            if let Some(note) = &entry.comment {
+                meta.insert(
+                    "description".to_owned(),
+                    serde_json::Value::String(note.clone()),
+                );
+            }
+            if !named_phs.is_empty() {
+                let mut ph_obj = serde_json::Map::new();
+                for name in named_phs {
+                    ph_obj.insert(name, serde_json::json!({ "type": "String" }));
+                }
+                meta.insert("placeholders".to_owned(), serde_json::Value::Object(ph_obj));
+            }
+            map.insert(format!("@{}", entry.key), serde_json::Value::Object(meta));
         }
     }
     serde_json::to_string_pretty(&serde_json::Value::Object(map))
@@ -2264,8 +2581,16 @@ fn encode_ics(catalog: &Catalog) -> String {
         let dtend = entry.extra_val("dtend").unwrap_or("20260101T100000Z");
         out.push_str("BEGIN:VEVENT\r\n");
         let _ = write!(out, "UID:{}\r\n", escape_ics_text(&uid));
-        let _ = write!(out, "DTSTART:{dtstart}\r\n");
-        let _ = write!(out, "DTEND:{dtend}\r\n");
+        if let Some(tz) = entry.extra_val("tzid") {
+            let _ = write!(out, "DTSTART;TZID={tz}:{dtstart}\r\n");
+            let _ = write!(out, "DTEND;TZID={tz}:{dtend}\r\n");
+        } else {
+            let _ = write!(out, "DTSTART:{dtstart}\r\n");
+            let _ = write!(out, "DTEND:{dtend}\r\n");
+        }
+        if let Some(rrule) = entry.extra_val("rrule") {
+            let _ = write!(out, "RRULE:{rrule}\r\n");
+        }
         let _ = write!(out, "SUMMARY:{}\r\n", escape_ics_text(&entry.source));
         if let Some(loc) = entry.extra_val("location") {
             let _ = write!(out, "LOCATION:{}\r\n", escape_ics_text(loc));
@@ -2287,14 +2612,35 @@ fn encode_vcf(catalog: &Catalog) -> String {
     for entry in &catalog.entries {
         out.push_str("BEGIN:VCARD\r\nVERSION:3.0\r\n");
         let _ = write!(out, "FN:{}\r\n", escape_ics_text(&entry.key));
-        let email = entry
-            .extra_val("email")
-            .or_else(|| entry.source.contains('@').then_some(entry.source.as_str()));
-        if let Some(em) = email {
-            let _ = write!(out, "EMAIL:{}\r\n", escape_ics_text(em));
+        let emails: Vec<&str> = entry
+            .extra
+            .iter()
+            .filter(|(k, v)| k.eq_ignore_ascii_case("email") && !v.is_empty())
+            .map(|(_, v)| v.as_str())
+            .collect();
+        if emails.is_empty() {
+            if entry.source.contains('@') {
+                let _ = write!(out, "EMAIL:{}\r\n", escape_ics_text(&entry.source));
+            }
+        } else {
+            for em in emails {
+                let _ = write!(out, "EMAIL:{}\r\n", escape_ics_text(em));
+            }
         }
-        if let Some(tel) = entry.extra_val("tel").or_else(|| entry.translation_for("tel")) {
-            let _ = write!(out, "TEL:{}\r\n", escape_ics_text(tel));
+        let tels: Vec<&str> = entry
+            .extra
+            .iter()
+            .filter(|(k, v)| k.eq_ignore_ascii_case("tel") && !v.is_empty())
+            .map(|(_, v)| v.as_str())
+            .collect();
+        if tels.is_empty() {
+            if let Some(tel) = entry.translation_for("tel") {
+                let _ = write!(out, "TEL:{}\r\n", escape_ics_text(tel));
+            }
+        } else {
+            for tel in tels {
+                let _ = write!(out, "TEL:{}\r\n", escape_ics_text(tel));
+            }
         }
         if let Some(org) = entry.extra_val("org") {
             let _ = write!(out, "ORG:{}\r\n", escape_ics_text(org));
@@ -2616,6 +2962,45 @@ fn skip_ws(chars: &[char], i: &mut usize) {
     }
 }
 
+fn decode_u16_hex(chars: &[char], i: &mut usize) -> Option<u16> {
+    if *i + 4 > chars.len() {
+        return None;
+    }
+    let hex: String = chars[*i..*i + 4].iter().collect();
+    let val = u16::from_str_radix(&hex, 16).ok()?;
+    *i += 4;
+    Some(val)
+}
+
+fn decode_unicode_escape(chars: &[char], i: &mut usize) -> Option<char> {
+    let saved = *i;
+    let first = decode_u16_hex(chars, i)?;
+    if (0xD800..=0xDBFF).contains(&first)
+        && *i + 2 <= chars.len()
+        && chars[*i] == '\\'
+        && matches!(chars[*i + 1], 'u' | 'U')
+    {
+        let pair_saved = *i;
+        *i += 2;
+        if let Some(second) = decode_u16_hex(chars, i)
+            && (0xDC00..=0xDFFF).contains(&second)
+        {
+            let cp = 0x10000
+                + ((u32::from(first) - 0xD800) << 10)
+                + (u32::from(second) - 0xDC00);
+            if let Some(ch) = char::from_u32(cp) {
+                return Some(ch);
+            }
+        }
+        *i = pair_saved;
+    }
+    if let Some(ch) = char::from_u32(u32::from(first)) {
+        return Some(ch);
+    }
+    *i = saved;
+    None
+}
+
 fn read_quoted_string(chars: &[char], i: &mut usize) -> Result<String> {
     if *i >= chars.len() || chars[*i] != '"' {
         return Err(Error::codec("strings", "expected opening quote"));
@@ -2637,6 +3022,13 @@ fn read_quoted_string(chars: &[char], i: &mut usize) -> Result<String> {
                 't' => out.push('\t'),
                 '"' => out.push('"'),
                 '\\' => out.push('\\'),
+                'u' | 'U' => {
+                    if let Some(decoded) = decode_unicode_escape(chars, i) {
+                        out.push(decoded);
+                    } else {
+                        out.push(esc);
+                    }
+                }
                 other => out.push(other),
             }
         } else {
@@ -2656,19 +3048,30 @@ fn parse_c_quoted_fragment(s: &str) -> String {
 }
 
 fn unescape_backslash_escapes(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some('"') => out.push('"'),
-                Some('\'') => out.push('\''),
-                Some('\\') => out.push('\\'),
-                Some(other) => out.push(other),
-                None => {}
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        i += 1;
+        if ch == '\\' && i < chars.len() {
+            let esc = chars[i];
+            i += 1;
+            match esc {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                '"' => out.push('"'),
+                '\'' => out.push('\''),
+                '\\' => out.push('\\'),
+                'u' | 'U' => {
+                    if let Some(decoded) = decode_unicode_escape(&chars, &mut i) {
+                        out.push(decoded);
+                    } else {
+                        out.push(esc);
+                    }
+                }
+                other => out.push(other),
             }
         } else {
             out.push(ch);

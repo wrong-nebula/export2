@@ -1867,7 +1867,7 @@ impl Format {
         }
         if (trimmed.starts_with("<?xml") || trimmed.starts_with("<resources"))
             && trimmed.contains("<resources")
-            && trimmed.contains("<string")
+            && (trimmed.contains("<string") || trimmed.contains("<plurals"))
         {
             return Some(Self::AndroidXml);
         }

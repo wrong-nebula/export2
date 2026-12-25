@@ -194,6 +194,7 @@ export function CombineView({
   const [gap, setGap] = useState(14);
   const [sheetBg, setSheetBg] = useState("#f5f4f0");
   const [sheetFmt, setSheetFmt] = useState<Format>("png");
+  const [locMergeFmt, setLocMergeFmt] = useState<"xcstrings" | "xliff" | "xlsx" | "csv">("xcstrings");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -355,7 +356,7 @@ export function CombineView({
 
     const run = async () => {
       if (effectiveMode === "merge-loc") {
-        const res = await combineMergeLocales({ items: activeItems, targetFormat: "xcstrings" });
+        const res = await combineMergeLocales({ items: activeItems, targetFormat: locMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
         setRawBase64(res.base64);
@@ -463,6 +464,7 @@ export function CombineView({
     gap,
     sheetBg,
     sheetFmt,
+    locMergeFmt,
     animFmt,
     fps,
   ]);
@@ -866,12 +868,36 @@ export function CombineView({
 
                 {mode === "merge-loc" && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>
+                        Output Format
+                      </span>
+                      <div className="mini-toggle" role="group" aria-label="Merge locales format">
+                        {(["xcstrings", "xliff", "xlsx", "csv"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={locMergeFmt === f ? "active" : ""}
+                            onClick={() => setLocMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
-                      Merges all selected localization, config, or translator spreadsheet files into one unified Apple <code>.xcstrings</code> catalog.
+                      Merges all selected localization, config, or translator spreadsheet files into one unified <code>.{locMergeFmt}</code> catalog.
                     </p>
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
-                        {`export2 loc-merge ${chosen.map((c) => c.name).join(" ")} -o app.xcstrings`}
+                        {`export2 loc-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${locMergeFmt}`}
                       </pre>
                     )}
                   </div>
@@ -1014,7 +1040,13 @@ export function CombineView({
                                 ? videoFileName.replace(/\.[^.]+$/, "")
                                 : "animation",
                     outFormat,
-                    outFormat === "pdf" || outFormat === "xlsx" || outFormat === "xcstrings" ? null : previewUrl,
+                    outFormat === "pdf" ||
+                    outFormat === "xlsx" ||
+                    outFormat === "xcstrings" ||
+                    outFormat === "xliff" ||
+                    outFormat === "csv"
+                      ? null
+                      : previewUrl,
                     null,
                     rawBase64,
                   );
