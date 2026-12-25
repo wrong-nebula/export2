@@ -186,6 +186,7 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "video_chunked_transcode" => tool_video_chunked_transcode(args),
         "photo_metadata" => tool_photo_metadata(args),
         "doc_merge" => tool_doc_merge(args),
+        "data_convert" => tool_data_convert(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -382,6 +383,14 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .map(|n| n as usize),
         forbid_author_metadata: args
             .get("forbid_author_metadata")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_rows: args
+            .get("max_rows")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize),
+        forbid_pii: args
+            .get("forbid_pii")
             .and_then(Value::as_bool)
             .unwrap_or(false),
     };
@@ -590,6 +599,73 @@ fn tool_doc_merge(args: &Value) -> Result<Value, String> {
         "output": output.display().to_string(),
         "input_count": inputs.len(),
         "output_bytes": merged.len(),
+    }))
+}
+
+fn tool_data_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target_format = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let mut ops = Vec::new();
+    if let Some(cols) = args.get("select").and_then(Value::as_array) {
+        let list: Vec<String> = cols
+            .iter()
+            .filter_map(Value::as_str)
+            .map(ToOwned::to_owned)
+            .collect();
+        if !list.is_empty() {
+            ops.push(Operation::DataSelectColumns { columns: list });
+        }
+    }
+    if let Some(col) = args.get("filter_column").and_then(Value::as_str) {
+        ops.push(Operation::DataFilter {
+            column: col.to_owned(),
+            cmp: args
+                .get("filter_op")
+                .and_then(Value::as_str)
+                .unwrap_or("eq")
+                .to_owned(),
+            value: args
+                .get("filter_value")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+        });
+    }
+    if let Some(col) = args.get("sort").and_then(Value::as_str) {
+        ops.push(Operation::DataSort {
+            column: col.to_owned(),
+            descending: args.get("desc").and_then(Value::as_bool).unwrap_or(false),
+        });
+    }
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::DataDedupe { columns: None });
+    }
+    if let Some(limit) = args.get("limit").and_then(Value::as_u64) {
+        ops.push(Operation::DataLimit {
+            offset: args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize,
+            limit: limit as usize,
+        });
+    }
+    if args.get("mask_pii").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::DataMaskPii { columns: None });
+    }
+    let processed = export2_core::process_file(&input, &output, &ops, target_format, None)
+        .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": processed.source_format,
+        "output_format": processed.output_format,
+        "input_bytes": processed.before.byte_size,
+        "output_bytes": processed.after.byte_size,
+        "applied_ops": processed.applied_ops,
+        "data": processed.after.data,
     }))
 }
 
@@ -985,14 +1061,37 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "doc_merge",
-            "description": "Merge two or more PDF documents into a single multi-page PDF file in pure Rust.",
+            "description": "Merge two or more documents (PDF, DOCX, PPTX, EPUB, Markdown, RTF) into a single multi-page PDF file in pure Rust.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input PDF paths." },
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input document paths." },
                     "output": { "type": "string", "description": "Output merged PDF path." }
                 },
                 "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "data_convert",
+            "description": "Query, filter, sort, deduplicate, mask PII, and cross-convert spreadsheets & structured data (CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL, Markdown, HTML, PDF, PNG).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input data or spreadsheet file." },
+                    "output": { "type": "string", "description": "Destination output file path." },
+                    "format": { "type": "string", "description": "Optional explicit target format (csv, tsv, xlsx, jsondata, jsonl, yaml, toml, xmldata, sql, markdown, html, pdf, png)." },
+                    "select": { "type": "array", "items": { "type": "string" }, "description": "Optional ordered list of column names to keep." },
+                    "filter_column": { "type": "string", "description": "Optional column to filter on." },
+                    "filter_op": { "type": "string", "description": "Filter operator (eq, neq, contains, starts_with, gt, gte, lt, lte, non_empty)." },
+                    "filter_value": { "type": "string", "description": "Value to compare against." },
+                    "sort": { "type": "string", "description": "Optional column to sort by." },
+                    "desc": { "type": "boolean", "description": "Sort descending when true." },
+                    "dedupe": { "type": "boolean", "description": "Remove duplicate rows." },
+                    "limit": { "type": "integer", "description": "Maximum number of rows to keep." },
+                    "offset": { "type": "integer", "description": "Starting row offset." },
+                    "mask_pii": { "type": "boolean", "description": "Auto-detect and redact PII (emails, phones, SSNs, IPs, secrets)." }
+                },
+                "required": ["input", "output"]
             }
         }
     ])

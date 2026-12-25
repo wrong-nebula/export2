@@ -184,6 +184,18 @@ function summarizeOp(op: Operation): string {
       return `<=${op.max_width}px q${op.quality}`;
     case "doc-strip-metadata":
       return "strip author/info";
+    case "data-select-columns":
+      return op.columns.join(", ") || "select cols";
+    case "data-filter":
+      return `${op.column} ${op.cmp} ${op.value}`;
+    case "data-sort":
+      return `${op.column} (${op.descending ? "desc" : "asc"})`;
+    case "data-dedupe":
+      return op.columns && op.columns.length > 0 ? `unique(${op.columns.join(",")})` : "unique rows";
+    case "data-limit":
+      return `rows ${op.offset}..${op.offset + op.limit}`;
+    case "data-mask-pii":
+      return "redact PII cells";
     case "optimize":
       return "compact output";
   }

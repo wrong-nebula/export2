@@ -83,6 +83,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         subtitle: None,
         photo: None,
         document: None,
+        data: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -454,6 +455,12 @@ fn apply_single_svg_op(
         | Operation::DocWatermark { .. }
         | Operation::DocCompressImages { .. }
         | Operation::DocStripMetadata
+        | Operation::DataSelectColumns { .. }
+        | Operation::DataFilter { .. }
+        | Operation::DataSort { .. }
+        | Operation::DataDedupe { .. }
+        | Operation::DataLimit { .. }
+        | Operation::DataMaskPii { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

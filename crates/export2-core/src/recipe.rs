@@ -1500,6 +1500,51 @@ pub enum Operation {
     },
     /// Strip author, creator, company, and editorial privacy metadata from `PDF`, `DOCX`, `PPTX`, `EPUB`, or `RTF`.
     DocStripMetadata,
+    /// Select and reorder specific columns in a spreadsheet or structured dataset (`CSV`/`TSV`/`XLSX`/`JSON`/`JSONL`/`YAML`/`TOML`/`XML`).
+    DataSelectColumns {
+        /// Ordered list of column names to keep.
+        columns: Vec<String>,
+    },
+    /// Filter dataset rows using a column predicate (`eq`, `neq`, `contains`, `starts_with`, `gt`, `gte`, `lt`, `lte`, `non_empty`).
+    DataFilter {
+        /// Target column name.
+        column: String,
+        /// Comparison operator (`eq`, `neq`, `contains`, `starts_with`, `gt`, `gte`, `lt`, `lte`, `non_empty`).
+        #[serde(default = "default_data_filter_op")]
+        cmp: String,
+        /// Value to compare against.
+        #[serde(default)]
+        value: String,
+    },
+    /// Sort dataset rows by a column (numeric when values parse as floats, otherwise case-insensitive lexicographic).
+    DataSort {
+        /// Target column name to sort by.
+        column: String,
+        /// Sort descending when `true` (defaults to ascending).
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Remove duplicate rows across all columns or a specified key column subset (preserving first occurrence).
+    DataDedupe {
+        /// Optional subset of key columns to deduplicate on (`None` = full row match).
+        #[serde(default)]
+        columns: Option<Vec<String>>,
+    },
+    /// Slice dataset rows to `offset..offset+limit` for pagination or sampling.
+    DataLimit {
+        /// Zero-based starting row index (defaults to `0`).
+        #[serde(default)]
+        offset: usize,
+        /// Maximum number of rows to keep (defaults to `100`).
+        #[serde(default = "default_data_limit")]
+        limit: usize,
+    },
+    /// Detect and redact PII (emails, phone numbers, SSNs, IPv4 addresses, API keys/tokens) across dataset columns.
+    DataMaskPii {
+        /// Optional explicit list of columns to redact (`None` = auto-detect PII columns and patterns).
+        #[serde(default)]
+        columns: Option<Vec<String>>,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1542,6 +1587,14 @@ const fn default_doc_max_width() -> u32 {
 
 const fn default_doc_quality() -> u8 {
     78
+}
+
+fn default_data_filter_op() -> String {
+    "eq".to_owned()
+}
+
+const fn default_data_limit() -> usize {
+    100
 }
 
 fn default_hdr_mode() -> String {
@@ -1786,6 +1839,12 @@ impl Operation {
             Self::DocWatermark { .. } => "doc-watermark",
             Self::DocCompressImages { .. } => "doc-compress-images",
             Self::DocStripMetadata => "doc-strip-metadata",
+            Self::DataSelectColumns { .. } => "data-select-columns",
+            Self::DataFilter { .. } => "data-filter",
+            Self::DataSort { .. } => "data-sort",
+            Self::DataDedupe { .. } => "data-dedupe",
+            Self::DataLimit { .. } => "data-limit",
+            Self::DataMaskPii { .. } => "data-mask-pii",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

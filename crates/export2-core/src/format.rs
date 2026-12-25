@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::bundle::read_stored_zip;
+use crate::bundle::read_zip_entries;
 use crate::error::{Error, Result};
 
 /// Broad media category for a [`Format`].
@@ -36,6 +36,8 @@ pub enum MediaKind {
     Subtitle,
     /// Documents, slide decks, publishing, and e-books (PDF, DOCX, PPTX, EPUB, Markdown, RTF).
     Document,
+    /// Spreadsheets, tabular datasets, and structured configs (CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL).
+    Data,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -284,10 +286,28 @@ pub enum Format {
     Epub,
     /// Rich Text Format document (`.rtf`).
     Rtf,
+    /// Comma-Separated Values tabular data (`.csv`).
+    Csv,
+    /// Tab-Separated Values tabular data (`.tsv`).
+    Tsv,
+    /// Microsoft Excel Open XML Workbook (`.xlsx`).
+    Xlsx,
+    /// Structured JSON data records or objects (`.json`).
+    JsonData,
+    /// Newline-Delimited JSON records (`.jsonl`, `.ndjson`).
+    Jsonl,
+    /// YAML structured data or config (`.yaml`, `.yml`).
+    Yaml,
+    /// TOML structured config or table array (`.toml`).
+    Toml,
+    /// Structured XML dataset (`.xml`).
+    XmlData,
+    /// SQL `CREATE TABLE` + `INSERT INTO` batch script (`.sql`).
+    Sql,
 }
 
 impl Format {
-    /// Returns a slice of all 120 core media formats supported by `export2-core`.
+    /// Returns a slice of all 129 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -308,7 +328,8 @@ impl Format {
             Self::Mjpeg, Self::M3u8, Self::Srt, Self::Vtt, Self::Ass, Self::Ssa, Self::Sbv,
             Self::Sub, Self::Lrc, Self::Ttml, Self::Scc, Self::SubJson, Self::Avif, Self::Jxl,
             Self::Dng, Self::Cr2, Self::Nef, Self::Arw, Self::Markdown, Self::Docx, Self::Pptx,
-            Self::Epub, Self::Rtf,
+            Self::Epub, Self::Rtf, Self::Csv, Self::Tsv, Self::Xlsx, Self::JsonData, Self::Jsonl,
+            Self::Yaml, Self::Toml, Self::XmlData, Self::Sql,
         ]
     }
 }
@@ -592,6 +613,28 @@ const DOCUMENT_EXPORT_TARGETS: &[Format] = &[
     Format::DataUri,
 ];
 
+const DATA_EXPORT_TARGETS: &[Format] = &[
+    Format::Csv,
+    Format::Tsv,
+    Format::Xlsx,
+    Format::JsonData,
+    Format::Jsonl,
+    Format::Yaml,
+    Format::Toml,
+    Format::XmlData,
+    Format::Sql,
+    Format::Markdown,
+    Format::Html,
+    Format::Pdf,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Ascii,
+    Format::Plist,
+    Format::DataUri,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -621,7 +664,7 @@ impl Format {
             Self::Svg => "svg",
             Self::Smil => "smil.svg",
             Self::Tsx => "tsx",
-            Self::VectorDrawable => "xml",
+            Self::VectorDrawable | Self::XmlData => "xml",
             Self::SwiftUi => "swift",
             Self::Html => "html",
             Self::Tres => "tres",
@@ -635,7 +678,7 @@ impl Format {
             Self::Gpl => "gpl",
             Self::Aco => "aco",
             Self::Cube => "cube",
-            Self::Lottie => "json",
+            Self::Lottie | Self::JsonData => "json",
             Self::DotLottie => "lottie",
             Self::Glb => "glb",
             Self::Gltf => "gltf",
@@ -718,6 +761,13 @@ impl Format {
             Self::Pptx => "pptx",
             Self::Epub => "epub",
             Self::Rtf => "rtf",
+            Self::Csv => "csv",
+            Self::Tsv => "tsv",
+            Self::Xlsx => "xlsx",
+            Self::Jsonl => "jsonl",
+            Self::Yaml => "yaml",
+            Self::Toml => "toml",
+            Self::Sql => "sql",
         }
     }
 
@@ -836,6 +886,15 @@ impl Format {
             Self::Pdf | Self::Markdown | Self::Docx | Self::Pptx | Self::Epub | Self::Rtf => {
                 MediaKind::Document
             }
+            Self::Csv
+            | Self::Tsv
+            | Self::Xlsx
+            | Self::JsonData
+            | Self::Jsonl
+            | Self::Yaml
+            | Self::Toml
+            | Self::XmlData
+            | Self::Sql => MediaKind::Data,
         }
     }
 
@@ -869,6 +928,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Document)
     }
 
+    /// Returns `true` when this format is a spreadsheet, tabular, or structured data format.
+    #[must_use]
+    pub const fn is_data(self) -> bool {
+        matches!(self.kind(), MediaKind::Data)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -896,13 +961,18 @@ impl Format {
             Self::Eps | Self::Ps => "application/postscript",
             Self::Svg | Self::Smil => "image/svg+xml",
             Self::Tsx => "text/tsx",
-            Self::VectorDrawable | Self::Mjcf | Self::Dae | Self::X3d => "application/xml",
+            Self::VectorDrawable | Self::Mjcf | Self::Dae | Self::X3d | Self::XmlData => {
+                "application/xml"
+            }
             Self::SwiftUi => "text/x-swift",
             Self::Html => "text/html",
             Self::Psd => "image/vnd.adobe.photoshop",
-            Self::Tokens | Self::Lottie | Self::Xcassets | Self::Geojson | Self::SubJson => {
-                "application/json"
-            }
+            Self::Tokens
+            | Self::Lottie
+            | Self::Xcassets
+            | Self::Geojson
+            | Self::SubJson
+            | Self::JsonData => "application/json",
             Self::Css => "text/css",
             Self::DotLottie => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -985,6 +1055,13 @@ impl Format {
             Self::Pptx => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             Self::Epub => "application/epub+zip",
             Self::Rtf => "application/rtf",
+            Self::Csv => "text/csv",
+            Self::Tsv => "text/tab-separated-values",
+            Self::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            Self::Jsonl => "application/x-ndjson",
+            Self::Yaml => "application/yaml",
+            Self::Toml => "application/toml",
+            Self::Sql => "application/sql",
         }
     }
 
@@ -1138,6 +1215,15 @@ impl Format {
             | Self::Ttml
             | Self::Scc
             | Self::SubJson => SUBTITLE_EXPORT_TARGETS,
+            Self::Csv
+            | Self::Tsv
+            | Self::Xlsx
+            | Self::JsonData
+            | Self::Jsonl
+            | Self::Yaml
+            | Self::Toml
+            | Self::XmlData
+            | Self::Sql => DATA_EXPORT_TARGETS,
         }
     }
 
@@ -1413,9 +1499,12 @@ impl Format {
                 }
             }
         }
-        // ZIP container sniffing (.docx / .pptx / .epub / .usdz / .lottie)
+        // ZIP container sniffing (.xlsx / .docx / .pptx / .epub / .usdz / .lottie)
         if bytes.starts_with(b"PK\x03\x04") {
-            let entries = read_stored_zip(bytes);
+            let entries = read_zip_entries(bytes);
+            if entries.iter().any(|(n, _)| n == "xl/workbook.xml") {
+                return Some(Self::Xlsx);
+            }
             if entries.iter().any(|(n, data)| {
                 n == "mimetype" && data.starts_with(b"application/epub+zip")
             }) || (entries.iter().any(|(n, _)| n == "META-INF/container.xml")
@@ -1567,7 +1656,7 @@ impl Format {
         {
             return Some(Self::Obj);
         }
-        if trimmed.starts_with('{') {
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
             if let Ok(val) = serde_json::from_slice::<serde_json::Value>(bytes) {
                 if val.get("asset").and_then(|a| a.get("version")).is_some()
                     && (val.get("scenes").is_some()
@@ -1589,7 +1678,42 @@ impl Format {
                 if val.get("cues").and_then(|c| c.as_array()).is_some() {
                     return Some(Self::SubJson);
                 }
+                if val.get("type").and_then(|t| t.as_str()).is_some_and(|t| {
+                    matches!(t, "FeatureCollection" | "Feature" | "GeometryCollection")
+                }) {
+                    return Some(Self::Geojson);
+                }
+                if val.is_array() || val.is_object() {
+                    return Some(Self::JsonData);
+                }
+            } else if trimmed.starts_with('{') {
+                // Multi-line NDJSON / JSONL sniffing: first 2 non-empty lines parse as JSON objects
+                let mut non_empty = trimmed.lines().map(str::trim).filter(|l| !l.is_empty());
+                if let (Some(l1), Some(l2)) = (non_empty.next(), non_empty.next())
+                    && l1.starts_with('{')
+                    && l2.starts_with('{')
+                    && serde_json::from_str::<serde_json::Value>(l1).is_ok()
+                    && serde_json::from_str::<serde_json::Value>(l2).is_ok()
+                {
+                    return Some(Self::Jsonl);
+                }
             }
+        }
+        if (trimmed.starts_with("<?xml")
+            || trimmed.starts_with("<rows")
+            || trimmed.starts_with("<records")
+            || trimmed.starts_with("<dataset")
+            || trimmed.starts_with("<items"))
+            && !trimmed.contains("<vector")
+            && !trimmed.contains("<plist")
+        {
+            return Some(Self::XmlData);
+        }
+        if trimmed.starts_with("CREATE TABLE ") || trimmed.starts_with("INSERT INTO ") {
+            return Some(Self::Sql);
+        }
+        if trimmed.starts_with("[[") && trimmed.contains("]]\n") && trimmed.contains(" = ") {
+            return Some(Self::Toml);
         }
         if (trimmed.starts_with("# ")
             || trimmed.starts_with("## ")
@@ -1852,6 +1976,15 @@ impl fmt::Display for Format {
             Self::Pptx => "pptx",
             Self::Epub => "epub",
             Self::Rtf => "rtf",
+            Self::Csv => "csv",
+            Self::Tsv => "tsv",
+            Self::Xlsx => "xlsx",
+            Self::JsonData => "jsondata",
+            Self::Jsonl => "jsonl",
+            Self::Yaml => "yaml",
+            Self::Toml => "toml",
+            Self::XmlData => "xmldata",
+            Self::Sql => "sql",
         })
     }
 }
@@ -1987,6 +2120,15 @@ impl FromStr for Format {
             "pptx" => Ok(Self::Pptx),
             "epub" => Ok(Self::Epub),
             "rtf" => Ok(Self::Rtf),
+            "csv" => Ok(Self::Csv),
+            "tsv" | "tab" => Ok(Self::Tsv),
+            "xlsx" => Ok(Self::Xlsx),
+            "jsondata" | "json-data" => Ok(Self::JsonData),
+            "jsonl" | "ndjson" => Ok(Self::Jsonl),
+            "yaml" | "yml" => Ok(Self::Yaml),
+            "toml" => Ok(Self::Toml),
+            "xmldata" | "xml-data" => Ok(Self::XmlData),
+            "sql" => Ok(Self::Sql),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

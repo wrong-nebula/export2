@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -768,6 +768,48 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "doc-strip-metadata" }),
   },
   {
+    key: "data-mask-pii",
+    label: "Mask PII Columns",
+    desc: "Auto-detect and redact emails, phones, SSNs, IPv4s, and API keys/tokens",
+    group: "Data",
+    create: () => ({ op: "data-mask-pii", columns: null }),
+  },
+  {
+    key: "data-dedupe",
+    label: "Deduplicate Rows",
+    desc: "Remove duplicate rows across all columns or key columns",
+    group: "Data",
+    create: () => ({ op: "data-dedupe", columns: null }),
+  },
+  {
+    key: "data-sort",
+    label: "Sort Rows",
+    desc: "Sort spreadsheet/dataset rows numerically or lexicographically",
+    group: "Data",
+    create: () => ({ op: "data-sort", column: "revenue", descending: true }),
+  },
+  {
+    key: "data-filter",
+    label: "Filter Rows",
+    desc: "Keep rows matching a column predicate (eq, neq, contains, gt, gte, lt, lte)",
+    group: "Data",
+    create: () => ({ op: "data-filter", column: "region", cmp: "eq", value: "US" }),
+  },
+  {
+    key: "data-select-columns",
+    label: "Select Columns",
+    desc: "Keep and reorder specific columns in a spreadsheet or structured dataset",
+    group: "Data",
+    create: () => ({ op: "data-select-columns", columns: ["name", "email", "revenue"] }),
+  },
+  {
+    key: "data-limit",
+    label: "Limit / Slice Rows",
+    desc: "Slice dataset to offset..offset+limit rows for sampling or pagination",
+    group: "Data",
+    create: () => ({ op: "data-limit", offset: 0, limit: 25 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -996,6 +1038,22 @@ const BUILTIN_RECIPES: SavedRecipePreset[] = [
       { id: "pack-docx", label: "Word DOCX", format: "docx", suffix: "-doc", quality: 90 },
     ],
   },
+  {
+    id: "preset-data-clean-xlsx-sql",
+    name: "Clean & Mask Data (XLSX + SQL)",
+    description: "Deduplicate rows, redact PII (emails/phones/IPs/tokens), and fan out clean Excel XLSX + SQL + JSONL.",
+    builtin: true,
+    targetFormat: "xlsx",
+    quality: 90,
+    ops: [
+      { op: "data-dedupe", columns: null },
+      { op: "data-mask-pii", columns: null },
+    ],
+    fanout: [
+      { id: "pack-sql", label: "SQL Script", format: "sql", suffix: "-clean", quality: 90 },
+      { id: "pack-jsonl", label: "JSONL Feed", format: "jsonl", suffix: "-clean", quality: 90 },
+    ],
+  },
 ];
 
 const SAVED_RECIPES_KEY = "export2.savedRecipes";
@@ -1036,6 +1094,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   video: ["video-preset", "video-contact-sheet", "video-autocrop", "video-faststart"],
   subtitle: ["sub-clean", "sub-wrap", "sub-shift", "sub-style"],
   document: ["doc-watermark", "doc-page-range", "doc-compress-images", "doc-strip-metadata"],
+  data: ["data-mask-pii", "data-dedupe", "data-sort", "data-filter"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -2383,6 +2442,7 @@ export function App() {
       video: ["mp4", "gif", "png", "avi", "y4m"],
       subtitle: ["vtt", "ass", "srt", "html", "ttml"],
       document: ["pdf", "epub", "docx", "pptx", "markdown"],
+      data: ["xlsx", "csv", "jsonl", "sql", "markdown"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -3628,6 +3688,44 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.data && (
+                      <div className="dock-row">
+                        <span className="dock-label">Data</span>
+                        <div className="pill-list">
+                          <Pill>
+                            {selected.inspection.data.row_count} rows ·{" "}
+                            {selected.inspection.data.column_count} cols
+                          </Pill>
+                          {selected.inspection.data.pii_columns.length > 0 && (
+                            <Pill
+                              title="Click to redact detected PII columns"
+                              onClick={() => addOp({ op: "data-mask-pii", columns: null })}
+                            >
+                              PII: {selected.inspection.data.pii_columns.join(", ")} · Mask
+                            </Pill>
+                          )}
+                          <Pill
+                            title="Remove duplicate rows"
+                            onClick={() => addOp({ op: "data-dedupe", columns: null })}
+                          >
+                            + Dedupe
+                          </Pill>
+                          {selected.inspection.data.columns.slice(0, 4).map((col) => (
+                            <Pill
+                              key={col.name}
+                              mono
+                              title={`Click to sort by ${col.name} (${col.data_type})`}
+                              onClick={() =>
+                                addOp({ op: "data-sort", column: col.name, descending: true })
+                              }
+                            >
+                              {col.name}:{col.data_type}
+                            </Pill>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -3705,7 +3803,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -6855,6 +6953,103 @@ function OperationEditor({
               step={1}
               value={op.quality}
               onChange={(quality) => onChange({ ...op, quality })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "data-select-columns" && (
+        <div className="op-row">
+          <label className="op-mini-field" style={{ flex: 1 }}>
+            <span>Columns (comma-separated)</span>
+            <Input
+              value={op.columns.join(", ")}
+              placeholder="name, email, revenue"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  columns: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "data-filter" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Column</span>
+            <Input
+              value={op.column}
+              placeholder="region"
+              onChange={(e) => onChange({ ...op, column: e.target.value })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Op</span>
+            <Input
+              value={op.cmp}
+              placeholder="eq / contains / gte"
+              onChange={(e) => onChange({ ...op, cmp: e.target.value })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Value</span>
+            <Input
+              value={op.value}
+              placeholder="US"
+              onChange={(e) => onChange({ ...op, value: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "data-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field" style={{ flex: 1 }}>
+            <span>Sort column</span>
+            <Input
+              value={op.column}
+              placeholder="revenue"
+              onChange={(e) => onChange({ ...op, column: e.target.value })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Order</span>
+            <Button
+              size="sm"
+              onClick={() => onChange({ ...op, descending: !op.descending })}
+            >
+              {op.descending ? "Descending" : "Ascending"}
+            </Button>
+          </label>
+        </div>
+      )}
+
+      {op.op === "data-limit" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Offset</span>
+            <Input
+              type="number"
+              min={0}
+              numeric
+              value={op.offset}
+              onChange={(e) => onChange({ ...op, offset: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Limit</span>
+            <Input
+              type="number"
+              min={1}
+              numeric
+              value={op.limit}
+              onChange={(e) => onChange({ ...op, limit: Math.max(1, Number(e.target.value) || 25) })}
             />
           </label>
         </div>

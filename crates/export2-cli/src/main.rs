@@ -340,15 +340,57 @@ enum Command {
     /// Document, Office Deck & Publishing pipeline (`PDF`, `DOCX`, `PPTX`, `EPUB`, `Markdown`, `RTF`).
     Doc(Box<DocArgs>),
 
-    /// Merge two or more PDF files into a single multi-page PDF.
+    /// Merge two or more documents (`PDF`, `DOCX`, `PPTX`, `EPUB`, `MD`, `RTF`) into a single multi-page PDF.
     DocMerge {
-        /// Ordered input PDF files to merge.
+        /// Ordered input document files to merge.
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
         /// Destination merged PDF file path.
         #[arg(short, long)]
         output: PathBuf,
     },
+
+    /// Data, Spreadsheets & Structured Formats pipeline (`CSV`, `TSV`, `XLSX`, `JSON`, `JSONL`, `YAML`, `TOML`, `XML`, `SQL`).
+    Data(Box<DataArgs>),
+}
+
+#[derive(Debug, clap::Args)]
+struct DataArgs {
+    /// Input dataset (`csv`, `tsv`, `xlsx`, `json`, `jsonl`, `yaml`, `toml`, `xml`, `sql`).
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit output format (`csv`, `tsv`, `xlsx`, `jsondata`, `jsonl`, `yaml`, `toml`, `xmldata`, `sql`, `markdown`, `html`, `pdf`, `svg`, `png`).
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Comma-separated list of column names to keep and reorder (e.g. `id,name,revenue`).
+    #[arg(long)]
+    select: Option<String>,
+    /// Filter rows with `column:op:value` (ops: `eq`, `neq`, `contains`, `starts_with`, `gt`, `gte`, `lt`, `lte`, `non_empty`).
+    #[arg(long)]
+    filter: Option<String>,
+    /// Sort rows by this column name.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending when `--sort` is set.
+    #[arg(long)]
+    desc: bool,
+    /// Deduplicate rows (optionally pass comma-separated key columns, e.g. `--dedupe email`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "")]
+    dedupe: Option<String>,
+    /// Maximum number of rows to keep.
+    #[arg(long)]
+    limit: Option<usize>,
+    /// Zero-based starting row offset when `--limit` is set.
+    #[arg(long, default_value_t = 0)]
+    offset: usize,
+    /// Detect and redact PII (emails, phones, SSNs, `IPv4` addresses, API keys/tokens) across dataset columns.
+    #[arg(long)]
+    mask_pii: bool,
+    /// Emit structured JSON summary.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -920,6 +962,8 @@ fn main() -> Result<()> {
                 max_triangles,
                 max_pages: None,
                 forbid_author_metadata: false,
+                max_rows: None,
+                forbid_pii: false,
             },
             fix,
             json,
@@ -1101,6 +1145,7 @@ fn main() -> Result<()> {
         Command::Photo(args) => cmd_photo(*args),
         Command::Doc(args) => cmd_doc(*args),
         Command::DocMerge { inputs, output } => cmd_doc_merge(&inputs, &output),
+        Command::Data(args) => cmd_data(*args),
     }
 }
 
@@ -1208,6 +1253,100 @@ fn cmd_doc_merge(inputs: &[PathBuf], output: &Path) -> Result<()> {
         output.display(),
         merged.len()
     );
+    Ok(())
+}
+
+fn cmd_data(args: DataArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if let Some(cols) = args.select {
+        let list: Vec<String> = cols
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !list.is_empty() {
+            ops.push(Operation::DataSelectColumns { columns: list });
+        }
+    }
+    if let Some(expr) = args.filter {
+        let parts: Vec<&str> = expr.splitn(3, ':').collect();
+        if parts.len() >= 2 {
+            ops.push(Operation::DataFilter {
+                column: parts[0].trim().to_owned(),
+                cmp: parts[1].trim().to_owned(),
+                value: parts.get(2).copied().unwrap_or("").trim().to_owned(),
+            });
+        }
+    }
+    if let Some(col) = args.sort {
+        ops.push(Operation::DataSort {
+            column: col,
+            descending: args.desc,
+        });
+    }
+    if let Some(dedupe_cols) = args.dedupe {
+        let cols: Vec<String> = dedupe_cols
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        ops.push(Operation::DataDedupe {
+            columns: (!cols.is_empty()).then_some(cols),
+        });
+    }
+    if let Some(limit) = args.limit {
+        ops.push(Operation::DataLimit {
+            offset: args.offset,
+            limit,
+        });
+    }
+    if args.mask_pii {
+        ops.push(Operation::DataMaskPii { columns: None });
+    }
+    let target = args.format.or_else(|| {
+        args.output
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| {
+                if e.eq_ignore_ascii_case("json") {
+                    Some(Format::JsonData)
+                } else if e.eq_ignore_ascii_case("xml") {
+                    Some(Format::XmlData)
+                } else {
+                    e.parse::<Format>().ok()
+                }
+            })
+    });
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "data_after": res.after.data,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² data: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
     Ok(())
 }
 
@@ -2336,6 +2475,26 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
         }
         if !doc.headings.is_empty() {
             println!("  headings: {}", doc.headings.join(" | "));
+        }
+    }
+    if let Some(data) = &info.data {
+        println!(
+            "  data: {} row(s) x {} column(s) | sheets: {}",
+            data.row_count,
+            data.column_count,
+            data.sheet_names.join(", ")
+        );
+        if !data.columns.is_empty() {
+            let schema: Vec<String> = data
+                .columns
+                .iter()
+                .take(10)
+                .map(|c| format!("{}:{}", c.name, c.data_type))
+                .collect();
+            println!("  schema: {}", schema.join(", "));
+        }
+        if !data.pii_columns.is_empty() {
+            println!("  PII warning: {}", data.pii_columns.join(", "));
         }
     }
     Ok(())

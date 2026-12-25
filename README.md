@@ -6,7 +6,7 @@
 
 Convert and edit creative files in one step.
 
-Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 120 image, photo/RAW, document/office, vector, animation, video, subtitle, 3D, audio, font, and palette formats (127 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
+Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 129 image, photo/RAW, document/office, data/spreadsheet, vector, animation, video, subtitle, 3D, audio, font, and palette formats (136 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
 
 ![Export² multi-format pipeline preview](./docs/preview.png)
 
@@ -60,6 +60,10 @@ export2 doc handbook.md -o handbook.pdf --pages 1-3 --watermark "CONFIDENTIAL" -
 export2 doc deck.pptx -o slim.pptx --compress-images --max-width 1600 --quality 76 --strip-metadata
 export2 doc-merge part1.pdf part2.pdf -o combined.pdf
 
+# Data, Spreadsheets & Structured Formats: CSV/TSV/XLSX/JSON/JSONL/YAML/TOML/XML/SQL query, PII masking & convert
+export2 data sales.csv -o clean.xlsx --dedupe --filter revenue:gte:2000 --sort revenue --desc --mask-pii
+export2 data metrics.xlsx -o seed.sql --select customer,email,revenue --limit 100 --mask-pii
+
 # Run a recipe across a folder (bounded workers, atomic writes, resumable), or watch for incoming files
 export2 run examples/design-pipeline.yaml ./raw -o ./dist --jobs 4 --atomic --skip-existing
 export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
@@ -85,7 +89,8 @@ bun run tauri dev  # Native Tauri v2 app
 | :--- | :--- | :--- |
 | **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
-| **Documents & Office** | PDF, DOCX, PPTX, EPUB, Markdown, RTF | Pure-Rust PDF 1.x/OOXML/EPUB/RTF inspect, cross-convert, multi-page PDF writer with diagonal watermarks, page/slide slicing, in-place embedded image compression, metadata stripping, multi-PDF merge (`doc-merge`), and asset explosion (`explode`) |
+| **Data & Spreadsheets** | CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL | Pure-Rust Excel OOXML/CSV/JSONL/YAML/TOML/XML/SQL schema inference, PII detection & masking (`--mask-pii`), column select, row filter/sort/dedupe/limit, multi-sheet explode, and cross-export to Markdown/HTML/PDF/PNG tables |
+| **Documents & Office** | PDF, DOCX, PPTX, EPUB, Markdown, RTF | Pure-Rust PDF 1.x/OOXML/EPUB/RTF inspect, cross-convert, multi-page PDF writer with diagonal watermarks, page/slide slicing, in-place embedded image compression, metadata stripping, multi-document PDF merge (`doc-merge`), and asset explosion (`explode`) |
 | **Photo, RAW & Print** | AVIF, JXL, DNG, CR2, NEF, ARW, TIFF (RGB/CMYK), PDF (`/DeviceCMYK`), HEIC, JPEG | Pure-Rust EXIF/GPS/ICC/XMP inspection, linear-light RAW develop (EV, WB, highlights/shadows, vibrance), auto-orient, strip GPS, copyright/artist tagging, 300 DPI bleed + crop marks + FOGRA39/SWOP CMYK TIFF & PDF (`/MediaBox`/`/BleedBox`/`/TrimBox`) |
 | **Raster & VFX** | PNG, JPEG, WebP, GIF, APNG, TIFF, EXR, HDR, DDS, KTX2, HEIC, PDF | Recolor, resize, trim, pad, blur, dither, tonemap, normal map, target size |
 | **Design & Vector** | PSD, SVG, SMIL, TSX, Vue, Svelte, SwiftUI, VectorDrawable, G-code | Strip layers, flatten groups, recolor, optimize, rasterize, codegen |

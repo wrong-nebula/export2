@@ -974,6 +974,21 @@ export function getSampleAssets(): SampleAsset[] {
           "\\fs22 Strip editorial author metadata and stamp diagonal review watermarks before sharing.\\par\n}",
       ),
     },
+    {
+      id: "sample-csv",
+      label: "Sales CSV",
+      name: "sales-metrics.csv",
+      kindLabel: "CSV · 6 rows + PII",
+      bytesBase64: utf8ToBase64(
+        "id,customer,email,phone,region,revenue\n" +
+          "101,Alice Park,alice@acme.io,+1-555-234-5678,US,4800\n" +
+          "102,Bob Silva,bob@beta.dev,+1-555-876-5432,EU,2150\n" +
+          "102,Bob Silva,bob@beta.dev,+1-555-876-5432,EU,2150\n" +
+          "103,Cara Lin,cara@gamma.org,+1-555-345-6789,APAC,9420\n" +
+          "104,David Cho,david@delta.ai,+1-555-901-2345,US,6310\n" +
+          "105,Elena Cruz,elena@omega.co,+1-555-678-9012,EU,3890\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

@@ -398,7 +398,16 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
         | Format::Docx
         | Format::Pptx
         | Format::Epub
-        | Format::Rtf => {
+        | Format::Rtf
+        | Format::Csv
+        | Format::Tsv
+        | Format::Xlsx
+        | Format::JsonData
+        | Format::Jsonl
+        | Format::Yaml
+        | Format::Toml
+        | Format::XmlData
+        | Format::Sql => {
             let fallback = format!("preview.{}", format.extension());
             let effective_hint = hint.unwrap_or_else(|| Path::new(&fallback));
             process_bytes(bytes, Some(effective_hint), &[], Some(Format::Png), None)
@@ -459,7 +468,16 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::Docx
         | Format::Pptx
         | Format::Epub
-        | Format::Rtf => {
+        | Format::Rtf
+        | Format::Csv
+        | Format::Tsv
+        | Format::Xlsx
+        | Format::JsonData
+        | Format::Jsonl
+        | Format::Yaml
+        | Format::Toml
+        | Format::XmlData
+        | Format::Sql => {
             let fallback = format!("preview.{}", format.extension());
             process_bytes(
                 bytes,
