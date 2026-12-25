@@ -879,6 +879,9 @@ export function matchRuleForAsset(
   rules: WorkbenchRule[],
 ): WorkbenchRule | null {
   for (const rule of rules) {
+    if (rule.enabled === false) {
+      continue;
+    }
     if (rule.formats.length > 0 && !rule.formats.includes(asset.inspection.format)) {
       continue;
     }
@@ -912,11 +915,13 @@ export function matchRuleForAsset(
 }
 
 function yamlScalar(value: string): string {
+  // Always quote empty, leading/trailing whitespace, YAML keywords, numbers, dates,
+  // leading '-' / '.' (sequence / document markers / .inf / .nan), or non-plain characters.
   if (
     value.length > 0 &&
-    /^[A-Za-z0-9._/ -]+$/.test(value) &&
+    /^[A-Za-z_][A-Za-z0-9._/ -]*$/.test(value) &&
     value.trim() === value &&
-    !/^(true|false|null|yes|no|on|off|~)$/i.test(value)
+    !/^(true|false|null|yes|no|on|off|y|n|~)$/i.test(value)
   ) {
     return value;
   }
@@ -924,8 +929,12 @@ function yamlScalar(value: string): string {
 }
 
 export function buildMultiRuleYaml(name: string, rules: WorkbenchRule[]): string {
+  const enabledRules = rules.filter((r) => r.enabled !== false);
+  if (enabledRules.length === 0) {
+    return `name: ${yamlScalar(name)}\nrules: []`;
+  }
   const lines = [`name: ${yamlScalar(name)}`, `rules:`];
-  for (const rule of rules) {
+  for (const rule of enabledRules) {
     const activeOps = rule.steps.filter((s) => s.enabled).map((s) => s.op);
     const outFmt = rule.targetFormat ?? rule.formats[0] ?? "png";
     const single = buildYamlRecipe(
