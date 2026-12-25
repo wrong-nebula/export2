@@ -215,7 +215,12 @@ pub(crate) fn process(
                 log.push(format!("shift subtitles by {offset_ms:+}ms"));
             }
             Operation::SubSpeed { factor } => {
-                let f = f64::from((*factor).clamp(0.1, 10.0));
+                let raw = if factor.is_finite() {
+                    factor.clamp(0.1, 10.0)
+                } else {
+                    1.0
+                };
+                let f = f64::from(raw);
                 for cue in &mut doc.cues {
                     cue.start_ms = ((cue.start_ms as f64) / f)
                         .round()
@@ -759,13 +764,13 @@ fn parse_ttml(text: &str) -> SubtitleDoc {
         let end_ms = end
             .or_else(|| dur.map(|d| start_ms.saturating_add(d).min(MAX_SUB_MS)))
             .unwrap_or_else(|| start_ms.saturating_add(2500).min(MAX_SUB_MS));
-        let body = decode_xml_entities(
+        let stripped = strip_inline_tags(
             &inner
                 .replace("<br/>", "\n")
                 .replace("<br />", "\n")
                 .replace("<br>", "\n"),
         );
-        let cleaned = strip_inline_tags(&body).trim().to_owned();
+        let cleaned = decode_xml_entities(&stripped).trim().to_owned();
         if !cleaned.is_empty() {
             doc.cues.push(SubCue {
                 start_ms,
@@ -890,6 +895,20 @@ fn fmt_ass_ts(ms: u64) -> String {
     format!("{h}:{m:02}:{s:02}.{cs:02}")
 }
 
+fn sanitize_block_cue_text(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn sanitize_ass_field(s: &str) -> String {
+    s.replace(['\r', '\n', ','], " ").trim().to_owned()
+}
+
 pub(crate) fn encode_srt(doc: &SubtitleDoc) -> String {
     let mut out = String::new();
     for (idx, cue) in doc.cues.iter().enumerate() {
@@ -899,7 +918,7 @@ pub(crate) fn encode_srt(doc: &SubtitleDoc) -> String {
             idx + 1,
             fmt_hms_ms(cue.start_ms, ','),
             fmt_hms_ms(cue.end_ms, ','),
-            cue.text
+            sanitize_block_cue_text(&cue.text)
         );
     }
     out
@@ -914,10 +933,12 @@ fn encode_vtt(doc: &SubtitleDoc) -> String {
             fmt_hms_ms(cue.start_ms, '.'),
             fmt_hms_ms(cue.end_ms, '.')
         );
+        let body = sanitize_block_cue_text(&cue.text);
         if let Some(speaker) = &cue.speaker {
-            let _ = writeln!(out, "<v {speaker}>{}</v>\n", cue.text);
+            let safe_speaker = speaker.replace(['\r', '\n', '>'], " ");
+            let _ = writeln!(out, "<v {}>{body}</v>\n", safe_speaker.trim());
         } else {
-            let _ = writeln!(out, "{}\n", cue.text);
+            let _ = writeln!(out, "{body}\n");
         }
     }
     out
@@ -928,38 +949,38 @@ fn rgba_to_ass_bgr(c: Rgba) -> String {
 }
 
 fn encode_ass(doc: &SubtitleDoc) -> String {
-    let title = doc.title.as_deref().unwrap_or("Export2 Subtitles");
+    let title = sanitize_ass_field(doc.title.as_deref().unwrap_or("Export2 Subtitles"));
+    let font = sanitize_ass_field(&doc.style_cfg.font);
     let primary = rgba_to_ass_bgr(doc.style_cfg.color);
     let outline = rgba_to_ass_bgr(doc.style_cfg.outline_color);
     let mut out = format!(
         "[Script Info]\nTitle: {title}\nScriptType: v4.00+\nWrapStyle: 0\nPlayResX: 1920\nPlayResY: 1080\n\n\
          [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Default,{},{},{},&H000000FF,{},&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,36,1\n\n\
+         Style: Default,{font},{},{primary},&H000000FF,{outline},&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,36,1\n\n\
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-        doc.style_cfg.font,
         doc.style_cfg.font_size * 2,
-        primary,
-        outline
     );
     for cue in &doc.cues {
-        let style = cue.style.as_deref().unwrap_or("Default");
-        let speaker = cue.speaker.as_deref().unwrap_or("");
-        let body = cue.text.replace('\n', "\\N");
+        let style = sanitize_ass_field(cue.style.as_deref().unwrap_or("Default"));
+        let speaker = sanitize_ass_field(cue.speaker.as_deref().unwrap_or(""));
+        let body = cue
+            .text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\n', "\\N");
         let _ = writeln!(
             out,
-            "Dialogue: 0,{},{},{},{},0,0,0,,{}",
+            "Dialogue: 0,{},{},{style},{speaker},0,0,0,,{body}",
             fmt_ass_ts(cue.start_ms),
             fmt_ass_ts(cue.end_ms),
-            style,
-            speaker,
-            body
         );
     }
     out
 }
 
 fn encode_ssa(doc: &SubtitleDoc) -> String {
-    let title = doc.title.as_deref().unwrap_or("Export2 Subtitles");
+    let title = sanitize_ass_field(doc.title.as_deref().unwrap_or("Export2 Subtitles"));
+    let font = sanitize_ass_field(&doc.style_cfg.font);
     let primary = u32::from(doc.style_cfg.color.r)
         | (u32::from(doc.style_cfg.color.g) << 8)
         | (u32::from(doc.style_cfg.color.b) << 16);
@@ -969,25 +990,23 @@ fn encode_ssa(doc: &SubtitleDoc) -> String {
     let mut out = format!(
         "[Script Info]\nTitle: {title}\nScriptType: v4.00\nPlayResX: 1920\nPlayResY: 1080\n\n\
          [V4 Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding\n\
-         Style: Default,{},{},{},65535,{},0,0,0,1,2,1,2,40,40,36,0,1\n\n\
+         Style: Default,{font},{},{primary},65535,{outline},0,0,0,1,2,1,2,40,40,36,0,1\n\n\
          [Events]\nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-        doc.style_cfg.font,
         doc.style_cfg.font_size * 2,
-        primary,
-        outline
     );
     for cue in &doc.cues {
-        let style = cue.style.as_deref().unwrap_or("Default");
-        let speaker = cue.speaker.as_deref().unwrap_or("");
-        let body = cue.text.replace('\n', "\\N");
+        let style = sanitize_ass_field(cue.style.as_deref().unwrap_or("Default"));
+        let speaker = sanitize_ass_field(cue.speaker.as_deref().unwrap_or(""));
+        let body = cue
+            .text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\n', "\\N");
         let _ = writeln!(
             out,
-            "Dialogue: Marked=0,{},{},{},{},0000,0000,0000,,{}",
+            "Dialogue: Marked=0,{},{},{style},{speaker},0000,0000,0000,,{body}",
             fmt_ass_ts(cue.start_ms),
             fmt_ass_ts(cue.end_ms),
-            style,
-            speaker,
-            body
         );
     }
     out
@@ -1003,7 +1022,7 @@ fn encode_sbv(doc: &SubtitleDoc) -> String {
             "{},{}\n{}\n",
             s.strip_prefix('0').unwrap_or(&s),
             e.strip_prefix('0').unwrap_or(&e),
-            cue.text
+            sanitize_block_cue_text(&cue.text)
         );
     }
     out
@@ -1226,22 +1245,38 @@ fn strip_sdh_annotations(s: &str) -> String {
 }
 
 fn wrap_subtitle_text(text: &str, max_chars: usize) -> String {
+    let limit = max_chars.max(1);
     let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if joined.chars().count() <= max_chars {
+    if joined.chars().count() <= limit {
         return joined;
     }
     let words: Vec<&str> = joined.split(' ').collect();
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in words {
+        let word_len = word.chars().count();
+        if word_len > limit {
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            let chars: Vec<char> = word.chars().collect();
+            for chunk in chars.chunks(limit) {
+                let piece: String = chunk.iter().collect();
+                if chunk.len() == limit {
+                    lines.push(piece);
+                } else {
+                    current = piece;
+                }
+            }
+            continue;
+        }
         let next_len = if current.is_empty() {
-            word.chars().count()
+            word_len
         } else {
-            current.chars().count() + 1 + word.chars().count()
+            current.chars().count() + 1 + word_len
         };
-        if next_len > max_chars && !current.is_empty() {
-            lines.push(current);
-            current = String::new();
+        if next_len > limit && !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
             word.clone_into(&mut current);
         } else {
             if !current.is_empty() {
@@ -1261,12 +1296,14 @@ fn escape_xml(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 fn decode_xml_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
+    // Decode `&amp;` LAST so double-escaped entities like `&amp;lt;` decode to `&lt;`, never `<`.
+    s.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }

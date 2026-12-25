@@ -518,6 +518,7 @@ export interface PipelineStep {
 export interface WorkbenchRule {
   id: string;
   name: string;
+  enabled?: boolean;
   formats: Format[];
   when: WhenTriggers;
   steps: PipelineStep[];
