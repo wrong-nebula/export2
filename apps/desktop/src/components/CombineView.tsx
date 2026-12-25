@@ -11,6 +11,7 @@ import {
   combineAssembleApng,
   combineAssembleGif,
   combineContactSheet,
+  combineMergeBio,
   combineMergeGeo,
   combineMergeLocales,
   combineMergePdf,
@@ -30,7 +31,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -197,6 +198,7 @@ export function CombineView({
   const [sheetFmt, setSheetFmt] = useState<Format>("png");
   const [locMergeFmt, setLocMergeFmt] = useState<"xcstrings" | "xliff" | "xlsx" | "csv">("xcstrings");
   const [geoMergeFmt, setGeoMergeFmt] = useState<"geojson" | "kml" | "kmz" | "gpx" | "topojson" | "svg">("geojson");
+  const [bioMergeFmt, setBioMergeFmt] = useState<"fasta" | "fastq" | "gff3" | "bed" | "pdb" | "sdf" | "svg">("fasta");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -355,12 +357,25 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-geo") {
+      if (effectiveMode === "merge-bio") {
+        const res = await combineMergeBio({ items: activeItems, targetFormat: bioMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          res.atomCount > 0
+            ? `${res.atomCount} atoms${res.molecularFormula ? ` · ${res.molecularFormula}` : ""} · ${res.format.toUpperCase()}`
+            : `${res.recordCount} records · ${res.totalBpOrAa} bp/aa · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-geo") {
         const res = await combineMergeGeo({ items: activeItems, targetFormat: geoMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -482,6 +497,7 @@ export function CombineView({
     sheetFmt,
     locMergeFmt,
     geoMergeFmt,
+    bioMergeFmt,
     animFmt,
     fps,
   ]);
@@ -544,6 +560,7 @@ export function CombineView({
             { value: "merge-xlsx", label: "Merge XLSX" },
             { value: "merge-loc", label: "Merge Locales" },
             { value: "merge-geo", label: "Merge Maps" },
+            { value: "merge-bio", label: "Merge Bio" },
           ]}
         />
       </div>
@@ -959,6 +976,43 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 geo-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${geoMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-bio" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>
+                        Output Format
+                      </span>
+                      <div className="mini-toggle" role="group" aria-label="Merge bio format">
+                        {(["fasta", "fastq", "gff3", "bed", "pdb", "sdf", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={bioMergeFmt === f ? "active" : ""}
+                            onClick={() => setBioMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Combines selected FASTA/FASTQ/GenBank/GFF3/BED/BioVCF sequences or PDB/mmCIF/SDF molecules into one unified <code>.{bioMergeFmt}</code> output.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 bio-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${bioMergeFmt}`}
                       </pre>
                     )}
                   </div>

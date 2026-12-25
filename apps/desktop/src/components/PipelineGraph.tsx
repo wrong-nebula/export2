@@ -220,6 +220,24 @@ function summarizeOp(op: Operation): string {
       return op.geometry_type || op.property_key || "filter features";
     case "geo-strip-properties":
       return op.keep_keys && op.keep_keys.length > 0 ? `keep ${op.keep_keys.join(",")}` : "strip properties";
+    case "bio-reverse-complement":
+      return "reverse complement";
+    case "bio-transcribe":
+      return op.to_rna ? "DNA -> RNA" : "RNA -> DNA";
+    case "bio-translate":
+      return `translate (frame ${op.frame})`;
+    case "bio-trim-quality":
+      return `trim Q>=${op.min_phred}`;
+    case "bio-filter-length":
+      return op.max_len ? `${op.min_len}..${op.max_len} bp` : `>= ${op.min_len} bp`;
+    case "bio-filter-quality":
+      return `qual >= ${op.min_qual}`;
+    case "bio-strip-hetatm":
+      return "strip HOH / HETATM";
+    case "bio-center-molecule":
+      return "center 3D centroid";
+    case "bio-strip-metadata":
+      return "strip bio metadata";
     case "optimize":
       return "compact output";
   }

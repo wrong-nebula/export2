@@ -1,6 +1,7 @@
 import {
   wasmAssembleApng,
   wasmAssembleGif,
+  wasmBioMerge,
   wasmBundleZip,
   wasmCheckAssets,
   wasmCompileNl,
@@ -252,6 +253,15 @@ const FORMAT_MIME: Record<Format, string> = {
   wkt: "text/plain",
   polyline: "text/plain",
   shp: "application/octet-stream",
+  fasta: "text/plain",
+  fastq: "text/plain",
+  genbank: "text/plain",
+  gff3: "text/plain",
+  bed: "text/plain",
+  biovcf: "text/plain",
+  pdb: "chemical/x-pdb",
+  mmcif: "chemical/x-mmcif",
+  sdf: "chemical/x-mdl-sdfile",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -860,6 +870,15 @@ export async function previewPipeline(params: {
         "topojson",
         "wkt",
         "polyline",
+        "fasta",
+        "fastq",
+        "genbank",
+        "gff3",
+        "bed",
+        "biovcf",
+        "pdb",
+        "mmcif",
+        "sdf",
       ]);
       const snippet = textFormats.has(w.outputFormat)
         ? new TextDecoder().decode(base64ToUint8Array(w.outputBase64)).slice(0, 1800)
@@ -1302,6 +1321,36 @@ export async function combineMergeGeo(params: {
   };
 }
 
+export async function combineMergeBio(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  recordCount: number;
+  totalBpOrAa: number;
+  atomCount: number;
+  molecularFormula: string | null;
+}> {
+  const res = await wasmBioMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    recordCount: res.recordCount,
+    totalBpOrAa: res.totalBpOrAa,
+    atomCount: res.atomCount,
+    molecularFormula: res.molecularFormula,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1375,6 +1424,9 @@ export function buildCliCommand(
     jsondata: "json",
     xmldata: "xml",
     "android-xml": "android.xml",
+    genbank: "gbk",
+    biovcf: "bio.vcf",
+    mmcif: "cif",
   };
   const ext = extMap[targetFormat] ?? targetFormat;
   const hasVideoOp = ops.some((o) => o.op.startsWith("video-"));
@@ -1386,12 +1438,20 @@ export function buildCliCommand(
     !hasVideoOp && !hasDocOp && !hasDataOp && ops.some((o) => o.op.startsWith("loc-"));
   const hasGeoOp =
     !hasVideoOp && !hasDocOp && !hasDataOp && !hasLocOp && ops.some((o) => o.op.startsWith("geo-"));
+  const hasBioOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    ops.some((o) => o.op.startsWith("bio-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
     !hasDataOp &&
     !hasLocOp &&
     !hasGeoOp &&
+    !hasBioOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1410,12 +1470,48 @@ export function buildCliCommand(
           ? "loc"
           : hasGeoOp
             ? "geo"
-            : hasPhotoOp
-              ? "photo"
-              : "convert";
+            : hasBioOp
+              ? "bio"
+              : hasPhotoOp
+                ? "photo"
+                : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
+    if (hasBioOp) {
+      switch (op.op) {
+        case "bio-reverse-complement":
+          parts.push("--revcomp");
+          break;
+        case "bio-transcribe":
+          parts.push(op.to_rna ? "--to-rna" : "--to-dna");
+          break;
+        case "bio-translate":
+          parts.push(`--translate-frame ${op.frame}`);
+          break;
+        case "bio-trim-quality":
+          parts.push(`--trim-phred ${op.min_phred}`);
+          break;
+        case "bio-filter-length":
+          parts.push(`--min-len ${op.min_len}`);
+          if (op.max_len != null) parts.push(`--max-len ${op.max_len}`);
+          break;
+        case "bio-filter-quality":
+          parts.push(`--min-qual ${op.min_qual}`);
+          break;
+        case "bio-strip-hetatm":
+          parts.push("--strip-hetatm");
+          break;
+        case "bio-center-molecule":
+          parts.push("--center");
+          break;
+        case "bio-strip-metadata":
+        case "strip-metadata":
+          parts.push("--strip-metadata");
+          break;
+      }
+      continue;
+    }
     if (hasGeoOp) {
       switch (op.op) {
         case "geo-simplify":
@@ -2093,6 +2189,17 @@ export function buildYamlRecipe(
         if (op.keep_keys && op.keep_keys.length > 0) {
           lines.push(`        keep_keys: [${op.keep_keys.map(yamlScalar).join(", ")}]`);
         }
+      } else if (op.op === "bio-transcribe") {
+        lines.push(`        to_rna: ${op.to_rna}`);
+      } else if (op.op === "bio-translate") {
+        lines.push(`        frame: ${op.frame}`);
+      } else if (op.op === "bio-trim-quality") {
+        lines.push(`        min_phred: ${op.min_phred}`);
+      } else if (op.op === "bio-filter-length") {
+        lines.push(`        min_len: ${op.min_len}`);
+        if (op.max_len != null) lines.push(`        max_len: ${op.max_len}`);
+      } else if (op.op === "bio-filter-quality") {
+        lines.push(`        min_qual: ${op.min_qual}`);
       }
     }
   }

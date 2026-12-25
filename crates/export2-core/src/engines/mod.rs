@@ -1,6 +1,7 @@
 //! Format-specific inspection and transformation engines.
 
 pub(crate) mod audio;
+pub(crate) mod bio;
 pub(crate) mod codegen;
 pub(crate) mod data;
 pub(crate) mod document;

@@ -70,6 +70,15 @@ pub struct AssetPolicy {
     /// Maximum allowed coordinate fractional decimal places (RFC 7946 recommends `6`).
     #[serde(default)]
     pub max_coord_decimals: Option<u8>,
+    /// Minimum mean Phred quality (`FASTQ`) or variant QUAL (`BioVCF`).
+    #[serde(default)]
+    pub min_bio_quality: Option<u8>,
+    /// Maximum allowed ambiguous base (`N`/`X`) percentage (`0..=100`) in `FASTA`/`FASTQ`.
+    #[serde(default)]
+    pub max_ambiguous_pct: Option<u8>,
+    /// Flag `PDB`/`mmCIF` structures containing solvent water (`HOH`) or `HETATM` ligands.
+    #[serde(default)]
+    pub forbid_water_hetatm: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -284,7 +293,8 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                     | Format::Docx
                     | Format::Pptx
                     | Format::Epub
-            ) || info.format.is_geo(),
+            ) || info.format.is_geo()
+                || info.format.is_bio(),
         });
     }
     if !matches!(
@@ -293,6 +303,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Data
             | crate::format::MediaKind::Localization
             | crate::format::MediaKind::Geo
+            | crate::format::MediaKind::Bio
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -310,6 +321,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Data
             | crate::format::MediaKind::Localization
             | crate::format::MediaKind::Geo
+            | crate::format::MediaKind::Bio
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -482,6 +494,42 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if let Some(min_q) = policy.min_bio_quality
+        && let Some(bio) = &info.bio
+        && let Some(mean_q) = bio.mean_phred_quality
+        && mean_q < f64::from(min_q)
+    {
+        out.push(PolicyViolation {
+            code: "low-bio-quality".to_owned(),
+            message: format!(
+                "mean scientific quality ({mean_q:.1}) is below threshold ({min_q})"
+            ),
+            fixable: true,
+        });
+    }
+    if let Some(max_n) = policy.max_ambiguous_pct
+        && let Some(bio) = &info.bio
+        && let Some(amb) = bio.ambiguous_pct
+        && amb > f64::from(max_n)
+    {
+        out.push(PolicyViolation {
+            code: "high-ambiguous-bases".to_owned(),
+            message: format!(
+                "ambiguous base rate ({amb:.1}%) exceeds budget ({max_n}%)"
+            ),
+            fixable: false,
+        });
+    }
+    if policy.forbid_water_hetatm
+        && let Some(bio) = &info.bio
+        && bio.has_water_or_hetatm
+    {
+        out.push(PolicyViolation {
+            code: "bio-water-hetatm".to_owned(),
+            message: "molecular structure contains solvent water (HOH) or HETATM ligands".to_owned(),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -547,6 +595,19 @@ fn build_fix_ops(
     {
         ops.push(Operation::GeoRoundPrecision { decimals: max_dec });
     }
+    if has("low-bio-quality")
+        && let Some(min_q) = policy.min_bio_quality
+    {
+        if info.format == Format::Fastq {
+            ops.push(Operation::BioTrimQuality { min_phred: min_q });
+        }
+        ops.push(Operation::BioFilterQuality {
+            min_qual: f64::from(min_q),
+        });
+    }
+    if has("bio-water-hetatm") {
+        ops.push(Operation::BioStripHetatm);
+    }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {
             ops.push(Operation::StripMetadata);
@@ -554,6 +615,9 @@ fn build_fix_ops(
         } else if info.format.is_geo() {
             ops.push(Operation::GeoSimplify { tolerance_m: 15.0 });
             ops.push(Operation::GeoRoundPrecision { decimals: 5 });
+            ops.push(Operation::Optimize);
+        } else if info.format.is_bio() {
+            ops.push(Operation::BioStripMetadata);
             ops.push(Operation::Optimize);
         } else if matches!(
             info.format,

@@ -153,7 +153,16 @@ export type Format =
   | "topojson"
   | "wkt"
   | "polyline"
-  | "shp";
+  | "shp"
+  | "fasta"
+  | "fastq"
+  | "genbank"
+  | "gff3"
+  | "bed"
+  | "biovcf"
+  | "pdb"
+  | "mmcif"
+  | "sdf";
 
 export type MediaKind =
   | "raster"
@@ -169,7 +178,8 @@ export type MediaKind =
   | "document"
   | "data"
   | "localization"
-  | "geo";
+  | "geo"
+  | "bio";
 
 export interface LayerInfo {
   name: string;
@@ -321,6 +331,32 @@ export interface GeoInfo {
   preview_features: GeoFeaturePreview[];
 }
 
+export interface BioRecordPreview {
+  id: string;
+  label: string;
+  length: number;
+  metric: string;
+}
+
+export interface BioInfo {
+  domain: string;
+  molecule_type: string;
+  record_count: number;
+  total_bp_or_aa: number;
+  gc_content_pct?: number | null;
+  mean_phred_quality?: number | null;
+  ambiguous_pct?: number | null;
+  atom_count: number;
+  bond_count: number;
+  residue_count: number;
+  chains: string[];
+  elements: string[];
+  molecular_formula?: string | null;
+  molecular_weight_da?: number | null;
+  has_water_or_hetatm: boolean;
+  preview_records: BioRecordPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -338,6 +374,7 @@ export interface AssetInspection {
   data?: DataInfo | null;
   localization?: LocalizationInfo | null;
   geo?: GeoInfo | null;
+  bio?: BioInfo | null;
   export_targets: Format[];
 }
 
@@ -560,6 +597,15 @@ export type Operation =
       property_value?: string | null;
     }
   | { op: "geo-strip-properties"; keep_keys?: string[] | null }
+  | { op: "bio-reverse-complement" }
+  | { op: "bio-transcribe"; to_rna: boolean }
+  | { op: "bio-translate"; frame: number }
+  | { op: "bio-trim-quality"; min_phred: number }
+  | { op: "bio-filter-length"; min_len: number; max_len?: number | null }
+  | { op: "bio-filter-quality"; min_qual: number }
+  | { op: "bio-strip-hetatm" }
+  | { op: "bio-center-molecule" }
+  | { op: "bio-strip-metadata" }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -684,6 +730,9 @@ export interface AssetPolicy {
   max_vertices?: number | null;
   forbid_invalid_coords?: boolean;
   max_coord_decimals?: number | null;
+  min_bio_quality?: number | null;
+  max_ambiguous_pct?: number | null;
+  forbid_water_hetatm?: boolean;
 }
 
 export interface PolicyViolation {

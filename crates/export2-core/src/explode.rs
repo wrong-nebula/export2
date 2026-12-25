@@ -79,11 +79,20 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Wkt
         | Format::Polyline
         | Format::Shp => crate::engines::geo::explode_geo(format, bytes, &stem)?,
+        Format::Fasta
+        | Format::Fastq
+        | Format::Genbank
+        | Format::Gff3
+        | Format::Bed
+        | Format::BioVcf
+        | Format::Pdb
+        | Format::Mmcif
+        | Format::Sdf => crate::engines::bio::explode_bio(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),
                 format!(
-                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, PDF/DOCX/PPTX/EPUB documents, spreadsheet/data files, localization/config catalogs, and geospatial maps/tracks (got {other})"
+                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, PDF/DOCX/PPTX/EPUB documents, spreadsheet/data files, localization/config catalogs, geospatial maps/tracks, and scientific/bio files (got {other})"
                 ),
             ));
         }

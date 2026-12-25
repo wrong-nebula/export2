@@ -46,6 +46,9 @@ pub struct AssetInspection {
     /// Geospatial vector, GPS track, and cartography metadata (`GeoJSON`, `GeoJSONSeq`, KML, KMZ, GPX, `TopoJSON`, WKT, Polyline, Shapefile).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geo: Option<GeoInfo>,
+    /// Scientific, bioinformatics, genomics, and 3D molecular structure metadata (`FASTA`, `FASTQ`, `GenBank`, `GFF3`, `BED`, `BioVCF`, `PDB`, `mmCIF`, `SDF/MOL`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bio: Option<BioInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -71,6 +74,7 @@ impl AssetInspection {
             data: None,
             localization: None,
             geo: None,
+            bio: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -397,4 +401,62 @@ pub struct GeoInfo {
     /// Up to 12 leading features for instant inspection and UI preview.
     #[serde(default)]
     pub preview_features: Vec<GeoFeaturePreview>,
+}
+
+/// Preview record for a single sequence, genomic annotation, variant, or molecular entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BioRecordPreview {
+    /// Sequence accession, contig/gene ID, variant ID, or molecule title.
+    pub id: String,
+    /// Human-readable description, feature type, allele change, or chemical formula.
+    pub label: String,
+    /// Length in bases/residues, genomic span, or atom count.
+    pub length: usize,
+    /// Secondary scientific metric (e.g. `"GC 54.2%"`, `"Q36.4"`, `"PASS"`, `"194.2 Da"`).
+    pub metric: String,
+}
+
+/// Structural and quantitative summary for scientific, bioinformatics, genomics, and molecular assets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BioInfo {
+    /// Scientific subdomain (`"sequence"`, `"genomics"`, `"variant"`, or `"structure"`).
+    pub domain: String,
+    /// Detected molecule or record class (`"dna"`, `"rna"`, `"protein"`, `"genomic"`, `"variant"`, `"small-molecule"`, `"macromolecule"`).
+    pub molecule_type: String,
+    /// Total sequences, reads, genomic features, variants, or molecules.
+    pub record_count: usize,
+    /// Total bases, amino acid residues, or genomic span bp across records.
+    pub total_bp_or_aa: usize,
+    /// Aggregate GC content percentage (`0.0..=100.0`) for DNA/RNA sequences.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gc_content_pct: Option<f64>,
+    /// Mean Phred quality score (`FASTQ`) or mean QUAL (`BioVCF`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_phred_quality: Option<f64>,
+    /// Percentage of ambiguous (`N` / `X`) residues across sequence records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambiguous_pct: Option<f64>,
+    /// Total atoms (`PDB` / `mmCIF` / `SDF`).
+    pub atom_count: usize,
+    /// Total covalent bonds (`SDF` explicit or `PDB`/`mmCIF` inferred/CONECT).
+    pub bond_count: usize,
+    /// Total polymeric residues (`PDB` / `mmCIF`).
+    pub residue_count: usize,
+    /// Polymer chain identifiers (`["A", "B"]`) or chromosome/contig names.
+    #[serde(default)]
+    pub chains: Vec<String>,
+    /// Distinct chemical element symbols (`["C", "H", "N", "O"]`).
+    #[serde(default)]
+    pub elements: Vec<String>,
+    /// Hill-system molecular formula (e.g. `"C8H10N4O2"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub molecular_formula: Option<String>,
+    /// Approximate molecular weight in Daltons (`g/mol`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub molecular_weight_da: Option<f64>,
+    /// Whether `PDB`/`mmCIF` contains solvent water (`HOH`) or non-polymer `HETATM` ligands.
+    pub has_water_or_hetatm: bool,
+    /// Up to 12 leading records for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_records: Vec<BioRecordPreview>,
 }

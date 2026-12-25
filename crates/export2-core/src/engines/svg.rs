@@ -86,6 +86,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         data: None,
         localization: None,
         geo: None,
+        bio: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -475,6 +476,15 @@ fn apply_single_svg_op(
         | Operation::GeoRewind
         | Operation::GeoFilter { .. }
         | Operation::GeoStripProperties { .. }
+        | Operation::BioReverseComplement
+        | Operation::BioTranscribe { .. }
+        | Operation::BioTranslate { .. }
+        | Operation::BioTrimQuality { .. }
+        | Operation::BioFilterLength { .. }
+        | Operation::BioFilterQuality { .. }
+        | Operation::BioStripHetatm
+        | Operation::BioCenterMolecule
+        | Operation::BioStripMetadata
         | Operation::Exec { .. } => {}
     }
     Ok(())

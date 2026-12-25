@@ -11,7 +11,7 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo,
+    measure_video_quality, merge_bio, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo,
     merge_localizations, pack_atlas, probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
@@ -193,6 +193,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "loc_merge" => tool_loc_merge(args),
         "geo_convert" => tool_geo_convert(args),
         "geo_merge" => tool_geo_merge(args),
+        "bio_convert" => tool_bio_convert(args),
+        "bio_merge" => tool_bio_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -423,6 +425,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("max_coord_decimals")
             .and_then(Value::as_u64)
             .and_then(|n| u8::try_from(n).ok()),
+        min_bio_quality: args
+            .get("min_bio_quality")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok()),
+        max_ambiguous_pct: args
+            .get("max_ambiguous_pct")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok()),
+        forbid_water_hetatm: args
+            .get("forbid_water_hetatm")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -975,7 +989,132 @@ fn tool_geo_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 148 formats and 96 operations in one JSON object")]
+fn tool_bio_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target_format = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let mut ops = Vec::new();
+    if args.get("revcomp").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::BioReverseComplement);
+    }
+    if let Some(to_rna) = args.get("to_rna").and_then(Value::as_bool) {
+        ops.push(Operation::BioTranscribe { to_rna });
+    }
+    if let Some(frame) = args
+        .get("translate_frame")
+        .and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
+    {
+        ops.push(Operation::BioTranslate { frame });
+    }
+    if let Some(min_phred) = args
+        .get("trim_phred")
+        .and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
+    {
+        ops.push(Operation::BioTrimQuality { min_phred });
+    }
+    let min_len = args
+        .get("min_len")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    let max_len = args
+        .get("max_len")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    if min_len.is_some() || max_len.is_some() {
+        ops.push(Operation::BioFilterLength {
+            min_len: min_len.unwrap_or(1),
+            max_len,
+        });
+    }
+    if let Some(min_qual) = args.get("min_qual").and_then(Value::as_f64) {
+        ops.push(Operation::BioFilterQuality { min_qual });
+    }
+    if args
+        .get("strip_hetatm")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::BioStripHetatm);
+    }
+    if args.get("center").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::BioCenterMolecule);
+    }
+    if args
+        .get("strip_metadata")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::BioStripMetadata);
+    }
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target_format,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "bio_after": res.after.bio,
+    }))
+}
+
+fn tool_bio_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Fasta);
+    let mut bufs = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        bufs.push(bytes);
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = bufs
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let merged = merge_bio(&refs, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 157 formats and 105 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     let formats: Vec<Value> = Format::all()
         .iter()
@@ -1087,6 +1226,15 @@ fn tool_list_formats() -> Value {
             "geo-rewind",
             "geo-filter",
             "geo-strip-properties",
+            "bio-reverse-complement",
+            "bio-transcribe",
+            "bio-translate",
+            "bio-trim-quality",
+            "bio-filter-length",
+            "bio-filter-quality",
+            "bio-strip-hetatm",
+            "bio-center-molecule",
+            "bio-strip-metadata",
             "optimize",
             "exec"
         ]
@@ -1498,6 +1646,42 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input geospatial paths." },
                     "output": { "type": "string", "description": "Destination merged file path." },
                     "format": { "type": "string", "description": "Optional target format (default inferred from output or geojson)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "bio_convert",
+            "description": "Inspect, transform (reverse-complement, transcribe, translate, Phred quality trim, length/quality filter, strip HETATM/water, center 3D molecule), render scientific SVG/PNG figures or 3D OBJ/STL meshes, and cross-convert bioinformatics & molecular formats (fasta, fastq, genbank, gff3, bed, biovcf, pdb, mmcif, sdf).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input bio or molecular file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "revcomp": { "type": "boolean" },
+                    "to_rna": { "type": "boolean" },
+                    "translate_frame": { "type": "integer", "description": "Reading frame 1, 2, or 3." },
+                    "trim_phred": { "type": "integer", "description": "Minimum Phred+33 quality threshold for end trimming." },
+                    "min_len": { "type": "integer" },
+                    "max_len": { "type": "integer" },
+                    "min_qual": { "type": "number" },
+                    "strip_hetatm": { "type": "boolean" },
+                    "center": { "type": "boolean" },
+                    "strip_metadata": { "type": "boolean" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "bio_merge",
+            "description": "Merge multiple scientific/bio files (fasta, fastq, genbank, gff3, bed, biovcf, pdb, mmcif, sdf) into one unified FASTA, GFF3, BED, BioVCF, PDB, mmCIF, SDF, or SVG in pure Rust.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input bio or molecular paths." },
+                    "output": { "type": "string", "description": "Destination merged file path." },
+                    "format": { "type": "string", "description": "Optional target format (default inferred from output or fasta)." }
                 },
                 "required": ["inputs", "output"]
             }

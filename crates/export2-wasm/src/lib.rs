@@ -18,7 +18,7 @@ use base64::Engine as _;
 use export2_core::{
     AssetInspection, AssetPolicy, BundleEntry, CombineInput, Format, Operation, Rgba,
     assemble_apng_bytes, assemble_gif_bytes, check_bytes, compile_natural_language_recipe,
-    contact_sheet_bytes, create_zip_bundle, diff_bytes, explode_bytes, inspect_bytes,
+    contact_sheet_bytes, create_zip_bundle, diff_bytes, explode_bytes, inspect_bytes, merge_bio,
     merge_data_to_xlsx, merge_documents_to_pdf, merge_geo, merge_localizations, pack_atlas_bytes,
     process_bytes,
 };
@@ -340,6 +340,7 @@ pub fn gif_json(request_json: &str) -> String {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "dispatches PNG preview generation across all non-browser-native formats")]
 fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) -> Option<Vec<u8>> {
     match format {
         Format::Psd
@@ -428,7 +429,16 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
         | Format::Topojson
         | Format::Wkt
         | Format::Polyline
-        | Format::Shp => {
+        | Format::Shp
+        | Format::Fasta
+        | Format::Fastq
+        | Format::Genbank
+        | Format::Gff3
+        | Format::Bed
+        | Format::BioVcf
+        | Format::Pdb
+        | Format::Mmcif
+        | Format::Sdf => {
             let fallback = format!("preview.{}", format.extension());
             let effective_hint = hint.unwrap_or_else(|| Path::new(&fallback));
             process_bytes(bytes, Some(effective_hint), &[], Some(Format::Png), None)
@@ -439,6 +449,7 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "dispatches PNG preview generation for exported non-browser-native formats")]
 fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
     match format {
         Format::Icns
@@ -518,7 +529,16 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::Topojson
         | Format::Wkt
         | Format::Polyline
-        | Format::Shp => {
+        | Format::Shp
+        | Format::Fasta
+        | Format::Fastq
+        | Format::Genbank
+        | Format::Gff3
+        | Format::Bed
+        | Format::BioVcf
+        | Format::Pdb
+        | Format::Mmcif
+        | Format::Sdf => {
             let fallback = format!("preview.{}", format.extension());
             process_bytes(
                 bytes,
@@ -1376,6 +1396,77 @@ fn geo_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
 pub extern "C" fn export2_geo_merge(ptr: *const u8, len: usize) {
     dispatch_c_abi(ptr, len, |s| {
         let v = geo_merge_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// Merges multiple scientific, bioinformatics, or molecular files into one unified output with a live preview PNG.
+#[must_use]
+pub fn bio_merge_json(request_json: &str) -> String {
+    match bio_merge_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+fn bio_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmLocMergeRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid request JSON: {e}"))?;
+    if req.items.is_empty() {
+        return Err("bio_merge requires at least one scientific/bio item".to_owned());
+    }
+    let target = req.target_format.unwrap_or(Format::Fasta);
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.items.len());
+    for item in req.items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.name))?;
+        decoded.push((item.name, bytes));
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = decoded
+        .iter()
+        .map(|(name, bytes)| (bytes.as_slice(), Some(Path::new(name.as_str()))))
+        .collect();
+    let merged_bytes = merge_bio(&refs, target).map_err(|e| e.to_string())?;
+    let fallback_name = format!("merged.{}", target.extension());
+    let info = inspect_bytes(&merged_bytes, Some(Path::new(&fallback_name)))
+        .map_err(|e| e.to_string())?;
+    let preview_png = if target == Format::Png {
+        Some(base64::engine::general_purpose::STANDARD.encode(&merged_bytes))
+    } else if target == Format::Svg {
+        process_bytes(
+            &merged_bytes,
+            Some(Path::new("merged.svg")),
+            &[],
+            Some(Format::Png),
+            None,
+        )
+        .ok()
+        .map(|p| base64::engine::general_purpose::STANDARD.encode(p.bytes))
+    } else {
+        preview_png_for_output(target, &merged_bytes)
+            .map(|png| base64::engine::general_purpose::STANDARD.encode(png))
+    };
+    let bio = info.bio.as_ref();
+    Ok(serde_json::json!({
+        "format": target,
+        "outputBase64": base64::engine::general_purpose::STANDARD.encode(&merged_bytes),
+        "previewPngBase64": preview_png,
+        "byteSize": merged_bytes.len(),
+        "inputCount": decoded.len(),
+        "recordCount": bio.map_or(0, |b| b.record_count),
+        "totalBpOrAa": bio.map_or(0, |b| b.total_bp_or_aa),
+        "atomCount": bio.map_or(0, |b| b.atom_count),
+        "molecularFormula": bio.and_then(|b| b.molecular_formula.clone()),
+    }))
+}
+
+/// C-ABI WASM entrypoint for `merge_bio` (N-to-1 scientific/bio merge).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_bio_merge(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = bio_merge_inner(s)?;
         serde_json::to_string(&v).map_err(|e| e.to_string())
     });
 }
