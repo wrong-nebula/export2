@@ -43,6 +43,7 @@ pub use crate::combine::{assemble_gif, contact_sheet, pack_atlas};
 pub use crate::diff::{AssetDiff, DiffResult, diff_bytes};
 #[cfg(feature = "native")]
 pub use crate::diff::diff_files;
+pub use crate::engines::data::merge_data_to_xlsx;
 pub use crate::engines::document::{merge_documents_to_pdf, merge_pdfs};
 pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};

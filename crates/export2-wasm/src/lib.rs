@@ -19,7 +19,7 @@ use export2_core::{
     AssetInspection, AssetPolicy, BundleEntry, CombineInput, Format, Operation, Rgba,
     assemble_apng_bytes, assemble_gif_bytes, check_bytes, compile_natural_language_recipe,
     contact_sheet_bytes, create_zip_bundle, diff_bytes, explode_bytes, inspect_bytes,
-    merge_documents_to_pdf, pack_atlas_bytes, process_bytes,
+    merge_data_to_xlsx, merge_documents_to_pdf, pack_atlas_bytes, process_bytes,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1140,12 +1140,66 @@ pub extern "C" fn export2_explode(ptr: *const u8, len: usize) {
     });
 }
 
+/// Merges multiple datasets into a single multi-sheet Excel `.xlsx` workbook with a live preview PNG.
+#[must_use]
+pub fn data_merge_json(request_json: &str) -> String {
+    match data_merge_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+fn data_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmDocMergeRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid request JSON: {e}"))?;
+    if req.items.is_empty() {
+        return Err("data_merge requires at least one dataset item".to_owned());
+    }
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.items.len());
+    for item in req.items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.name))?;
+        decoded.push((item.name, bytes));
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = decoded
+        .iter()
+        .map(|(name, bytes)| (bytes.as_slice(), Some(Path::new(name.as_str()))))
+        .collect();
+    let xlsx_bytes = merge_data_to_xlsx(&refs).map_err(|e| e.to_string())?;
+    let info =
+        inspect_bytes(&xlsx_bytes, Some(Path::new("merged.xlsx"))).map_err(|e| e.to_string())?;
+    let preview_png = preview_png_for_output(Format::Xlsx, &xlsx_bytes)
+        .map(|png| base64::engine::general_purpose::STANDARD.encode(png));
+    let data = info.data.as_ref();
+    Ok(serde_json::json!({
+        "format": "xlsx",
+        "outputBase64": base64::engine::general_purpose::STANDARD.encode(&xlsx_bytes),
+        "previewPngBase64": preview_png,
+        "byteSize": xlsx_bytes.len(),
+        "inputCount": decoded.len(),
+        "sheetNames": data.map_or_else(Vec::new, |d| d.sheet_names.clone()),
+        "rowCount": data.map_or(0, |d| d.row_count),
+        "columnCount": data.map_or(0, |d| d.column_count),
+    }))
+}
+
 /// C-ABI WASM entrypoint for `merge_documents_to_pdf` (N-to-1 multi-document PDF merge).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn export2_doc_merge(ptr: *const u8, len: usize) {
     dispatch_c_abi(ptr, len, |s| {
         let v = doc_merge_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `merge_data_to_xlsx` (N-to-1 multi-sheet Excel `.xlsx` merge).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_data_merge(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = data_merge_inner(s)?;
         serde_json::to_string(&v).map_err(|e| e.to_string())
     });
 }

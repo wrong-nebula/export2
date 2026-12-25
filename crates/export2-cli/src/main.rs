@@ -13,7 +13,7 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, merge_documents_to_pdf, pack_atlas, probe_video_accel, process_bytes_with_options,
+    inspect_file, merge_data_to_xlsx, merge_documents_to_pdf, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -107,6 +107,18 @@ enum Command {
         /// Maximum 3D triangle count.
         #[arg(long)]
         max_triangles: Option<usize>,
+        /// Maximum document page/slide/chapter count.
+        #[arg(long)]
+        max_pages: Option<usize>,
+        /// Fail on documents containing author/creator metadata.
+        #[arg(long)]
+        forbid_author_metadata: bool,
+        /// Maximum dataset row count.
+        #[arg(long)]
+        max_rows: Option<usize>,
+        /// Fail on spreadsheets/datasets containing unmasked PII (emails, phones, SSNs, IPs, secrets).
+        #[arg(long)]
+        forbid_pii: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -352,6 +364,16 @@ enum Command {
 
     /// Data, Spreadsheets & Structured Formats pipeline (`CSV`, `TSV`, `XLSX`, `JSON`, `JSONL`, `YAML`, `TOML`, `XML`, `SQL`).
     Data(Box<DataArgs>),
+
+    /// Merge multiple datasets (`CSV`, `TSV`, `XLSX`, `JSON`, `JSONL`, `YAML`, `TOML`, `XML`, `SQL`) into a multi-sheet Excel `.xlsx` workbook.
+    DataMerge {
+        /// Ordered input dataset files to pack as worksheets.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination multi-sheet Excel `.xlsx` path.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
 }
 
 #[derive(Debug, clap::Args)]
@@ -949,6 +971,10 @@ fn main() -> Result<()> {
             forbid_hidden_layers,
             forbid_animations,
             max_triangles,
+            max_pages,
+            forbid_author_metadata,
+            max_rows,
+            forbid_pii,
             fix,
             json,
         } => cmd_check(
@@ -960,10 +986,10 @@ fn main() -> Result<()> {
                 forbid_hidden_layers,
                 forbid_animations,
                 max_triangles,
-                max_pages: None,
-                forbid_author_metadata: false,
-                max_rows: None,
-                forbid_pii: false,
+                max_pages,
+                forbid_author_metadata,
+                max_rows,
+                forbid_pii,
             },
             fix,
             json,
@@ -1146,6 +1172,7 @@ fn main() -> Result<()> {
         Command::Doc(args) => cmd_doc(*args),
         Command::DocMerge { inputs, output } => cmd_doc_merge(&inputs, &output),
         Command::Data(args) => cmd_data(*args),
+        Command::DataMerge { inputs, output } => cmd_data_merge(&inputs, &output),
     }
 }
 
@@ -1249,6 +1276,30 @@ fn cmd_doc_merge(inputs: &[PathBuf], output: &Path) -> Result<()> {
     fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
     println!(
         "Export² doc-merge: {} documents -> {} ({} bytes)",
+        inputs.len(),
+        output.display(),
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_data_merge(inputs: &[PathBuf], output: &Path) -> Result<()> {
+    let mut buffers = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        buffers.push(fs::read(p).with_context(|| format!("reading {}", p.display()))?);
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = buffers
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let merged = merge_data_to_xlsx(&refs)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² data-merge: {} datasets -> {} ({} bytes)",
         inputs.len(),
         output.display(),
         merged.len()

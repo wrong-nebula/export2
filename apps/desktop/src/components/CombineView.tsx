@@ -12,6 +12,7 @@ import {
   combineAssembleGif,
   combineContactSheet,
   combineMergePdf,
+  combineMergeXlsx,
   combinePackAtlas,
   triggerBrowserDownload,
 } from "../api";
@@ -27,7 +28,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -264,6 +265,9 @@ export function CombineView({
     if (mode === "merge-pdf") {
       return withBytes.filter((a) => a.inspection.kind === "document");
     }
+    if (mode === "merge-xlsx") {
+      return withBytes.filter((a) => a.inspection.kind === "data");
+    }
     return withBytes;
   }, [assets, mode]);
   const [knownIds, setKnownIds] = useState<Set<string>>(() => new Set());
@@ -339,11 +343,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" = mode === "video" ? videoTarget : mode;
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" =
+      mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-pdf") {
+      if (effectiveMode === "merge-xlsx") {
+        const res = await combineMergeXlsx({ items: activeItems });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat("xlsx");
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.sheetNames.length} sheet${res.sheetNames.length === 1 ? "" : "s"} (${res.sheetNames.join(", ")}) · XLSX`,
+        );
+      } else if (effectiveMode === "merge-pdf") {
         const res = await combineMergePdf({ items: activeItems });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -489,6 +505,7 @@ export function CombineView({
             { value: "gif", label: "GIF / APNG" },
             { value: "video", label: "Video Clip" },
             { value: "merge-pdf", label: "Merge PDF" },
+            { value: "merge-xlsx", label: "Merge XLSX" },
           ]}
         />
       </div>
@@ -662,7 +679,9 @@ export function CombineView({
                   <p className="ds-card-desc">
                     {mode === "merge-pdf"
                       ? "Queue 1 or more documents (PDF, DOCX, PPTX, EPUB, MD, RTF) to merge."
-                      : "No assets queued."}
+                      : mode === "merge-xlsx"
+                        ? "Queue 1 or more datasets (CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL) to merge into workbook sheets."
+                        : "No assets queued."}
                   </p>
                 ) : (
                   <div className="combine-asset-checks">
@@ -694,7 +713,9 @@ export function CombineView({
                         ? "Contact Sheet Layout"
                         : mode === "merge-pdf"
                           ? "Multi-Document PDF Merge"
-                          : "GIF Animation Settings"}
+                          : mode === "merge-xlsx"
+                            ? "Multi-Sheet Excel XLSX Merge"
+                            : "GIF Animation Settings"}
                   </span>
                   <Badge>{mode}</Badge>
                 </div>
@@ -805,6 +826,21 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 doc-merge ${chosen.map((c) => c.name).join(" ")} -o merged.pdf`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-xlsx" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <p className="ds-card-desc" style={{ margin: 0 }}>
+                      Packs CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, and SQL datasets into
+                      separate named worksheet tabs inside one Excel `.xlsx` workbook via pure-Rust
+                      WASM.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 data-merge ${chosen.map((c) => c.name).join(" ")} -o workbook.xlsx`}
                       </pre>
                     )}
                   </div>
@@ -939,11 +975,13 @@ export function CombineView({
                         ? "contact-sheet"
                         : mode === "merge-pdf"
                           ? "merged-document"
-                          : mode === "video"
-                            ? videoFileName.replace(/\.[^.]+$/, "")
-                            : "animation",
+                          : mode === "merge-xlsx"
+                            ? "merged-workbook"
+                            : mode === "video"
+                              ? videoFileName.replace(/\.[^.]+$/, "")
+                              : "animation",
                     outFormat,
-                    outFormat === "pdf" ? null : previewUrl,
+                    outFormat === "pdf" || outFormat === "xlsx" ? null : previewUrl,
                     null,
                     rawBase64,
                   );

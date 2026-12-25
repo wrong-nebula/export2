@@ -11,7 +11,7 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, merge_documents_to_pdf, pack_atlas, probe_video_accel,
+    measure_video_quality, merge_data_to_xlsx, merge_documents_to_pdf, pack_atlas, probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
 };
@@ -187,6 +187,7 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "photo_metadata" => tool_photo_metadata(args),
         "doc_merge" => tool_doc_merge(args),
         "data_convert" => tool_data_convert(args),
+        "data_merge" => tool_data_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -669,6 +670,30 @@ fn tool_data_convert(args: &Value) -> Result<Value, String> {
     }))
 }
 
+fn tool_data_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let mut bufs = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        bufs.push(std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?);
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = bufs
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let merged = merge_data_to_xlsx(&refs).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
 fn tool_list_formats() -> Value {
     let formats: Vec<Value> = Format::all()
         .iter()
@@ -1092,6 +1117,18 @@ fn tool_definitions() -> Value {
                     "mask_pii": { "type": "boolean", "description": "Auto-detect and redact PII (emails, phones, SSNs, IPs, secrets)." }
                 },
                 "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "data_merge",
+            "description": "Merge multiple spreadsheets or structured datasets (CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL) into one multi-sheet Excel .xlsx workbook in pure Rust.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input dataset paths." },
+                    "output": { "type": "string", "description": "Output multi-sheet .xlsx path." }
+                },
+                "required": ["inputs", "output"]
             }
         }
     ])

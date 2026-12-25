@@ -2267,6 +2267,10 @@ fn wave9_documents_pdf_ooxml_epub_markdown_rtf() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 10 data, spreadsheets, PII, SQL, TOML order, and multi-sheet merge test"
+)]
 fn wave10_data_spreadsheets_xlsx_csv_jsonl_yaml_toml_xml_sql() {
     use std::path::Path;
     let csv = b"id,name,email,phone,revenue,region\n\
@@ -2362,4 +2366,51 @@ fn wave10_data_spreadsheets_xlsx_csv_jsonl_yaml_toml_xml_sql() {
             .expect("explode xlsx");
     assert_eq!(exploded.source_format, Format::Xlsx);
     assert!(exploded.receipt.file_count >= 3);
+
+    // 6. Wave 10 polish: PII false-positive resistance, TOML column order, multi-tuple SQL, and N-to-1 merge_data_to_xlsx
+    let benign_csv = b"description,ship_date,hotel,zip_code,user_ip\nWidget,2026-06-01,Grand,94107,203.0.113.5\n";
+    let benign_info = inspect_bytes(benign_csv, Some(Path::new("benign.csv"))).expect("inspect benign csv");
+    let benign_pii = &benign_info.data.as_ref().expect("data").pii_columns;
+    assert_eq!(benign_pii, &vec!["user_ip".to_owned()]);
+
+    let toml_out = process_bytes(benign_csv, Some(Path::new("benign.csv")), &[], Some(Format::Toml), None)
+        .expect("csv -> toml");
+    let toml_info = inspect_bytes(&toml_out.bytes, Some(Path::new("benign.toml"))).expect("inspect toml");
+    let toml_cols: Vec<&str> = toml_info
+        .data
+        .as_ref()
+        .expect("toml data")
+        .columns
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(toml_cols, vec!["description", "ship_date", "hotel", "zip_code", "user_ip"]);
+
+    let multi_sql = b"-- Seed events\nINSERT INTO events (id, title, score) VALUES\n  (1, 'Alpha', 10),\n  (2, 'Beta', 20),\n  (3, 'Gamma', 30);\n";
+    let sql_info = inspect_bytes(multi_sql, Some(Path::new("events.sql"))).expect("inspect multi-tuple sql");
+    assert_eq!(sql_info.format, Format::Sql);
+    assert_eq!(sql_info.data.as_ref().expect("sql data").row_count, 3);
+
+    let merged_xlsx = export2_core::merge_data_to_xlsx(&[
+        (csv, Some(Path::new("sales.csv"))),
+        (benign_csv, Some(Path::new("shipments.csv"))),
+    ])
+    .expect("merge_data_to_xlsx");
+    let merged_info = inspect_bytes(&merged_xlsx, Some(Path::new("merged.xlsx"))).expect("inspect merged xlsx");
+    let merged_data = merged_info.data.as_ref().expect("merged xlsx data");
+    assert_eq!(merged_data.sheet_names.len(), 2);
+    let merged_exploded = export2_core::explode_bytes(&merged_xlsx, Some(Path::new("merged.xlsx")))
+        .expect("explode merged xlsx");
+    let sheet_csvs = merged_exploded
+        .receipt
+        .files
+        .iter()
+        .filter(|f| {
+            f.path.contains("/sheets/")
+                && Path::new(&f.path)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+        })
+        .count();
+    assert_eq!(sheet_csvs, 2);
 }
