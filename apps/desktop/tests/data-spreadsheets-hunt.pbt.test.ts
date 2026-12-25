@@ -234,3 +234,122 @@ propTest(
     },
   ),
 );
+
+// 7. PII column detector never false-positives on benign words containing "ip"/"tel" substrings
+propTest(
+  "PII detector ignores benign words like description, ship_date, hotel, zip_code while catching real PII",
+  { maxRuns: 24 },
+  property(
+    gen.constantFrom("description", "ship_date", "hotel", "zip_code", "equipment"),
+    gen.constantFrom("user_ip", "client_ip", "email", "phone", "mobile_tel"),
+    (benignCol, piiCol) => {
+      const csv = `${benignCol},${piiCol},amount\nStandard item,user@example.com,42\n`;
+      const insp = callWasm<{
+        inspection: { data?: DataInfo | null };
+      }>("export2_inspect", {
+        bytesBase64: utf8ToB64(csv),
+        fileName: "pii-check.csv",
+      });
+      const piiCols = insp.inspection.data?.pii_columns ?? [];
+      expect(piiCols).not.toContain(benignCol);
+      expect(piiCols).toContain(piiCol);
+    },
+  ),
+);
+
+// 8. CSV -> TOML -> CSV preserves original column order (no alphabetical reordering)
+propTest(
+  "CSV -> TOML -> CSV round-trip preserves exact column order",
+  { maxRuns: 24 },
+  property(
+    gen.constantFrom(
+      ["zebra", "alpha", "middle", "beta"],
+      ["region", "customer", "amount", "notes"],
+      ["z_col", "y_col", "x_col"],
+    ),
+    (cols) => {
+      const header = cols.join(",");
+      const row = cols.map((_, idx) => `val_${idx}`).join(",");
+      const toml = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: utf8ToB64(`${header}\n${row}\n`),
+        fileName: "ordered.csv",
+        ops: [],
+        targetFormat: "toml",
+      });
+      const back = callWasm<{ after: { data?: DataInfo | null } }>("export2_process", {
+        bytesBase64: toml.outputBase64,
+        fileName: "ordered.toml",
+        ops: [],
+        targetFormat: "csv",
+      });
+      const outCols = back.after.data?.columns.map((c) => c.name) ?? [];
+      expect(outCols).toEqual(cols);
+    },
+  ),
+);
+
+// 9. Multi-tuple SQL INSERT statements with -- comments parse all rows cleanly
+propTest(
+  "multi-tuple SQL INSERT statements with line comments parse every row cleanly",
+  { maxRuns: 24 },
+  property(gen.int({ min: 2, max: 6 }), (rowCount) => {
+    const tuples = Array.from(
+      { length: rowCount },
+      (_, i) => `(${i + 1}, 'Item ${i + 1}', ${(i + 1) * 100})`,
+    ).join(",\n  ");
+    const sql = `-- Seed table export\nINSERT INTO orders (id, label, total) VALUES\n  ${tuples};\n-- End of seed\n`;
+    const insp = callWasm<{
+      inspection: { format: Format; data?: DataInfo | null };
+    }>("export2_inspect", {
+      bytesBase64: utf8ToB64(sql),
+      fileName: "orders.sql",
+    });
+    expect(insp.inspection.format).toBe("sql");
+    expect(insp.inspection.data?.row_count).toBe(rowCount);
+    expect(insp.inspection.data?.column_count).toBe(3);
+  }),
+);
+
+// 10. export2_data_merge combines CSV + JSONL into a 2-sheet XLSX that explodes into both sheet CSVs
+propTest(
+  "export2_data_merge combines CSV + JSONL into a multi-sheet XLSX with live preview and explode parity",
+  { maxRuns: 12 },
+  property(gen.constantFrom(true, false), (reverseOrder) => {
+    const samples = getSampleAssets();
+    const csv = samples.find((s) => s.id === "sample-csv")!;
+    const jsonl = samples.find((s) => s.id === "sample-jsonl")!;
+    const items = reverseOrder
+      ? [
+          { name: jsonl.name, bytesBase64: jsonl.bytesBase64 },
+          { name: csv.name, bytesBase64: csv.bytesBase64 },
+        ]
+      : [
+          { name: csv.name, bytesBase64: csv.bytesBase64 },
+          { name: jsonl.name, bytesBase64: jsonl.bytesBase64 },
+        ];
+    const merged = callWasm<{
+      format: Format;
+      outputBase64: string;
+      previewPngBase64?: string | null;
+      sheetNames: string[];
+      inputCount: number;
+    }>("export2_data_merge", { items });
+    expect(merged.format).toBe("xlsx");
+    expect(merged.inputCount).toBe(2);
+    expect(merged.sheetNames.length).toBe(2);
+    expect(merged.previewPngBase64?.length ?? 0).toBeGreaterThan(80);
+
+    const exploded = callWasm<{
+      sourceFormat: Format;
+      receipt: { files: { path: string; sha256: string }[] };
+    }>("export2_explode", {
+      bytesBase64: merged.outputBase64,
+      fileName: "merged.xlsx",
+    });
+    expect(exploded.sourceFormat).toBe("xlsx");
+    const csvSheets = exploded.receipt.files.filter(
+      (f) => f.path.includes("/sheets/") && f.path.endsWith(".csv"),
+    );
+    expect(csvSheets.length).toBe(2);
+  }),
+);

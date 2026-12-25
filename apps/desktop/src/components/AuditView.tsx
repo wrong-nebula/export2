@@ -27,6 +27,10 @@ export function AuditView({
   const [forbidHidden, setForbidHidden] = useState<boolean>(true);
   const [forbidAnim, setForbidAnim] = useState<boolean>(false);
   const [maxTris, setMaxTris] = useState<string>("50000");
+  const [maxPages, setMaxPages] = useState<string>("");
+  const [maxRows, setMaxRows] = useState<string>("");
+  const [forbidAuthor, setForbidAuthor] = useState<boolean>(true);
+  const [forbidPii, setForbidPii] = useState<boolean>(true);
 
   const [busy, setBusy] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -46,8 +50,12 @@ export function AuditView({
       forbid_hidden_layers: forbidHidden,
       forbid_animations: forbidAnim,
       max_triangles: Number(maxTris) > 0 ? Number(maxTris) : null,
+      max_pages: Number(maxPages) > 0 ? Number(maxPages) : null,
+      forbid_author_metadata: forbidAuthor,
+      max_rows: Number(maxRows) > 0 ? Number(maxRows) : null,
+      forbid_pii: forbidPii,
     }),
-    [maxKb, maxWidth, maxHeight, forbidHidden, forbidAnim, maxTris],
+    [maxKb, maxWidth, maxHeight, forbidHidden, forbidAnim, maxTris, maxPages, maxRows, forbidAuthor, forbidPii],
   );
 
   useEffect(() => {
@@ -203,6 +211,26 @@ export function AuditView({
               onChange={(e) => setMaxTris(e.target.value)}
             />
           </label>
+          <label className="op-mini-field">
+            <span>Max Doc Pages</span>
+            <Input
+              type="number"
+              numeric
+              value={maxPages}
+              placeholder="No limit"
+              onChange={(e) => setMaxPages(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Data Rows</span>
+            <Input
+              type="number"
+              numeric
+              value={maxRows}
+              placeholder="No limit"
+              onChange={(e) => setMaxRows(e.target.value)}
+            />
+          </label>
         </div>
 
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap", paddingTop: 2 }}>
@@ -221,6 +249,22 @@ export function AuditView({
               onChange={(e) => setForbidAnim(e.target.checked)}
             />
             Forbid animations &amp; 3D clips
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidAuthor}
+              onChange={(e) => setForbidAuthor(e.target.checked)}
+            />
+            Forbid doc author metadata
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidPii}
+              onChange={(e) => setForbidPii(e.target.checked)}
+            />
+            Forbid unmasked data PII
           </label>
         </div>
       </div>

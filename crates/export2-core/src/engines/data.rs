@@ -11,8 +11,9 @@
     reason = "spreadsheet XML, SQL, TOML parsers and 2D table preview renderers use cohesive sequential loops"
 )]
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::path::Path;
 
 use image::{Rgba as ImgRgba, RgbaImage};
 use quick_xml::Reader;
@@ -334,6 +335,80 @@ pub(crate) fn process(
     Ok((out, log))
 }
 
+/// Merges one or more datasets (`CSV`, `TSV`, `XLSX`, `JSON`, `JSONL`, `YAML`, `TOML`, `XML`, `SQL`)
+/// into a single multi-sheet Excel `.xlsx` workbook in pure Rust.
+///
+/// # Errors
+///
+/// Returns an error if `inputs` is empty or any input cannot be detected or parsed as a dataset.
+pub fn merge_data_to_xlsx(inputs: &[(&[u8], Option<&Path>)]) -> Result<Vec<u8>> {
+    if inputs.is_empty() {
+        return Err(Error::InvalidRecipe {
+            detail: "merge_data_to_xlsx requires at least one input dataset".to_owned(),
+        });
+    }
+    let mut sheets: Vec<DataSheet> = Vec::new();
+    let mut used_names: HashSet<String> = HashSet::new();
+
+    for (idx, (bytes, hint)) in inputs.iter().enumerate() {
+        let format = Format::detect(*hint, bytes)?;
+        if !format.is_data() {
+            return Err(Error::InvalidRecipe {
+                detail: format!("cannot merge non-data format `{format}` into XLSX workbook"),
+            });
+        }
+        let wb = parse_data(format, bytes)?;
+        let stem = hint
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let single_sheet = wb.sheets.len() == 1;
+        for (si, mut sheet) in wb.sheets.into_iter().enumerate() {
+            let base = if single_sheet
+                && let Some(st) = stem
+            {
+                st.to_owned()
+            } else if sheet.name.trim().is_empty() || sheet.name == "Sheet1" {
+                stem.map_or_else(|| format!("Sheet{}", idx + si + 1), ToOwned::to_owned)
+            } else {
+                sheet.name.clone()
+            };
+            let cleaned: String = base
+                .chars()
+                .filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']'))
+                .take(28)
+                .collect();
+            let root = if cleaned.trim().is_empty() {
+                format!("Sheet{}", sheets.len() + 1)
+            } else {
+                cleaned
+            };
+            let mut candidate = root.clone();
+            let mut suffix = 2usize;
+            while !used_names.insert(candidate.to_ascii_lowercase()) {
+                let root_trunc: String = root.chars().take(24).collect();
+                candidate = format!("{root_trunc}_{suffix}");
+                suffix += 1;
+            }
+            sheet.name = candidate;
+            sheets.push(sheet);
+            if sheets.len() >= 64 {
+                break;
+            }
+        }
+        if sheets.len() >= 64 {
+            break;
+        }
+    }
+
+    if sheets.is_empty() {
+        return Err(Error::codec("xlsx", "no sheets produced during merge"));
+    }
+    Ok(encode_xlsx(&DataWorkbook { sheets }))
+}
+
 /// Explodes a workbook or dataset into per-sheet CSVs, JSON schema, and Markdown summary.
 pub(crate) fn explode_data(
     format: Format,
@@ -534,27 +609,68 @@ fn apply_mask_pii(sheet: &mut DataSheet, columns: Option<&[String]>) -> usize {
 
 fn is_sensitive_col_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    [
-        "email",
-        "e-mail",
-        "phone",
-        "mobile",
-        "tel",
-        "ssn",
-        "social_security",
-        "password",
-        "passwd",
-        "secret",
-        "token",
-        "api_key",
-        "apikey",
-        "credit_card",
-        "card_number",
-        "ip",
-        "ip_address",
-    ]
-    .iter()
-    .any(|kw| lower == *kw || lower.contains(kw))
+    if matches!(
+        lower.as_str(),
+        "email"
+            | "e-mail"
+            | "phone"
+            | "mobile"
+            | "tel"
+            | "telephone"
+            | "ssn"
+            | "social_security"
+            | "password"
+            | "passwd"
+            | "secret"
+            | "token"
+            | "api_key"
+            | "apikey"
+            | "credit_card"
+            | "card_number"
+            | "ip"
+            | "ip_address"
+            | "ipaddress"
+    ) {
+        return true;
+    }
+    // Split on non-alphanumeric delimiters and camelCase boundaries so words like
+    // `description`, `ship_date`, `hotel`, or `zip_code` never false-positive on `ip`/`tel`.
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for ch in name.chars() {
+        if !ch.is_ascii_alphanumeric() {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+        } else if ch.is_ascii_uppercase() && !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+            cur.push(ch.to_ascii_lowercase());
+        } else {
+            cur.push(ch.to_ascii_lowercase());
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens.iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "email"
+                | "phone"
+                | "mobile"
+                | "tel"
+                | "telephone"
+                | "ssn"
+                | "password"
+                | "passwd"
+                | "secret"
+                | "token"
+                | "apikey"
+                | "ip"
+                | "ipv4"
+                | "ipv6"
+        )
+    })
 }
 
 fn is_masked_value(s: &str) -> bool {
@@ -915,6 +1031,21 @@ fn parse_xlsx_worksheet(xml: &[u8], shared_strings: &[String]) -> Vec<Vec<String
                     in_t = true;
                 }
             }
+            Ok(Event::Empty(ref e)) => {
+                if local_xml_name(e.name().as_ref()) == "c" {
+                    let mut empty_col = None;
+                    for attr in e.attributes().flatten() {
+                        if attr.key.as_ref() == b"r" {
+                            let r_str = String::from_utf8_lossy(&attr.value);
+                            empty_col = parse_col_ref(&r_str);
+                        }
+                    }
+                    let target_col = empty_col.unwrap_or(cur_row.len()).min(MAX_DATA_COLS - 1);
+                    if cur_row.len() <= target_col {
+                        cur_row.resize(target_col + 1, String::new());
+                    }
+                }
+            }
             Ok(Event::Text(e)) if in_val || in_t => {
                 if let Ok(t) = e.unescape() {
                     cell_text.push_str(&t);
@@ -1121,9 +1252,10 @@ fn parse_toml_data(bytes: &[u8]) -> Result<DataWorkbook> {
         .map_err(|e| Error::codec("toml", format!("invalid UTF-8: {e}")))?
         .trim_start_matches('\u{feff}');
 
-    let mut records: Vec<BTreeMap<String, String>> = Vec::new();
-    let mut current: Option<BTreeMap<String, String>> = None;
-    let mut root_kv: BTreeMap<String, String> = BTreeMap::new();
+    // Preserve exact column insertion order across `[[table]]` records instead of sorting keys.
+    let mut records: Vec<Vec<(String, String)>> = Vec::new();
+    let mut current: Option<Vec<(String, String)>> = None;
+    let mut root_kv: Vec<(String, String)> = Vec::new();
     let mut sheet_name = "records".to_owned();
     let mut in_array_table = false;
     let mut table_prefix = String::new();
@@ -1144,7 +1276,7 @@ fn parse_toml_data(bytes: &[u8]) -> Result<DataWorkbook> {
             if !name.is_empty() {
                 name.clone_into(&mut sheet_name);
             }
-            current = Some(BTreeMap::new());
+            current = Some(Vec::new());
             in_array_table = true;
             table_prefix.clear();
             continue;
@@ -1162,7 +1294,11 @@ fn parse_toml_data(bytes: &[u8]) -> Result<DataWorkbook> {
             let val = parse_toml_value(raw_v.trim());
             if in_array_table {
                 if let Some(rec) = current.as_mut() {
-                    rec.insert(key, val);
+                    if let Some(slot) = rec.iter_mut().find(|(k, _)| k == &key) {
+                        slot.1 = val;
+                    } else {
+                        rec.push((key, val));
+                    }
                 }
             } else {
                 let full_k = if table_prefix.is_empty() {
@@ -1170,7 +1306,11 @@ fn parse_toml_data(bytes: &[u8]) -> Result<DataWorkbook> {
                 } else {
                     format!("{table_prefix}.{key}")
                 };
-                root_kv.insert(full_k, val);
+                if let Some(slot) = root_kv.iter_mut().find(|(k, _)| k == &full_k) {
+                    slot.1 = val;
+                } else {
+                    root_kv.push((full_k, val));
+                }
             }
         }
     }
@@ -1181,7 +1321,7 @@ fn parse_toml_data(bytes: &[u8]) -> Result<DataWorkbook> {
     if !records.is_empty() {
         let mut headers = Vec::new();
         for rec in &records {
-            for k in rec.keys() {
+            for (k, _) in rec {
                 if headers.len() < MAX_DATA_COLS && !headers.contains(k) {
                     headers.push(k.clone());
                 }
@@ -1189,7 +1329,16 @@ fn parse_toml_data(bytes: &[u8]) -> Result<DataWorkbook> {
         }
         let rows: Vec<Vec<String>> = records
             .iter()
-            .map(|r| headers.iter().map(|h| r.get(h).cloned().unwrap_or_default()).collect())
+            .map(|r| {
+                headers
+                    .iter()
+                    .map(|h| {
+                        r.iter()
+                            .find(|(k, _)| k == h)
+                            .map_or_else(String::new, |(_, v)| v.clone())
+                    })
+                    .collect()
+            })
             .collect();
         return Ok(DataWorkbook::single(&sheet_name, headers, rows));
     }
@@ -1366,12 +1515,23 @@ fn parse_sql_data(bytes: &[u8]) -> Result<DataWorkbook> {
         .map_err(|e| Error::codec("sql", format!("invalid UTF-8: {e}")))?
         .trim_start_matches('\u{feff}');
 
+    // Strip full-line `--` comments and collapse statements split across lines cleanly.
+    let mut cleaned = String::with_capacity(text.len());
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("--") {
+            continue;
+        }
+        cleaned.push_str(line);
+        cleaned.push('\n');
+    }
+
     let mut table_name = "records".to_owned();
     let mut headers: Vec<String> = Vec::new();
     let mut rows: Vec<Vec<String>> = Vec::new();
 
-    for line in text.lines() {
-        let trimmed = line.trim();
+    for stmt in split_sql_statements(&cleaned) {
+        let trimmed = stmt.trim();
         let upper = trimmed.to_ascii_uppercase();
         if !upper.starts_with("INSERT INTO ") {
             continue;
@@ -1405,14 +1565,8 @@ fn parse_sql_data(bytes: &[u8]) -> Result<DataWorkbook> {
             continue;
         };
         let vals_part = &after_cols[vals_idx + 6..];
-        let Some(val_open) = vals_part.find('(') else {
-            continue;
-        };
-        let Some(val_close) = vals_part.rfind(')') else {
-            continue;
-        };
-        if val_close > val_open {
-            let parsed_vals = parse_sql_value_list(&vals_part[val_open + 1..val_close]);
+        for tuple in extract_sql_tuples(vals_part) {
+            let parsed_vals = parse_sql_value_list(tuple);
             if !parsed_vals.is_empty() && rows.len() < MAX_DATA_ROWS {
                 rows.push(parsed_vals);
             }
@@ -1423,6 +1577,65 @@ fn parse_sql_data(bytes: &[u8]) -> Result<DataWorkbook> {
         return Err(Error::codec("sql", "no INSERT INTO ... VALUES (...) rows found"));
     }
     Ok(DataWorkbook::single(&table_name, headers, rows))
+}
+
+fn split_sql_statements(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut in_sq = false;
+    let mut chars = s.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if in_sq {
+            if ch == '\'' {
+                if chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                    chars.next();
+                } else {
+                    in_sq = false;
+                }
+            }
+        } else if ch == '\'' {
+            in_sq = true;
+        } else if ch == ';' {
+            out.push(&s[start..idx]);
+            start = idx + 1;
+        }
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
+fn extract_sql_tuples(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut in_sq = false;
+    let mut depth = 0usize;
+    let mut tuple_start = 0usize;
+    let mut chars = s.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if in_sq {
+            if ch == '\'' {
+                if chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                    chars.next();
+                } else {
+                    in_sq = false;
+                }
+            }
+        } else if ch == '\'' {
+            in_sq = true;
+        } else if ch == '(' {
+            if depth == 0 {
+                tuple_start = idx + 1;
+            }
+            depth += 1;
+        } else if ch == ')' && depth > 0 {
+            depth -= 1;
+            if depth == 0 && idx >= tuple_start {
+                out.push(&s[tuple_start..idx]);
+            }
+        }
+    }
+    out
 }
 
 fn parse_sql_value_list(s: &str) -> Vec<String> {

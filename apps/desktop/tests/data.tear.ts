@@ -113,13 +113,41 @@ class DataHost {
     this.cols = res.after.data?.column_count ?? 0;
     return { rows: this.rows };
   }
+
+  mergeXlsx(): { sheetCount: number; hasPreview: boolean } {
+    const eventsJsonl = utf8ToB64(
+      '{"event_id":"evt-1","user_ip":"192.0.2.10","description":"Export run"}\n' +
+        '{"event_id":"evt-2","user_ip":"198.51.100.4","description":"Audit pass"}\n',
+    );
+    const res = callWasm<{
+      outputBase64: string;
+      previewPngBase64?: string | null;
+      sheetNames: string[];
+      rowCount: number;
+      columnCount: number;
+    }>("export2_data_merge", {
+      items: [
+        { name: `table.${extFor(this.format)}`, bytesBase64: this.bytesBase64 },
+        { name: "events-feed.jsonl", bytesBase64: eventsJsonl },
+      ],
+    });
+    this.format = "xlsx";
+    this.bytesBase64 = res.outputBase64;
+    this.rows = res.rowCount;
+    this.cols = res.columnCount;
+    return {
+      sheetCount: res.sheetNames.length,
+      hasPreview: (res.previewPngBase64?.length ?? 0) > 80,
+    };
+  }
 }
 
 type Act =
   | { op: "reset" }
   | { op: "convert"; target: Format }
   | { op: "mask-dedupe" }
-  | { op: "sort-limit" };
+  | { op: "sort-limit" }
+  | { op: "merge-xlsx" };
 
 const sut = host({
   open: () => new DataHost(),
@@ -133,6 +161,8 @@ const sut = host({
         return app.maskAndDedupe();
       case "sort-limit":
         return app.sortAndLimit();
+      case "merge-xlsx":
+        return app.mergeXlsx();
     }
   },
   observe: (app) => ({
@@ -153,6 +183,7 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
       choice<Act>({ op: "reset" }, 2),
       choice<Act>({ op: "mask-dedupe" }, 2),
       choice<Act>({ op: "sort-limit" }, 2),
+      choice<Act>({ op: "merge-xlsx" }, 1),
     ];
     for (const fmt of DATA_TARGETS) {
       out.push(choice<Act>({ op: "convert", target: fmt }, 2));
@@ -178,6 +209,11 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
     if (sent.action.op === "sort-limit") {
       const r = reply as { rows: number };
       assert(r.rows >= 1 && r.rows <= 2, "data-limit-bounds", `got ${r.rows} rows`);
+    }
+    if (sent.action.op === "merge-xlsx") {
+      const r = reply as { sheetCount: number; hasPreview: boolean };
+      assert(r.sheetCount >= 2, "data-merge-sheets", `expected >= 2 sheets, got ${r.sheetCount}`);
+      assert(r.hasPreview, "data-merge-preview", "missing previewPngBase64 for merged xlsx");
     }
   },
   check(w) {

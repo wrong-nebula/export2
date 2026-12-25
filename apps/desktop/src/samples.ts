@@ -989,6 +989,18 @@ export function getSampleAssets(): SampleAsset[] {
           "105,Elena Cruz,elena@omega.co,+1-555-678-9012,EU,3890\n",
       ),
     },
+    {
+      id: "sample-jsonl",
+      label: "Events JSONL",
+      name: "events-feed.jsonl",
+      kindLabel: "JSONL · 4 events + IP",
+      bytesBase64: utf8ToBase64(
+        '{"event_id":"ev_1","action":"signup","user_ip":"192.168.14.8","description":"organic","latency_ms":42}\n' +
+          '{"event_id":"ev_2","action":"export","user_ip":"10.0.4.21","description":"xlsx_batch","latency_ms":19}\n' +
+          '{"event_id":"ev_3","action":"export","user_ip":"172.16.8.4","description":"pdf_merge","latency_ms":31}\n' +
+          '{"event_id":"ev_4","action":"audit","user_ip":"192.168.14.9","description":"pii_scan","latency_ms":12}\n',
+      ),
+    },
   ];
   return cachedSamples;
 }

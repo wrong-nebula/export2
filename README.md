@@ -60,17 +60,18 @@ export2 doc handbook.md -o handbook.pdf --pages 1-3 --watermark "CONFIDENTIAL" -
 export2 doc deck.pptx -o slim.pptx --compress-images --max-width 1600 --quality 76 --strip-metadata
 export2 doc-merge part1.pdf part2.pdf -o combined.pdf
 
-# Data, Spreadsheets & Structured Formats: CSV/TSV/XLSX/JSON/JSONL/YAML/TOML/XML/SQL query, PII masking & convert
+# Data, Spreadsheets & Structured Formats: CSV/TSV/XLSX/JSON/JSONL/YAML/TOML/XML/SQL query, PII masking & merge
 export2 data sales.csv -o clean.xlsx --dedupe --filter revenue:gte:2000 --sort revenue --desc --mask-pii
 export2 data metrics.xlsx -o seed.sql --select customer,email,revenue --limit 100 --mask-pii
+export2 data-merge sales.csv events.jsonl -o workbook.xlsx
 
 # Run a recipe across a folder (bounded workers, atomic writes, resumable), or watch for incoming files
 export2 run examples/design-pipeline.yaml ./raw -o ./dist --jobs 4 --atomic --skip-existing
 export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
 
-# Perceptual diff heatmap, policy audit with auto-fix, or MCP stdio server
+# Perceptual diff heatmap, policy audit with auto-fix (PII, rows, pages, metadata), or MCP stdio server
 export2 diff before.png after.png --heatmap diff.png
-export2 check ./assets --fix
+export2 check ./assets --forbid-pii --max-rows 5000 --fix
 export2 mcp
 ```
 
@@ -89,7 +90,7 @@ bun run tauri dev  # Native Tauri v2 app
 | :--- | :--- | :--- |
 | **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
-| **Data & Spreadsheets** | CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL | Pure-Rust Excel OOXML/CSV/JSONL/YAML/TOML/XML/SQL schema inference, PII detection & masking (`--mask-pii`), column select, row filter/sort/dedupe/limit, multi-sheet explode, and cross-export to Markdown/HTML/PDF/PNG tables |
+| **Data & Spreadsheets** | CSV, TSV, XLSX, JSON, JSONL, YAML, TOML, XML, SQL | Pure-Rust Excel OOXML/CSV/JSONL/YAML/TOML/XML/SQL schema inference, PII detection & masking (`--mask-pii`), column select, row filter/sort/dedupe/limit, multi-sheet workbook merge (`data-merge`) & explode, and cross-export to Markdown/HTML/PDF/PNG tables |
 | **Documents & Office** | PDF, DOCX, PPTX, EPUB, Markdown, RTF | Pure-Rust PDF 1.x/OOXML/EPUB/RTF inspect, cross-convert, multi-page PDF writer with diagonal watermarks, page/slide slicing, in-place embedded image compression, metadata stripping, multi-document PDF merge (`doc-merge`), and asset explosion (`explode`) |
 | **Photo, RAW & Print** | AVIF, JXL, DNG, CR2, NEF, ARW, TIFF (RGB/CMYK), PDF (`/DeviceCMYK`), HEIC, JPEG | Pure-Rust EXIF/GPS/ICC/XMP inspection, linear-light RAW develop (EV, WB, highlights/shadows, vibrance), auto-orient, strip GPS, copyright/artist tagging, 300 DPI bleed + crop marks + FOGRA39/SWOP CMYK TIFF & PDF (`/MediaBox`/`/BleedBox`/`/TrimBox`) |
 | **Raster & VFX** | PNG, JPEG, WebP, GIF, APNG, TIFF, EXR, HDR, DDS, KTX2, HEIC, PDF | Recolor, resize, trim, pad, blur, dither, tonemap, normal map, target size |
@@ -106,6 +107,7 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 
 - **Video & Streaming:** `mp4`, `mov`, `mkv`, `webm`, `avi`, `m4v`, `3gp`, `flv`, `ts`, `ogv`, `y4m`, `mjpeg`, `m3u8`
 - **Subtitles & Lyrics:** `srt`, `vtt`, `ass`, `ssa`, `sbv`, `sub`, `lrc`, `ttml`, `scc`, `subjson`
+- **Data & Spreadsheets:** `csv`, `tsv`, `xlsx`, `json`, `jsonl`, `yaml`, `toml`, `xml`, `sql`
 - **Documents & Office:** `pdf`, `md`, `docx`, `pptx`, `epub`, `rtf`
 - **Photo & Camera RAW:** `avif`, `jxl`, `dng`, `cr2`, `nef`, `arw`
 - **Raster & VFX:** `png`, `jpg`, `webp`, `gif`, `apng`, `bmp`, `tiff`, `tga`, `ico`, `cur`, `icns`, `qoi`, `ppm`, `pgm`, `pbm`, `xbm`, `xpm`, `ff`, `sgi`, `ras`, `hdr`, `exr`, `pcx`, `fits`, `dds`, `ktx2`, `heic`, `jp2`, `ascii`, `ansi`, `html`, `pdf`, `eps`, `ps`
@@ -141,7 +143,7 @@ Export² is engineered for speed without downgrading output quality (every optim
 | Path | Role |
 | :--- | :--- |
 | `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
-| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 19-tool MCP server |
+| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 21-tool MCP server |
 | `docker/` | Production CPU (`Dockerfile`) and NVIDIA NVENC (`Dockerfile.nvidia`) container images |
 | `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
 | `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision, Core ML (ANE), and AVFoundation |
@@ -162,7 +164,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (67 tests across 18 suites) and 7 concurrent stateful Tear MBT suites
+# Property-based (81 tests across 19 suites) and 8 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear

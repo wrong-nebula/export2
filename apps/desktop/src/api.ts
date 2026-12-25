@@ -5,6 +5,7 @@ import {
   wasmCheckAssets,
   wasmCompileNl,
   wasmContactSheet,
+  wasmDataMerge,
   wasmDiff,
   wasmDocMerge,
   wasmExplodeAsset,
@@ -1160,6 +1161,31 @@ export async function combineMergePdf(params: {
     pageCount: res.pageCount,
     wordCount: res.wordCount,
     embeddedImages: res.embeddedImages,
+  };
+}
+
+export async function combineMergeXlsx(params: {
+  items: { name: string; bytesBase64: string }[];
+}): Promise<{
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  sheetNames: string[];
+  rowCount: number;
+  columnCount: number;
+}> {
+  const res = await wasmDataMerge(params);
+  return {
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    sheetNames: res.sheetNames,
+    rowCount: res.rowCount,
+    columnCount: res.columnCount,
   };
 }
 
