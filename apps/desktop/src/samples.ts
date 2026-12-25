@@ -958,6 +958,22 @@ export function getSampleAssets(): SampleAsset[] {
       kindLabel: "MD · 3 pages",
       bytesBase64: utf8ToBase64(SAMPLE_MARKDOWN),
     },
+    {
+      id: "sample-rtf",
+      label: "Brief RTF",
+      name: "release-brief.rtf",
+      kindLabel: "RTF · 2 pages + author",
+      bytesBase64: utf8ToBase64(
+        "{\\rtf1\\ansi\\deff0{\\info{\\title Export2 Release Brief}{\\author Editorial Desk}}\n" +
+          "{\\b\\fs32 Export2 Release Brief}\\par\n" +
+          "\\fs22 Pure-Rust publishing pipeline across PDF, DOCX, PPTX, EPUB 3.0, Markdown, and RTF.\\par\n" +
+          "\\fs22 - Zero LibreOffice or headless browser dependencies\\par\n" +
+          "\\fs22 - In-place OOXML and PDF JPEG stream slimming\\par\n" +
+          "\\page\n" +
+          "{\\b\\fs28 Distribution Checklist}\\par\n" +
+          "\\fs22 Strip editorial author metadata and stamp diagonal review watermarks before sharing.\\par\n}",
+      ),
+    },
   ];
   return cachedSamples;
 }

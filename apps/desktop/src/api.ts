@@ -6,6 +6,7 @@ import {
   wasmCompileNl,
   wasmContactSheet,
   wasmDiff,
+  wasmDocMerge,
   wasmExplodeAsset,
   wasmInspect,
   wasmPackAtlas,
@@ -290,7 +291,7 @@ function enrichExportTargets(info: AssetInspection): AssetInspection {
     }
   } else if (info.kind === "document") {
     for (const f of [
-      "pdf", "markdown", "html", "docx", "pptx", "epub", "rtf", "svg", "png", "ascii", "plist", "datauri",
+      "pdf", "markdown", "html", "docx", "pptx", "epub", "rtf", "svg", "png", "webp", "jpeg", "ascii", "plist", "datauri",
     ] as Format[]) {
       existing.add(f);
     }
@@ -1116,6 +1117,31 @@ export async function combineAssembleApng(params: {
     frames: res.frames,
     byteSize: raw.byteLength,
     base64: res.apngBase64,
+  };
+}
+
+export async function combineMergePdf(params: {
+  items: { name: string; bytesBase64: string }[];
+}): Promise<{
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  pageCount: number;
+  wordCount: number;
+  embeddedImages: number;
+}> {
+  const res = await wasmDocMerge(params);
+  return {
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    pageCount: res.pageCount,
+    wordCount: res.wordCount,
+    embeddedImages: res.embeddedImages,
   };
 }
 

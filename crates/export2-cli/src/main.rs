@@ -13,7 +13,7 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, merge_pdfs, pack_atlas, probe_video_accel, process_bytes_with_options,
+    inspect_file, merge_documents_to_pdf, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -918,6 +918,8 @@ fn main() -> Result<()> {
                 forbid_hidden_layers,
                 forbid_animations,
                 max_triangles,
+                max_pages: None,
+                forbid_author_metadata: false,
             },
             fix,
             json,
@@ -1190,14 +1192,18 @@ fn cmd_doc_merge(inputs: &[PathBuf], output: &Path) -> Result<()> {
     for p in inputs {
         buffers.push(fs::read(p).with_context(|| format!("reading {}", p.display()))?);
     }
-    let slices: Vec<&[u8]> = buffers.iter().map(Vec::as_slice).collect();
-    let merged = merge_pdfs(&slices)?;
+    let refs: Vec<(&[u8], Option<&Path>)> = buffers
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let merged = merge_documents_to_pdf(&refs)?;
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
     fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
     println!(
-        "Export² doc-merge: {} PDFs -> {} ({} bytes)",
+        "Export² doc-merge: {} documents -> {} ({} bytes)",
         inputs.len(),
         output.display(),
         merged.len()

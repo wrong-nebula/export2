@@ -585,6 +585,8 @@ const DOCUMENT_EXPORT_TARGETS: &[Format] = &[
     Format::Rtf,
     Format::Svg,
     Format::Png,
+    Format::Webp,
+    Format::Jpeg,
     Format::Ascii,
     Format::Plist,
     Format::DataUri,

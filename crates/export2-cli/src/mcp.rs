@@ -11,7 +11,7 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, merge_pdfs, pack_atlas, probe_video_accel,
+    measure_video_quality, merge_documents_to_pdf, pack_atlas, probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
 };
@@ -376,6 +376,14 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("max_triangles")
             .and_then(Value::as_u64)
             .map(|n| n as usize),
+        max_pages: args
+            .get("max_pages")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize),
+        forbid_author_metadata: args
+            .get("forbid_author_metadata")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -568,8 +576,12 @@ fn tool_doc_merge(args: &Value) -> Result<Value, String> {
     for p in &inputs {
         bufs.push(std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?);
     }
-    let slices: Vec<&[u8]> = bufs.iter().map(Vec::as_slice).collect();
-    let merged = merge_pdfs(&slices).map_err(|e| e.to_string())?;
+    let refs: Vec<(&[u8], Option<&Path>)> = bufs
+        .iter()
+        .zip(inputs.iter())
+        .map(|(b, p)| (b.as_slice(), Some(p.as_path())))
+        .collect();
+    let merged = merge_documents_to_pdf(&refs).map_err(|e| e.to_string())?;
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

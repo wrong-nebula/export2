@@ -106,13 +106,40 @@ class DocumentHost {
       valid: this.format === target && this.pages >= 1 && (res.after.document?.author ?? null) === null,
     };
   }
+
+  mergeWithBrief(): { pageCount: number; hasPreview: boolean } {
+    const ext = this.format === "markdown" ? "md" : this.format;
+    const brief = utf8ToB64(
+      "{\\rtf1\\ansi{\\info{\\title Appendix}{\\author Desk}}{\\b Appendix}\\par Additional release notes.\\par}",
+    );
+    const merged = callWasm<{
+      outputBase64: string;
+      previewPngBase64?: string | null;
+      pageCount: number;
+      wordCount: number;
+    }>("export2_doc_merge", {
+      items: [
+        { name: `doc.${ext}`, bytesBase64: this.bytesBase64 },
+        { name: "appendix.rtf", bytesBase64: brief },
+      ],
+    });
+    this.format = "pdf";
+    this.bytesBase64 = merged.outputBase64;
+    this.pages = merged.pageCount;
+    this.words = merged.wordCount;
+    return {
+      pageCount: merged.pageCount,
+      hasPreview: (merged.previewPngBase64?.length ?? 0) > 100,
+    };
+  }
 }
 
 type Act =
   | { op: "reset" }
   | { op: "convert"; target: Format }
   | { op: "slice-watermark"; text: string }
-  | { op: "compress-inplace" };
+  | { op: "compress-inplace" }
+  | { op: "merge-pdf" };
 
 const sut = host({
   open: () => new DocumentHost(),
@@ -126,6 +153,8 @@ const sut = host({
         return app.sliceAndWatermark(a.text);
       case "compress-inplace":
         return app.inPlaceCompress();
+      case "merge-pdf":
+        return app.mergeWithBrief();
     }
   },
   observe: (app) => ({
@@ -146,6 +175,7 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
       choice<Act>({ op: "slice-watermark", text: "CONFIDENTIAL" }, 2),
       choice<Act>({ op: "slice-watermark", text: "DRAFT" }, 2),
       choice<Act>({ op: "compress-inplace" }, 2),
+      choice<Act>({ op: "merge-pdf" }, 2),
     ];
     for (const fmt of DOC_TARGETS) {
       out.push(choice<Act>({ op: "convert", target: fmt }, 2));
@@ -172,6 +202,11 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
     if (sent.action.op === "compress-inplace") {
       const r = reply as { valid: boolean };
       assert(r.valid, "doc-inplace-compress-valid", "in-place compressed container invalid");
+    }
+    if (sent.action.op === "merge-pdf") {
+      const r = reply as { pageCount: number; hasPreview: boolean };
+      assert(r.pageCount >= 2, "doc-merge-pages", `expected >= 2 merged pages, got ${r.pageCount}`);
+      assert(r.hasPreview, "doc-merge-preview", "merged PDF missing preview PNG");
     }
   },
   check(w) {

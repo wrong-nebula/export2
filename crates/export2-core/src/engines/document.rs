@@ -11,19 +11,22 @@
 #![expect(
     clippy::too_many_lines,
     clippy::many_single_char_names,
+    clippy::cast_precision_loss,
     reason = "document XML/RTF/PDF parsers and typographic PDF writers use concise coordinate and state names"
 )]
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
+use std::path::Path;
 
+use image::{Rgba as ImgRgba, RgbaImage};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::bundle::{BundleEntry, encode_zip_deflated, read_zip_entries};
 use crate::color::Rgba;
-use crate::engines::{raster, svg};
+use crate::engines::raster;
 use crate::error::{Error, Result};
 use crate::format::{Format, MediaKind};
 use crate::inspect::{AssetInspection, DocumentInfo};
@@ -352,12 +355,10 @@ pub(crate) fn process(
         Format::Epub => encode_epub(&model, watermark.as_ref()),
         Format::Pdf => encode_pdf(&model, watermark.as_ref(), strip_meta),
         Format::Ascii => model.plain_text().into_bytes(),
-        Format::Svg => render_preview_svg(&model, watermark.as_ref()).into_bytes(),
+        Format::Svg => render_preview_svg(&model, source_format, watermark.as_ref()).into_bytes(),
         Format::Png | Format::Webp | Format::Jpeg => {
-            let preview_svg = render_preview_svg(&model, watermark.as_ref());
-            let (raster_bytes, _) =
-                svg::process(preview_svg.as_bytes(), target_format, &[], quality)?;
-            raster_bytes
+            let preview_img = render_preview_raster(&model, source_format, watermark.as_ref());
+            raster::encode_rgba(&preview_img, target_format, quality)?
         }
         other => {
             return Err(Error::UnsupportedConversion {
@@ -397,6 +398,51 @@ pub fn merge_pdfs(inputs: &[&[u8]]) -> Result<Vec<u8>> {
         let doc = parse_pdf(bytes)?;
         if idx == 0 {
             merged.title = doc.title;
+            merged.author = doc.author;
+        }
+        for sec in doc.sections {
+            if merged.sections.len() < MAX_DOC_SECTIONS {
+                merged.sections.push(sec);
+            }
+        }
+        merged.images.extend(doc.images);
+    }
+    if merged.sections.is_empty() {
+        merged.sections.push(DocSection::default());
+    }
+    Ok(encode_pdf(&merged, None, false))
+}
+
+/// Merges any mix of document assets (`PDF`, `DOCX`, `PPTX`, `EPUB`, `Markdown`, `RTF`) into a
+/// single multi-page PDF 1.4 in pure Rust.
+///
+/// # Errors
+///
+/// Returns an error if `inputs` is empty or any input cannot be detected or parsed as a document.
+pub fn merge_documents_to_pdf(inputs: &[(&[u8], Option<&Path>)]) -> Result<Vec<u8>> {
+    if inputs.is_empty() {
+        return Err(Error::InvalidRecipe {
+            detail: "merge_documents_to_pdf requires at least one input document".to_owned(),
+        });
+    }
+    let mut merged = DocumentModel {
+        title: None,
+        author: None,
+        pdf_version: Some("1.4".to_owned()),
+        sections: Vec::new(),
+        images: Vec::new(),
+    };
+    for (idx, (bytes, hint)) in inputs.iter().enumerate() {
+        let format = Format::detect(*hint, bytes)?;
+        if !format.is_document() {
+            return Err(Error::InvalidRecipe {
+                detail: format!("cannot merge non-document format `{format}` into PDF"),
+            });
+        }
+        let doc = parse_document(format, bytes)?;
+        if idx == 0 {
+            let eff = doc.effective_title();
+            merged.title = doc.title.or_else(|| (eff != "Untitled Document").then_some(eff));
             merged.author = doc.author;
         }
         for sec in doc.sections {
@@ -1581,10 +1627,26 @@ fn optimize_zip_document_in_place(
     for (name, data) in &mut entries {
         let lower = name.to_ascii_lowercase();
         if strip_meta && lower == "docprops/core.xml" {
-            let clean = b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-                <cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
-                xmlns:dc=\"http://purl.org/dc/elements/1.1/\"/>";
-            *data = clean.to_vec();
+            // Preserve <dc:title> while stripping personal/author/editorial metadata cleanly.
+            let txt = String::from_utf8_lossy(data);
+            let mut scrubbed = strip_xml_element(&txt, "dc:creator");
+            for tag in [
+                "cp:lastModifiedBy",
+                "dc:subject",
+                "dc:description",
+                "cp:keywords",
+                "dcterms:created",
+                "dcterms:modified",
+            ] {
+                scrubbed = strip_xml_element(&scrubbed, tag);
+            }
+            *data = scrubbed.into_bytes();
+            continue;
+        }
+        if strip_meta && lower == "docprops/app.xml" {
+            let txt = String::from_utf8_lossy(data);
+            let scrubbed = strip_xml_element(&strip_xml_element(&txt, "Company"), "Manager");
+            *data = scrubbed.into_bytes();
             continue;
         }
         if strip_meta
@@ -1654,7 +1716,12 @@ fn optimize_zip_document_in_place(
 }
 
 fn compress_pdf_jpeg_streams(pdf: &[u8], max_width: u32, quality: u8) -> (Vec<u8>, usize, usize) {
-    // Recompress embedded JPEG `/DCTDecode` streams while updating `/Length` cleanly
+    // Recompress embedded JPEG `/DCTDecode` streams; when the PDF uses a standard `xref` table,
+    // shrink streams in place, update `/Length`, and rebuild `xref` byte offsets so file size
+    // genuinely decreases on disk! Fall back to space-padding only for compressed xref streams.
+    let can_rebuild_xref = find_bytes(pdf, b"\nxref\n").is_some()
+        || find_bytes(pdf, b"\r\nxref\r\n").is_some();
+
     let mut out = Vec::with_capacity(pdf.len());
     let mut cursor = 0usize;
     let mut count = 0usize;
@@ -1688,15 +1755,22 @@ fn compress_pdf_jpeg_streams(pdf: &[u8], max_width: u32, quality: u8) -> (Vec<u8
         let stream_bytes = &pdf[data_start..data_end];
         if stream_bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
             count += 1;
-            if let Some(smaller) = recompress_embedded_image(stream_bytes, Format::Jpeg, max_width, quality)
+            if let Some(smaller) =
+                recompress_embedded_image(stream_bytes, Format::Jpeg, max_width, quality)
                 && smaller.len() < stream_bytes.len()
             {
                 saved += stream_bytes.len() - smaller.len();
-                // Pad with trailing spaces so byte offsets in existing xref stay 100% valid!
-                out.extend_from_slice(&pdf[cursor..data_start]);
-                out.extend_from_slice(&smaller);
-                let pad = stream_bytes.len() - smaller.len();
-                out.resize(out.len() + pad, b' ');
+                let header_slice = &pdf[cursor..data_start];
+                if can_rebuild_xref {
+                    let updated_header = update_pdf_length_in_dict(header_slice, smaller.len());
+                    out.extend_from_slice(&updated_header);
+                    out.extend_from_slice(&smaller);
+                } else {
+                    out.extend_from_slice(header_slice);
+                    out.extend_from_slice(&smaller);
+                    let pad = stream_bytes.len() - smaller.len();
+                    out.resize(out.len() + pad, b' ');
+                }
                 out.extend_from_slice(&pdf[data_end..data_start + end_rel + 9]);
                 cursor = data_start + end_rel + 9;
                 continue;
@@ -1705,7 +1779,90 @@ fn compress_pdf_jpeg_streams(pdf: &[u8], max_width: u32, quality: u8) -> (Vec<u8
         out.extend_from_slice(&pdf[cursor..data_start + end_rel + 9]);
         cursor = data_start + end_rel + 9;
     }
+
+    if can_rebuild_xref && saved > 0
+        && let Some(rebuilt) = rebuild_standard_pdf_xref(&out)
+    {
+        return (rebuilt, count, saved);
+    }
     (out, count, saved)
+}
+
+fn update_pdf_length_in_dict(header: &[u8], new_len: usize) -> Vec<u8> {
+    // Locate the last `/Length <digits>` before `stream` and replace the digit run.
+    let needle = b"/Length";
+    let mut last_pos = None;
+    let mut scan = 0usize;
+    while let Some(rel) = find_bytes(&header[scan..], needle) {
+        last_pos = Some(scan + rel);
+        scan += rel + needle.len();
+    }
+    let Some(pos) = last_pos else {
+        return header.to_vec();
+    };
+    let mut p = pos + needle.len();
+    while p < header.len() && header[p].is_ascii_whitespace() {
+        p += 1;
+    }
+    let digits_start = p;
+    while p < header.len() && header[p].is_ascii_digit() {
+        p += 1;
+    }
+    if p == digits_start {
+        return header.to_vec();
+    }
+    let mut out = Vec::with_capacity(header.len());
+    out.extend_from_slice(&header[..digits_start]);
+    out.extend_from_slice(new_len.to_string().as_bytes());
+    out.extend_from_slice(&header[p..]);
+    out
+}
+
+fn rebuild_standard_pdf_xref(pdf: &[u8]) -> Option<Vec<u8>> {
+    let xref_idx = find_bytes(pdf, b"\nxref\n")
+        .map(|i| i + 1)
+        .or_else(|| find_bytes(pdf, b"\r\nxref\r\n").map(|i| i + 2))?;
+    let trailer_rel = find_bytes(&pdf[xref_idx..], b"trailer")?;
+    let trailer_pos = xref_idx + trailer_rel;
+    let startxref_rel = find_bytes(&pdf[trailer_pos..], b"startxref")?;
+    let trailer_dict = &pdf[trailer_pos..trailer_pos + startxref_rel];
+
+    // Scan `<id> 0 obj` headers in the body before `xref`
+    let body = &pdf[..xref_idx];
+    let mut obj_offsets: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut i = 0usize;
+    while i < body.len() {
+        let line_start = i;
+        while i < body.len() && body[i] != b'\n' {
+            i += 1;
+        }
+        let line = std::str::from_utf8(&body[line_start..i]).unwrap_or("").trim();
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() == 3
+            && parts[1] == "0"
+            && parts[2] == "obj"
+            && let Ok(id) = parts[0].parse::<usize>()
+            && id > 0
+        {
+            obj_offsets.insert(id, line_start);
+        }
+        i += 1;
+    }
+    let max_id = *obj_offsets.keys().next_back()?;
+    let mut rebuilt = Vec::with_capacity(pdf.len());
+    rebuilt.extend_from_slice(body);
+    let new_xref_pos = rebuilt.len();
+    rebuilt.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", max_id + 1).as_bytes());
+    for id in 1..=max_id {
+        if let Some(&off) = obj_offsets.get(&id) {
+            rebuilt.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        } else {
+            rebuilt.extend_from_slice(b"0000000000 65535 f \n");
+        }
+    }
+    rebuilt.extend_from_slice(trailer_dict);
+    rebuilt.extend_from_slice(format!("startxref\n{new_xref_pos}\n%%EOF\n").as_bytes());
+    Some(rebuilt)
 }
 
 fn strip_pdf_info_bytes(pdf: &[u8]) -> Vec<u8> {
@@ -2192,9 +2349,45 @@ fn encode_pdf(
         );
     }
 
+    // Prepare embedded JPEG XObjects (up to 4) so DOCX/PPTX/EPUB -> PDF and merge_pdfs preserve images!
+    let mut embedded_jpegs: Vec<(u32, u32, Vec<u8>)> = Vec::new();
+    for img in model.images.iter().take(4) {
+        if let Ok(rgba) = raster::decode_rgba(&img.bytes, img.format) {
+            let jpeg_bytes = if img.format == Format::Jpeg {
+                img.bytes.clone()
+            } else if let Ok(enc) = raster::encode_rgba(&rgba, Format::Jpeg, Some(82)) {
+                enc
+            } else {
+                continue;
+            };
+            embedded_jpegs.push((rgba.width().max(1), rgba.height().max(1), jpeg_bytes));
+        }
+    }
+
     // Object numbering:
     // 1 = Catalog, 2 = Pages, 3 = Font F1 (Helvetica), 4 = Font F2 (Helvetica-Bold),
-    // 5 = Info (optional or empty), then pairs (page_obj, content_obj) starting at 6.
+    // 5 = Info, then pairs (page_obj, content_obj) starting at 6, then image XObjects.
+    let img_base_id = 6 + total_pages * 2;
+    if !embedded_jpegs.is_empty()
+        && let Some(first_stream) = page_streams.first_mut()
+    {
+        let (iw, ih, _) = &embedded_jpegs[0];
+        let max_w = 200.0f32;
+        let max_h = 130.0f32;
+        let aspect = (*iw as f32) / (*ih as f32).max(1.0);
+        let (dw, dh) = if aspect >= max_w / max_h {
+            (max_w, (max_w / aspect).max(24.0))
+        } else {
+            ((max_h * aspect).max(24.0), max_h)
+        };
+        let dx = 554.0 - dw;
+        let dy = 72.0;
+        let _ = writeln!(
+            first_stream,
+            "q\n{dw:.1} 0 0 {dh:.1} {dx:.1} {dy:.1} cm\n/Im1 Do\nQ"
+        );
+    }
+
     let mut pdf = Vec::with_capacity(4096);
     pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
     let mut offsets: Vec<usize> = Vec::new();
@@ -2243,6 +2436,15 @@ fn encode_pdf(
         pdf.extend_from_slice(info_dict.as_bytes());
     }
 
+    let mut xobj_res = String::new();
+    if !embedded_jpegs.is_empty() {
+        xobj_res.push_str(" /XObject <<");
+        for idx in 0..embedded_jpegs.len() {
+            let _ = write!(xobj_res, " /Im{} {} 0 R", idx + 1, img_base_id + idx);
+        }
+        xobj_res.push_str(" >>");
+    }
+
     for (i, stream) in page_streams.iter().enumerate() {
         let page_id = 6 + i * 2;
         let content_id = page_id + 1;
@@ -2250,7 +2452,7 @@ fn encode_pdf(
         pdf.extend_from_slice(
             format!(
                 "{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
-                 /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >>\nendobj\n"
+                 /Resources << /Font << /F1 3 0 R /F2 4 0 R >>{xobj_res} >> /Contents {content_id} 0 R >>\nendobj\n"
             )
             .as_bytes(),
         );
@@ -2262,6 +2464,21 @@ fn encode_pdf(
             )
             .as_bytes(),
         );
+    }
+
+    for (idx, (iw, ih, jpeg)) in embedded_jpegs.iter().enumerate() {
+        let img_id = img_base_id + idx;
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(
+            format!(
+                "{img_id} 0 obj\n<< /Type /XObject /Subtype /Image /Width {iw} /Height {ih} \
+                 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+                jpeg.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(jpeg);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
     }
 
     let xref_pos = pdf.len();
@@ -2365,74 +2582,144 @@ fn layout_section_to_pdf_streams(sec: &DocSection) -> Vec<String> {
     pages
 }
 
-fn render_preview_svg(model: &DocumentModel, watermark: Option<&WatermarkSpec>) -> String {
+fn format_accent_rgb(format: Format) -> (Rgba, &'static str, &'static str) {
+    match format {
+        Format::Pdf => (Rgba::rgb(220, 38, 38), "#dc2626", "PDF"),
+        Format::Docx => (Rgba::rgb(37, 99, 235), "#2563eb", "DOCX"),
+        Format::Pptx => (Rgba::rgb(234, 88, 12), "#ea580c", "PPTX"),
+        Format::Epub => (Rgba::rgb(5, 150, 105), "#059669", "EPUB"),
+        Format::Rtf => (Rgba::rgb(124, 58, 237), "#7c3aed", "RTF"),
+        _ => (Rgba::rgb(24, 24, 27), "#18181b", "MD"),
+    }
+}
+
+fn render_preview_svg(
+    model: &DocumentModel,
+    source_format: Format,
+    watermark: Option<&WatermarkSpec>,
+) -> String {
     let title = xml_escape(&model.effective_title());
     let pages = model.sections.len().max(1);
     let words = model.word_count();
     let imgs = model.images.len();
-
-    let mut lines: Vec<(bool, String)> = Vec::new();
-    if let Some(sec) = model.sections.first() {
-        for b in &sec.blocks {
-            match b {
-                DocBlock::Heading { text, .. } => {
-                    for l in wrap_text(text, 44).into_iter().take(2) {
-                        lines.push((true, l));
-                    }
-                }
-                DocBlock::Paragraph(text) | DocBlock::Quote(text) => {
-                    for l in wrap_text(text, 58).into_iter().take(3) {
-                        lines.push((false, l));
-                    }
-                }
-                DocBlock::Bullet(text) => {
-                    for l in wrap_text(&format!("- {text}"), 56).into_iter().take(2) {
-                        lines.push((false, l));
-                    }
-                }
-                DocBlock::Code(text) => {
-                    if let Some(first) = text.lines().next() {
-                        lines.push((false, first.chars().take(54).collect()));
-                    }
-                }
-            }
-            if lines.len() >= 14 {
-                break;
-            }
-        }
-    }
+    let (_, accent_hex, badge) = format_accent_rgb(source_format);
 
     let mut svg = String::from(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"820\" viewBox=\"0 0 640 820\">\n\
-         <rect width=\"640\" height=\"820\" fill=\"#f4f4f5\"/>\n\
-         <rect x=\"40\" y=\"36\" width=\"560\" height=\"748\" rx=\"10\" fill=\"#ffffff\" stroke=\"#d4d4d8\" stroke-width=\"1.5\"/>\n\
-         <rect x=\"40\" y=\"36\" width=\"560\" height=\"6\" rx=\"3\" fill=\"#2563eb\"/>\n",
+         <rect width=\"640\" height=\"820\" fill=\"#f1f3f5\"/>\n",
     );
+    if pages > 1 {
+        svg.push_str(
+            "<rect x=\"48\" y=\"44\" width=\"560\" height=\"748\" rx=\"10\" fill=\"#e4e4e7\" stroke=\"#d4d4d8\" stroke-width=\"1\"/>\n",
+        );
+    }
     let _ = writeln!(
         svg,
-        "<text x=\"76\" y=\"96\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"22\" font-weight=\"700\" fill=\"#18181b\">{title}</text>"
+        "<rect x=\"40\" y=\"36\" width=\"560\" height=\"748\" rx=\"10\" fill=\"#ffffff\" stroke=\"#d4d4d8\" stroke-width=\"1.5\"/>\n\
+         <rect x=\"40\" y=\"36\" width=\"560\" height=\"6\" rx=\"3\" fill=\"{accent_hex}\"/>\n\
+         <rect x=\"508\" y=\"64\" width=\"60\" height=\"24\" rx=\"6\" fill=\"{accent_hex}\"/>\n\
+         <text x=\"538\" y=\"80\" text-anchor=\"middle\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"11\" font-weight=\"700\" fill=\"#ffffff\">{badge}</text>\n\
+         <text x=\"76\" y=\"96\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"22\" font-weight=\"700\" fill=\"#18181b\">{title}</text>"
     );
-    let _ = writeln!(
-        svg,
-        "<text x=\"76\" y=\"122\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"12\" fill=\"#71717a\">{pages} page{}  |  {words} words  |  {imgs} embedded image{}</text>",
+    let mut meta = format!(
+        "{pages} page{}  |  {words} words  |  {imgs} image{}",
         if pages == 1 { "" } else { "s" },
         if imgs == 1 { "" } else { "s" }
     );
-    svg.push_str("<line x1=\"76\" y1=\"142\" x2=\"564\" y2=\"142\" stroke=\"#e4e4e7\" stroke-width=\"1\"/>\n");
+    if let Some(a) = &model.author {
+        let _ = write!(meta, "  |  {}", xml_escape(a));
+    }
+    let _ = writeln!(
+        svg,
+        "<text x=\"76\" y=\"122\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"12\" fill=\"#71717a\">{meta}</text>\n\
+         <line x1=\"76\" y1=\"142\" x2=\"564\" y2=\"142\" stroke=\"#e4e4e7\" stroke-width=\"1\"/>"
+    );
 
-    let mut y = 178u32;
-    for (is_bold, line) in lines {
-        let weight = if is_bold { "700" } else { "400" };
-        let size = if is_bold { 15 } else { 13 };
-        let fill = if is_bold { "#18181b" } else { "#3f3f46" };
-        let _ = writeln!(
-            svg,
-            "<text x=\"76\" y=\"{y}\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"{size}\" font-weight=\"{weight}\" fill=\"{fill}\">{}</text>",
-            xml_escape(&line)
-        );
-        y += if is_bold { 28 } else { 22 };
-        if y > 730 {
-            break;
+    let mut y = 176u32;
+    if let Some(sec) = model.sections.first() {
+        for b in &sec.blocks {
+            if y > 724 {
+                break;
+            }
+            match b {
+                DocBlock::Heading { text, .. } => {
+                    for l in wrap_text(text, 44).into_iter().take(2) {
+                        let _ = writeln!(
+                            svg,
+                            "<text x=\"76\" y=\"{y}\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"15\" font-weight=\"700\" fill=\"#18181b\">{}</text>",
+                            xml_escape(&l)
+                        );
+                        y += 26;
+                    }
+                    y += 4;
+                }
+                DocBlock::Paragraph(text) => {
+                    for l in wrap_text(text, 58).into_iter().take(3) {
+                        let _ = writeln!(
+                            svg,
+                            "<text x=\"76\" y=\"{y}\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"13\" fill=\"#3f3f46\">{}</text>",
+                            xml_escape(&l)
+                        );
+                        y += 21;
+                    }
+                    y += 6;
+                }
+                DocBlock::Bullet(text) => {
+                    for (i, l) in wrap_text(text, 54).into_iter().take(2).enumerate() {
+                        if i == 0 {
+                            let _ = writeln!(
+                                svg,
+                                "<circle cx=\"82\" cy=\"{}\" r=\"2.5\" fill=\"{accent_hex}\"/>",
+                                y - 4
+                            );
+                        }
+                        let _ = writeln!(
+                            svg,
+                            "<text x=\"94\" y=\"{y}\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"13\" fill=\"#3f3f46\">{}</text>",
+                            xml_escape(&l)
+                        );
+                        y += 21;
+                    }
+                }
+                DocBlock::Quote(text) => {
+                    let qlines: Vec<String> = wrap_text(text, 52).into_iter().take(2).collect();
+                    let bh = (qlines.len() as u32) * 20 + 12;
+                    let _ = writeln!(
+                        svg,
+                        "<rect x=\"76\" y=\"{}\" width=\"488\" height=\"{bh}\" rx=\"4\" fill=\"#f8fafc\"/>\n\
+                         <rect x=\"76\" y=\"{}\" width=\"3\" height=\"{bh}\" rx=\"1\" fill=\"{accent_hex}\"/>",
+                        y - 14,
+                        y - 14
+                    );
+                    for l in qlines {
+                        let _ = writeln!(
+                            svg,
+                            "<text x=\"90\" y=\"{y}\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"12\" font-style=\"italic\" fill=\"#475569\">{}</text>",
+                            xml_escape(&l)
+                        );
+                        y += 20;
+                    }
+                    y += 10;
+                }
+                DocBlock::Code(text) => {
+                    let clines: Vec<String> = text.lines().take(3).map(|l| l.chars().take(54).collect()).collect();
+                    let bh = (clines.len().max(1) as u32) * 18 + 14;
+                    let _ = writeln!(
+                        svg,
+                        "<rect x=\"76\" y=\"{}\" width=\"488\" height=\"{bh}\" rx=\"6\" fill=\"#f4f4f5\" stroke=\"#e4e4e7\" stroke-width=\"1\"/>",
+                        y - 14
+                    );
+                    for l in clines {
+                        let _ = writeln!(
+                            svg,
+                            "<text x=\"88\" y=\"{y}\" font-family=\"ui-monospace,Menlo,monospace\" font-size=\"11\" fill=\"#18181b\">{}</text>",
+                            xml_escape(&l)
+                        );
+                        y += 18;
+                    }
+                    y += 12;
+                }
+            }
         }
     }
 
@@ -2451,8 +2738,358 @@ fn render_preview_svg(model: &DocumentModel, watermark: Option<&WatermarkSpec>) 
         );
     }
 
-    svg.push_str("</svg>\n");
+    let _ = writeln!(
+        svg,
+        "<text x=\"320\" y=\"764\" text-anchor=\"middle\" font-family=\"Helvetica,Arial,sans-serif\" font-size=\"11\" fill=\"#a1a1aa\">Page 1 / {pages}</text>\n</svg>"
+    );
     svg
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "2D raster preview rendering uses explicit coordinate bounds and clamped channel math"
+)]
+fn render_preview_raster(
+    model: &DocumentModel,
+    source_format: Format,
+    watermark: Option<&WatermarkSpec>,
+) -> RgbaImage {
+    const W: u32 = 640;
+    const H: u32 = 820;
+
+    let mut img = RgbaImage::from_pixel(W, H, ImgRgba([241, 243, 245, 255]));
+    let pages = model.sections.len().max(1);
+    let words = model.word_count();
+    let imgs = model.images.len();
+    let (accent, _, badge) = format_accent_rgb(source_format);
+
+    // Subtle stacked page shadow when multi-page
+    if pages > 1 {
+        fill_rect(&mut img, 50, 46, 560, 746, Rgba::rgb(220, 223, 228));
+        stroke_rect(&mut img, 50, 46, 560, 746, Rgba::rgb(203, 208, 214));
+    }
+    // Soft outer shadow + crisp white studio page sheet
+    fill_rect(&mut img, 42, 40, 560, 746, Rgba::rgb(228, 230, 234));
+    fill_rect(&mut img, 38, 34, 560, 748, Rgba::rgb(255, 255, 255));
+    stroke_rect(&mut img, 38, 34, 560, 748, Rgba::rgb(212, 212, 216));
+    // Format-colored top accent bar
+    fill_rect(&mut img, 38, 34, 560, 7, accent);
+
+    // Format badge pill top-right
+    fill_rect(&mut img, 508, 62, 62, 24, accent);
+    let badge_w = (badge.len() as u32) * 6;
+    draw_bitmap_text(
+        &mut img,
+        badge,
+        508 + (62u32.saturating_sub(badge_w)) / 2,
+        70,
+        1,
+        Rgba::rgb(255, 255, 255),
+    );
+
+    // Title (scale 2)
+    let title_lines = wrap_text(&model.effective_title(), 34);
+    let mut y = 66u32;
+    for line in title_lines.into_iter().take(2) {
+        draw_bitmap_text(&mut img, &line, 74, y, 2, Rgba::rgb(24, 24, 27));
+        y += 22;
+    }
+
+    // Metadata line
+    let mut meta = format!(
+        "{pages} PAGE{} | {words} WORDS | {imgs} IMG",
+        if pages == 1 { "" } else { "S" }
+    );
+    if let Some(a) = &model.author {
+        let _ = write!(meta, " | {a}");
+    }
+    draw_bitmap_text(&mut img, &meta.chars().take(72).collect::<String>(), 74, y + 6, 1, Rgba::rgb(113, 113, 122));
+    y += 24;
+    fill_rect(&mut img, 74, y, 492, 1, Rgba::rgb(228, 228, 231));
+    y += 18;
+
+    // Document body blocks from first section
+    let max_body_y = if model.images.is_empty() { 724 } else { 570 };
+    if let Some(sec) = model.sections.first() {
+        for b in &sec.blocks {
+            if y >= max_body_y {
+                break;
+            }
+            match b {
+                DocBlock::Heading { level, text } => {
+                    let scale = if *level <= 1 { 2 } else { 1 };
+                    let limit = if scale == 2 { 38 } else { 72 };
+                    y += 4;
+                    for line in wrap_text(text, limit).into_iter().take(2) {
+                        if y >= max_body_y {
+                            break;
+                        }
+                        draw_bitmap_text(&mut img, &line, 74, y, scale, Rgba::rgb(24, 24, 27));
+                        if scale == 1 {
+                            // Subtle faux-bold double pass for H2/H3 at scale 1
+                            draw_bitmap_text(&mut img, &line, 75, y, 1, Rgba::rgb(24, 24, 27));
+                        }
+                        y += if scale == 2 { 20 } else { 14 };
+                    }
+                    y += 6;
+                }
+                DocBlock::Paragraph(text) => {
+                    for line in wrap_text(text, 76).into_iter().take(4) {
+                        if y >= max_body_y {
+                            break;
+                        }
+                        draw_bitmap_text(&mut img, &line, 74, y, 1, Rgba::rgb(63, 63, 70));
+                        y += 13;
+                    }
+                    y += 8;
+                }
+                DocBlock::Bullet(text) => {
+                    for (idx, line) in wrap_text(text, 72).into_iter().take(2).enumerate() {
+                        if y >= max_body_y {
+                            break;
+                        }
+                        if idx == 0 {
+                            fill_rect(&mut img, 78, y + 2, 4, 4, accent);
+                        }
+                        draw_bitmap_text(&mut img, &line, 90, y, 1, Rgba::rgb(63, 63, 70));
+                        y += 13;
+                    }
+                    y += 4;
+                }
+                DocBlock::Quote(text) => {
+                    let lines: Vec<String> = wrap_text(text, 68).into_iter().take(3).collect();
+                    let bh = (lines.len().max(1) as u32) * 13 + 12;
+                    fill_rect(&mut img, 74, y, 492, bh, Rgba::rgb(248, 250, 252));
+                    fill_rect(&mut img, 74, y, 3, bh, accent);
+                    let mut qy = y + 6;
+                    for line in lines {
+                        draw_bitmap_text(&mut img, &line, 86, qy, 1, Rgba::rgb(71, 85, 105));
+                        qy += 13;
+                    }
+                    y += bh + 8;
+                }
+                DocBlock::Code(text) => {
+                    let lines: Vec<String> = text
+                        .lines()
+                        .take(4)
+                        .map(|l| l.chars().take(72).collect())
+                        .collect();
+                    let bh = (lines.len().max(1) as u32) * 12 + 12;
+                    fill_rect(&mut img, 74, y, 492, bh, Rgba::rgb(244, 244, 245));
+                    stroke_rect(&mut img, 74, y, 492, bh, Rgba::rgb(228, 228, 231));
+                    let mut cy = y + 6;
+                    for line in lines {
+                        draw_bitmap_text(&mut img, &line, 84, cy, 1, Rgba::rgb(24, 24, 27));
+                        cy += 12;
+                    }
+                    y += bh + 8;
+                }
+            }
+        }
+    }
+
+    // Embedded image thumbnail preview card when document carries images
+    if let Some(first_img) = model.images.first()
+        && let Ok(decoded) = raster::decode_rgba(&first_img.bytes, first_img.format)
+    {
+        let thumb = raster::resize_image(&decoded, 210, 126, ResizeMode::Fit);
+        let tw = thumb.width();
+        let th = thumb.height();
+        let bx = 566u32.saturating_sub(tw + 16);
+        let by = 724u32.saturating_sub(th + 26);
+        fill_rect(&mut img, bx, by, tw + 16, th + 24, Rgba::rgb(248, 250, 252));
+        stroke_rect(&mut img, bx, by, tw + 16, th + 24, Rgba::rgb(212, 212, 216));
+        image::imageops::overlay(&mut img, &thumb, i64::from(bx + 8), i64::from(by + 6));
+        draw_bitmap_text(
+            &mut img,
+            &format!("EMBEDDED MEDIA ({imgs})"),
+            bx + 8,
+            by + th + 12,
+            1,
+            Rgba::rgb(113, 113, 122),
+        );
+    }
+
+    // Diagonal semi-transparent watermark rasterized directly onto page
+    if let Some(wm) = watermark {
+        draw_rotated_watermark(&mut img, wm);
+    }
+
+    // Footer page stamp
+    let footer = format!("PAGE 1 / {pages}");
+    let fw = (footer.len() as u32) * 6;
+    draw_bitmap_text(
+        &mut img,
+        &footer,
+        (W.saturating_sub(fw)) / 2,
+        754,
+        1,
+        Rgba::rgb(161, 161, 170),
+    );
+    img
+}
+
+fn fill_rect(img: &mut RgbaImage, x0: u32, y0: u32, w: u32, h: u32, color: Rgba) {
+    let x1 = x0.saturating_add(w).min(img.width());
+    let y1 = y0.saturating_add(h).min(img.height());
+    let px = ImgRgba([color.r, color.g, color.b, 255]);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            img.put_pixel(x, y, px);
+        }
+    }
+}
+
+fn stroke_rect(img: &mut RgbaImage, x0: u32, y0: u32, w: u32, h: u32, color: Rgba) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    fill_rect(img, x0, y0, w, 1, color);
+    fill_rect(img, x0, y0 + h - 1, w, 1, color);
+    fill_rect(img, x0, y0, 1, h, color);
+    fill_rect(img, x0 + w - 1, y0, 1, h, color);
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "inverse-rotation watermark sampling uses clamped float-to-pixel indices"
+)]
+fn draw_rotated_watermark(img: &mut RgbaImage, wm: &WatermarkSpec) {
+    let text: String = wm.text.trim().chars().take(28).collect();
+    if text.is_empty() {
+        return;
+    }
+    let scale = 4i32;
+    let char_adv = 6 * scale;
+    let txt_w = (text.chars().count() as i32) * char_adv;
+    let txt_h = 7 * scale;
+    let cx = (img.width() as f32) * 0.5;
+    let cy = (img.height() as f32) * 0.5;
+    let rad = wm.angle_deg.to_radians();
+    let cos_a = rad.cos();
+    let sin_a = rad.sin();
+    let chars: Vec<char> = text.chars().collect();
+    let alpha = wm.opacity.clamp(0.08, 0.85);
+    let inv = 1.0 - alpha;
+
+    for y in 42..776u32 {
+        let dy = (y as f32) - cy;
+        for x in 46..590u32 {
+            let dx = (x as f32) - cx;
+            // Inverse rotate into watermark local text coordinates
+            let lx = dx * cos_a - dy * sin_a + (txt_w as f32) * 0.5;
+            let ly = dx * sin_a + dy * cos_a + (txt_h as f32) * 0.5;
+            if lx < 0.0 || ly < 0.0 || lx >= (txt_w as f32) || ly >= (txt_h as f32) {
+                continue;
+            }
+            let lxi = lx as i32;
+            let lyi = ly as i32;
+            let char_idx = (lxi / char_adv) as usize;
+            let local_x = (lxi % char_adv) / scale;
+            let local_y = lyi / scale;
+            if local_x >= 5 || local_y >= 7 || char_idx >= chars.len() {
+                continue;
+            }
+            let rows = doc_glyph_5x7(chars[char_idx]);
+            if (rows[local_y as usize] >> (4 - local_x)) & 1 != 0 {
+                let dst = img.get_pixel_mut(x, y);
+                dst[0] = (f32::from(dst[0]) * inv + f32::from(wm.color.r) * alpha).round() as u8;
+                dst[1] = (f32::from(dst[1]) * inv + f32::from(wm.color.g) * alpha).round() as u8;
+                dst[2] = (f32::from(dst[2]) * inv + f32::from(wm.color.b) * alpha).round() as u8;
+            }
+        }
+    }
+}
+
+fn draw_bitmap_text(img: &mut RgbaImage, text: &str, x0: u32, y0: u32, scale: u32, color: Rgba) {
+    let s = scale.clamp(1, 4);
+    let adv = 6 * s;
+    let px = ImgRgba([color.r, color.g, color.b, 255]);
+    for (idx, ch) in text.chars().enumerate() {
+        let rows = doc_glyph_5x7(ch);
+        let gx = x0.saturating_add((idx as u32) * adv);
+        if gx >= img.width() {
+            break;
+        }
+        for (ry, bits) in rows.iter().enumerate() {
+            for rx in 0..5u32 {
+                if (bits >> (4 - rx)) & 1 != 0 {
+                    for sy in 0..s {
+                        for sx in 0..s {
+                            let tx = gx + rx * s + sx;
+                            let ty = y0 + (ry as u32) * s + sy;
+                            if tx < img.width() && ty < img.height() {
+                                img.put_pixel(tx, ty, px);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const fn doc_glyph_5x7(ch: char) -> [u8; 7] {
+    match ch.to_ascii_uppercase() {
+        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+        'D' => [0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100],
+        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+        'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+        'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
+        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100],
+        'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+        'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+        'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+        'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
+        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
+        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
+        '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
+        ',' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00100, 0b00100, 0b01000],
+        ':' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000],
+        ';' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b01000],
+        '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+        '_' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111],
+        '/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
+        '|' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        '(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
+        ')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
+        '[' => [0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110],
+        ']' => [0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110],
+        '+' => [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000],
+        '=' => [0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000],
+        '!' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100],
+        '?' => [0b01110, 0b10001, 0b00001, 0b00110, 0b00100, 0b00000, 0b00100],
+        '#' => [0b01010, 0b11111, 0b01010, 0b01010, 0b11111, 0b01010, 0b00000],
+        '&' => [0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101],
+        '%' => [0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011],
+        '\'' | '"' => [0b00100, 0b00100, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000],
+        _ => [0b00000; 7],
+    }
 }
 
 // ============================================================================
@@ -2532,8 +3169,15 @@ fn wrap_text(s: &str, max_chars: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut cur = String::new();
     for word in s.split_whitespace() {
-        if cur.is_empty() {
-            if word.chars().count() <= limit {
+        let word_len = word.chars().count();
+        if !cur.is_empty() && cur.chars().count() + 1 + word_len <= limit {
+            cur.push(' ');
+            cur.push_str(word);
+        } else {
+            if !cur.is_empty() {
+                lines.push(std::mem::take(&mut cur));
+            }
+            if word_len <= limit {
                 cur.push_str(word);
             } else {
                 let mut chunk = String::new();
@@ -2545,12 +3189,6 @@ fn wrap_text(s: &str, max_chars: usize) -> Vec<String> {
                 }
                 cur = chunk;
             }
-        } else if cur.chars().count() + 1 + word.chars().count() <= limit {
-            cur.push(' ');
-            cur.push_str(word);
-        } else {
-            lines.push(std::mem::take(&mut cur));
-            cur.push_str(word);
         }
     }
     if !cur.is_empty() {

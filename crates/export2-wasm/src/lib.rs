@@ -19,7 +19,7 @@ use export2_core::{
     AssetInspection, AssetPolicy, BundleEntry, CombineInput, Format, Operation, Rgba,
     assemble_apng_bytes, assemble_gif_bytes, check_bytes, compile_natural_language_recipe,
     contact_sheet_bytes, create_zip_bundle, diff_bytes, explode_bytes, inspect_bytes,
-    pack_atlas_bytes, process_bytes,
+    merge_documents_to_pdf, pack_atlas_bytes, process_bytes,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1061,12 +1061,73 @@ pub extern "C" fn export2_apng(ptr: *const u8, len: usize) {
     });
 }
 
-/// C-ABI WASM entrypoint for `explode_bytes` (1-to-N PSD/SVG/GIF/Lottie split into `.zip` + SHA-256 receipt).
+/// JSON request payload for [`doc_merge_json`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasmDocMergeRequest {
+    /// Input document assets (`PDF`, `DOCX`, `PPTX`, `EPUB`, `Markdown`, `RTF`) to merge into one PDF.
+    pub items: Vec<WasmCombineItem>,
+}
+
+/// Merges multiple document assets into a single multi-page PDF 1.4 with a live preview PNG.
+#[must_use]
+pub fn doc_merge_json(request_json: &str) -> String {
+    match doc_merge_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+fn doc_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmDocMergeRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid request JSON: {e}"))?;
+    if req.items.is_empty() {
+        return Err("doc_merge requires at least one document item".to_owned());
+    }
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.items.len());
+    for item in req.items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.name))?;
+        decoded.push((item.name, bytes));
+    }
+    let refs: Vec<(&[u8], Option<&Path>)> = decoded
+        .iter()
+        .map(|(name, bytes)| (bytes.as_slice(), Some(Path::new(name.as_str()))))
+        .collect();
+    let pdf_bytes = merge_documents_to_pdf(&refs).map_err(|e| e.to_string())?;
+    let info = inspect_bytes(&pdf_bytes, Some(Path::new("merged.pdf"))).map_err(|e| e.to_string())?;
+    let preview_png = preview_png_for_output(Format::Pdf, &pdf_bytes)
+        .map(|png| base64::engine::general_purpose::STANDARD.encode(png));
+    let doc = info.document.as_ref();
+    Ok(serde_json::json!({
+        "format": "pdf",
+        "outputBase64": base64::engine::general_purpose::STANDARD.encode(&pdf_bytes),
+        "previewPngBase64": preview_png,
+        "byteSize": pdf_bytes.len(),
+        "inputCount": decoded.len(),
+        "pageCount": doc.map_or(1, |d| d.page_count),
+        "wordCount": doc.map_or(0, |d| d.word_count),
+        "embeddedImages": doc.map_or(0, |d| d.embedded_images),
+    }))
+}
+
+/// C-ABI WASM entrypoint for `explode_bytes` (1-to-N PSD/SVG/GIF/Lottie/document split into `.zip` + SHA-256 receipt).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn export2_explode(ptr: *const u8, len: usize) {
     dispatch_c_abi(ptr, len, |s| {
         let v = explode_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// C-ABI WASM entrypoint for `merge_documents_to_pdf` (N-to-1 multi-document PDF merge).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_doc_merge(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = doc_merge_inner(s)?;
         serde_json::to_string(&v).map_err(|e| e.to_string())
     });
 }

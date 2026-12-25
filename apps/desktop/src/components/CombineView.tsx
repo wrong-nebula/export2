@@ -11,6 +11,7 @@ import {
   combineAssembleApng,
   combineAssembleGif,
   combineContactSheet,
+  combineMergePdf,
   combinePackAtlas,
   triggerBrowserDownload,
 } from "../api";
@@ -26,7 +27,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -258,7 +259,13 @@ export function CombineView({
   }, [manifest, manifestFormat]);
 
   // Auto-select newly queued assets that carry bytesBase64
-  const eligible = useMemo(() => assets.filter((a) => Boolean(a.bytesBase64)), [assets]);
+  const eligible = useMemo(() => {
+    const withBytes = assets.filter((a) => Boolean(a.bytesBase64));
+    if (mode === "merge-pdf") {
+      return withBytes.filter((a) => a.inspection.kind === "document");
+    }
+    return withBytes;
+  }, [assets, mode]);
   const [knownIds, setKnownIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
@@ -332,11 +339,22 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode = mode === "video" ? videoTarget : mode;
+    const effectiveMode: VideoTargetMode | "merge-pdf" = mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "atlas") {
+      if (effectiveMode === "merge-pdf") {
+        const res = await combineMergePdf({ items: activeItems });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat("pdf");
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.pageCount} pages · ${res.wordCount} words · ${res.inputCount} doc${res.inputCount === 1 ? "" : "s"} (PDF-1.4)`,
+        );
+      } else if (effectiveMode === "atlas") {
         const res = await combinePackAtlas({ items: activeItems, padding, maxWidth });
         if (cancelled) return;
         setPreviewUrl(res.dataUrl);
@@ -470,6 +488,7 @@ export function CombineView({
             { value: "contact-sheet", label: "Contact Sheet" },
             { value: "gif", label: "GIF / APNG" },
             { value: "video", label: "Video Clip" },
+            { value: "merge-pdf", label: "Merge PDF" },
           ]}
         />
       </div>
@@ -640,7 +659,11 @@ export function CombineView({
                   </Button>
                 </div>
                 {eligible.length === 0 ? (
-                  <p className="ds-card-desc">No assets queued.</p>
+                  <p className="ds-card-desc">
+                    {mode === "merge-pdf"
+                      ? "Queue 1 or more documents (PDF, DOCX, PPTX, EPUB, MD, RTF) to merge."
+                      : "No assets queued."}
+                  </p>
                 ) : (
                   <div className="combine-asset-checks">
                     {eligible.map((item) => {
@@ -669,7 +692,9 @@ export function CombineView({
                       ? "Atlas Packing Settings"
                       : mode === "contact-sheet"
                         ? "Contact Sheet Layout"
-                        : "GIF Animation Settings"}
+                        : mode === "merge-pdf"
+                          ? "Multi-Document PDF Merge"
+                          : "GIF Animation Settings"}
                   </span>
                   <Badge>{mode}</Badge>
                 </div>
@@ -769,6 +794,20 @@ export function CombineView({
                       </div>
                     </div>
                   </>
+                )}
+
+                {mode === "merge-pdf" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <p className="ds-card-desc" style={{ margin: 0 }}>
+                      Combines PDF, Markdown, DOCX, PPTX, EPUB, and RTF inputs in order into one
+                      multi-page PDF 1.4 via pure-Rust WASM.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 doc-merge ${chosen.map((c) => c.name).join(" ")} -o merged.pdf`}
+                      </pre>
+                    )}
+                  </div>
                 )}
 
                 {mode === "gif" && (
@@ -898,11 +937,13 @@ export function CombineView({
                       ? "sprites-atlas"
                       : mode === "contact-sheet"
                         ? "contact-sheet"
-                        : mode === "video"
-                          ? videoFileName.replace(/\.[^.]+$/, "")
-                          : "animation",
+                        : mode === "merge-pdf"
+                          ? "merged-document"
+                          : mode === "video"
+                            ? videoFileName.replace(/\.[^.]+$/, "")
+                            : "animation",
                     outFormat,
-                    previewUrl,
+                    outFormat === "pdf" ? null : previewUrl,
                     null,
                     rawBase64,
                   );
