@@ -1485,6 +1485,13 @@ export function buildYamlRecipe(
         lines.push(`        scale: ${op.scale}`);
         lines.push(`        opacity: ${op.opacity}`);
         lines.push(`        margin: ${op.margin}`);
+      } else if (op.op === "video-loudnorm") {
+        lines.push(`        target_lufs: ${op.target_lufs}`);
+        lines.push(`        true_peak_db: ${op.true_peak_db}`);
+        lines.push(`        lra: ${op.lra}`);
+      } else if (op.op === "video-trim-silence") {
+        lines.push(`        noise_db: ${op.noise_db}`);
+        lines.push(`        min_silence_secs: ${op.min_silence_secs}`);
       } else if (op.op === "sub-shift") {
         lines.push(`        offset_ms: ${op.offset_ms}`);
       } else if (op.op === "sub-speed") {

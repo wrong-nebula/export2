@@ -21,12 +21,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::engines::{palette, subtitle};
 use crate::error::{Error, Result};
-use crate::format::Format;
+use crate::format::{Format, MediaKind};
+use crate::inspect::{AnimationInfo, AssetInspection, VideoInfo};
 use crate::recipe::{Anchor, Operation, VideoCodec, VideoPreset};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -80,6 +83,53 @@ pub struct VideoQualityMetrics {
     pub vmaf: Option<f64>,
 }
 
+/// Resolves the `ffmpeg` binary path (`EXPORT2_FFMPEG_PATH` env override or `"ffmpeg"`).
+#[must_use]
+pub fn ffmpeg_bin() -> String {
+    std::env::var("EXPORT2_FFMPEG_PATH")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "ffmpeg".to_owned())
+}
+
+/// Resolves the `ffprobe` binary path (`EXPORT2_FFPROBE_PATH` env override or `"ffprobe"`).
+#[must_use]
+pub fn ffprobe_bin() -> String {
+    std::env::var("EXPORT2_FFPROBE_PATH")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "ffprobe".to_owned())
+}
+
+/// Returns `true` when `path_str` is a network stream URL (`http://`, `https://`, `rtmp://`,
+/// `rtsp://`, `srt://`, `s3://`) or stdin/stdout pipe (`"-"`).
+#[must_use]
+pub fn is_stream_url(path_str: &str) -> bool {
+    let s = path_str.trim();
+    s == "-"
+        || s.starts_with("http://")
+        || s.starts_with("https://")
+        || s.starts_with("rtmp://")
+        || s.starts_with("rtmps://")
+        || s.starts_with("rtsp://")
+        || s.starts_with("srt://")
+        || s.starts_with("s3://")
+}
+
+/// Execution guardrails for headless native video jobs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoExecConfig {
+    /// Optional wall-clock timeout in seconds before killing a stuck `ffmpeg` process.
+    pub timeout_secs: Option<u64>,
+    /// Optional per-process `FFmpeg` thread cap (`-threads N`).
+    pub threads: Option<u32>,
+    /// When `true`, encode to a sibling temp file and atomically rename into place on success.
+    pub atomic_write: bool,
+}
+
 /// Report returned by [`export_hls_ladder`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,11 +142,63 @@ pub struct HlsLadderReport {
     pub segment_count: usize,
 }
 
+/// Report returned by [`detect_video_scenes`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneDetectReport {
+    /// Extracted scene-change keyframe image paths.
+    pub scene_frames: Vec<PathBuf>,
+    /// Scene-change timestamps in seconds.
+    pub timestamps_secs: Vec<f64>,
+    /// Sharp non-black hero thumbnail path generated alongside scene cuts.
+    pub hero_thumbnail: Option<PathBuf>,
+}
+
+/// Report returned by [`export_video_sprites_vtt`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpriteVttReport {
+    /// Path to the tiled JPEG sprite sheet (`sprites.jpg`).
+    pub sprite_image: PathBuf,
+    /// Path to the player-ready `WebVTT` hover-scrub cues (`thumbs.vtt`).
+    pub vtt_file: PathBuf,
+    /// Number of thumbnail cues generated.
+    pub cue_count: usize,
+    /// Grid columns and rows.
+    pub columns: u32,
+    /// Grid rows.
+    pub rows: u32,
+}
+
+/// Report returned by [`export_cmaf_dash_hls`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CmafPackageReport {
+    /// Path to the MPEG-DASH manifest (`manifest.mpd`).
+    pub dash_manifest: PathBuf,
+    /// Path to the CMAF HLS master playlist (`master.m3u8`).
+    pub hls_playlist: Option<PathBuf>,
+    /// Number of `.m4s` / `.mp4` CMAF segment files generated.
+    pub segment_count: usize,
+}
+
+/// Report returned by [`transcode_video_chunked`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkedEncodeReport {
+    /// Final concatenated output video path.
+    pub output: PathBuf,
+    /// Number of parallel keyframe chunks encoded.
+    pub chunk_count: usize,
+    /// Number of concurrent worker threads used.
+    pub workers: usize,
+}
+
 /// Probes host hardware video encoders once and caches the result.
 #[must_use]
 pub fn probe_video_accel() -> &'static VideoAccelInfo {
     ACCEL_PROBE.get_or_init(|| {
-        let Ok(out) = Command::new("ffmpeg")
+        let Ok(out) = Command::new(ffmpeg_bin())
             .args(["-hide_banner", "-encoders"])
             .output()
         else {
@@ -256,6 +358,8 @@ pub(crate) fn should_use_native(source: Format, target: Format, ops: &[Operation
                 | Operation::VideoReverse { .. }
                 | Operation::VideoReplaceAudio { .. }
                 | Operation::VideoOverlay { .. }
+                | Operation::VideoLoudnorm { .. }
+                | Operation::VideoTrimSilence { .. }
                 | Operation::TargetSize { .. }
                 | Operation::AudioNormalize { .. }
         )
@@ -272,7 +376,7 @@ pub(crate) fn decode_audio_to_wav_native(bytes: &[u8], ext: &str) -> Result<Vec<
     let in_path = dir.join(format!("input.{ext}"));
     let out_path = dir.join("output.wav");
     fs::write(&in_path, bytes).map_err(|e| Error::io(&in_path, e))?;
-    let out = Command::new("ffmpeg")
+    let out = Command::new(ffmpeg_bin())
         .args([
             "-y",
             "-hide_banner",
@@ -336,7 +440,7 @@ pub(crate) fn encode_audio_from_wav_native(
     }
     args.push(out_path.to_string_lossy().into_owned());
 
-    let out = Command::new("ffmpeg")
+    let out = Command::new(ffmpeg_bin())
         .args(&args)
         .output()
         .map_err(|e| Error::codec("audio", format!("ffmpeg spawn failed: {e}")))?;
@@ -361,9 +465,36 @@ pub fn process_video_file_native(
     target: Format,
     ops: &[Operation],
     quality: Option<u8>,
+    on_progress: Option<&mut dyn FnMut(VideoProgress)>,
+) -> Result<Vec<String>> {
+    process_video_file_native_with_config(
+        input_path,
+        output_path,
+        source,
+        target,
+        ops,
+        quality,
+        VideoExecConfig::default(),
+        on_progress,
+    )
+}
+
+/// Streams a video directly file-to-file (or from a network URL / stdin pipe) with explicit
+/// headless execution guardrails (`timeout_secs`, `threads`, and `atomic_write`).
+#[expect(clippy::too_many_arguments, reason = "full streaming pipeline entry point with exec config and callback")]
+pub fn process_video_file_native_with_config(
+    input_path: &Path,
+    output_path: &Path,
+    source: Format,
+    target: Format,
+    ops: &[Operation],
+    quality: Option<u8>,
+    config: VideoExecConfig,
     mut on_progress: Option<&mut dyn FnMut(VideoProgress)>,
 ) -> Result<Vec<String>> {
-    if let Some(parent) = output_path.parent()
+    let out_is_pipe = output_path.as_os_str() == "-";
+    if !out_is_pipe
+        && let Some(parent) = output_path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
@@ -371,20 +502,189 @@ pub fn process_video_file_native(
     let accel = probe_video_accel();
     let work_dir = make_temp_dir("video_stream")?;
     let meta = probe_file_meta(input_path, source);
+
+    let (staged_out, use_atomic) = if config.atomic_write && !out_is_pipe {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let ext = output_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_else(|| target.extension());
+        let stem = output_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("output");
+        let parent = output_path.parent().unwrap_or_else(|| Path::new("."));
+        let tmp = parent.join(format!(".{stem}.export2.tmp.{}.{seq}.{ext}", std::process::id()));
+        (tmp, true)
+    } else {
+        (output_path.to_path_buf(), false)
+    };
+
     let res = run_native_pipeline_to_file(
         accel,
         &work_dir,
         input_path,
-        output_path,
+        &staged_out,
         source,
         target,
         ops,
         quality,
         &meta,
+        config,
         &mut on_progress,
     );
     let _ = fs::remove_dir_all(&work_dir);
-    res
+
+    match res {
+        Ok(log) => {
+            if use_atomic {
+                fs::rename(&staged_out, output_path).map_err(|e| Error::io(output_path, e))?;
+            }
+            Ok(log)
+        }
+        Err(err) => {
+            if use_atomic {
+                let _ = fs::remove_file(&staged_out);
+            }
+            Err(err)
+        }
+    }
+}
+
+/// Zero-RAM metadata inspection for video files or network stream URLs using `ffprobe -of json`.
+#[must_use]
+pub fn inspect_video_file_native(path: &Path, format: Format) -> Option<AssetInspection> {
+    let out = Command::new(ffprobe_bin())
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames,pix_fmt:stream_tags=language",
+            "-of",
+            "json",
+            path.to_string_lossy().as_ref(),
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let root: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let fmt_obj = root.get("format");
+    let byte_size = fmt_obj
+        .and_then(|f| f.get("size"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| s.parse::<usize>().ok())
+        .or_else(|| fs::metadata(path).ok().map(|m| m.len() as usize))
+        .unwrap_or(0);
+    let duration_secs = fmt_obj
+        .and_then(|f| f.get("duration"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d > 0.0);
+    let bitrate_kbps = fmt_obj
+        .and_then(|f| f.get("bit_rate"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(|b| (b / 1000) as u32);
+
+    let mut width = None;
+    let mut height = None;
+    let mut video_codec = None;
+    let mut audio_codec = None;
+    let mut fps = None;
+    let mut frame_count = None;
+    let mut pixel_format = None;
+    let mut subtitle_tracks = Vec::new();
+
+    if let Some(streams) = root.get("streams").and_then(serde_json::Value::as_array) {
+        for st in streams {
+            let kind = st
+                .get("codec_type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let cname = st
+                .get("codec_name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            match kind {
+                "video" if video_codec.is_none() => {
+                    video_codec = cname;
+                    width = st
+                        .get("width")
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|v| v as u32);
+                    height = st
+                        .get("height")
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|v| v as u32);
+                    pixel_format = st
+                        .get("pix_fmt")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned);
+                    frame_count = st
+                        .get("nb_frames")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .filter(|n| *n > 0);
+                    if let Some(rfr) = st.get("r_frame_rate").and_then(serde_json::Value::as_str)
+                        && let Some((a, b)) = rfr.split_once('/')
+                        && let (Ok(n), Ok(d)) = (a.parse::<f64>(), b.parse::<f64>())
+                        && d > 0.0
+                        && n > 0.0
+                    {
+                        fps = Some(((n / d) * 100.0).round() / 100.0);
+                    }
+                }
+                "audio" if audio_codec.is_none() => {
+                    audio_codec = cname;
+                }
+                "subtitle" => {
+                    let lang = st
+                        .get("tags")
+                        .and_then(|t| t.get("language"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("und");
+                    let label = cname.unwrap_or_else(|| "sub".to_owned());
+                    subtitle_tracks.push(format!("{label}:{lang}"));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if frame_count.is_none()
+        && let (Some(d), Some(f)) = (duration_secs, fps)
+    {
+        frame_count = Some((d * f).round().max(1.0) as u64);
+    }
+
+    let mut info = AssetInspection::new(format, byte_size);
+    info.kind = MediaKind::Video;
+    info.width = width;
+    info.height = height;
+    if fps.is_some() || frame_count.is_some() || duration_secs.is_some() {
+        info.animation = Some(AnimationInfo {
+            fps,
+            frames: frame_count.map(|f| f as f64),
+            duration_secs,
+            clips: video_codec.clone().into_iter().collect(),
+        });
+    }
+    info.video = Some(VideoInfo {
+        container: format.to_string(),
+        video_codec,
+        audio_codec: audio_codec.clone(),
+        fps,
+        frame_count,
+        duration_secs,
+        bitrate_kbps,
+        has_audio: audio_codec.is_some(),
+        subtitle_tracks,
+        faststart: None,
+        pixel_format,
+    });
+    Some(info)
 }
 
 /// Hardware-accelerated native video transcoding for in-memory buffers (`process_bytes`).
@@ -410,7 +710,17 @@ pub(crate) fn process_native(
     };
     let mut no_cb: Option<&mut dyn FnMut(VideoProgress)> = None;
     let log_res = run_native_pipeline_to_file(
-        accel, &dir, &in_path, &out_path, source, target, ops, quality, &meta, &mut no_cb,
+        accel,
+        &dir,
+        &in_path,
+        &out_path,
+        source,
+        target,
+        ops,
+        quality,
+        &meta,
+        VideoExecConfig::default(),
+        &mut no_cb,
     );
     let result = match log_res {
         Ok(log) => {
@@ -702,7 +1012,7 @@ pub fn measure_video_quality(reference: &Path, distorted: &Path) -> Result<Video
         return Err(Error::codec("video", "quality metrics require ffmpeg on host"));
     }
     // Single-pass SSIM + PSNR via split filtergraph
-    let out = Command::new("ffmpeg")
+    let out = Command::new(ffmpeg_bin())
         .args([
             "-hide_banner",
             "-i",
@@ -739,7 +1049,7 @@ pub fn measure_video_quality(reference: &Path, distorted: &Path) -> Result<Video
         .and_then(|v| v.parse::<f64>().ok());
 
     // Optional VMAF probe if libvmaf is compiled into host FFmpeg
-    let vmaf = Command::new("ffmpeg")
+    let vmaf = Command::new(ffmpeg_bin())
         .args([
             "-hide_banner",
             "-i",
@@ -771,6 +1081,407 @@ pub fn measure_video_quality(reference: &Path, distorted: &Path) -> Result<Video
     })
 }
 
+/// Detects scene changes, extracts keyframe stills (`scene_001.jpg`, ...), and renders a sharp
+/// non-black `hero_thumbnail.jpg` into `output_dir`.
+pub fn detect_video_scenes(
+    input_path: &Path,
+    output_dir: &Path,
+    threshold: f32,
+    max_frames: usize,
+) -> Result<SceneDetectReport> {
+    if !probe_video_accel().ffmpeg_available {
+        return Err(Error::codec("video", "scene detection requires ffmpeg on host"));
+    }
+    fs::create_dir_all(output_dir).map_err(|e| Error::io(output_dir, e))?;
+    let thr = threshold.clamp(0.05, 0.95);
+    let max_n = max_frames.clamp(1, 200);
+    let out_pat = output_dir.join("scene_%03d.jpg");
+    let vf = format!("select='gt(scene,{thr:.3})',showinfo");
+    let out = Command::new(ffmpeg_bin())
+        .args([
+            "-y",
+            "-hide_banner",
+            "-i",
+            input_path.to_string_lossy().as_ref(),
+            "-vf",
+            &vf,
+            "-vsync",
+            "vfr",
+            "-frames:v",
+            &max_n.to_string(),
+            "-q:v",
+            "3",
+            out_pat.to_string_lossy().as_ref(),
+        ])
+        .output()
+        .map_err(|e| Error::codec("video", format!("ffmpeg scene detect failed: {e}")))?;
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut timestamps_secs = Vec::new();
+    for line in stderr.lines() {
+        if let Some(rest) = line.split("pts_time:").nth(1)
+            && let Some(tok) = rest.split_whitespace().next()
+            && let Ok(ts) = tok.parse::<f64>()
+            && ts.is_finite()
+        {
+            timestamps_secs.push(ts);
+        }
+    }
+
+    let mut scene_frames: Vec<PathBuf> = fs::read_dir(output_dir)
+        .map_err(|e| Error::io(output_dir, e))?
+        .filter_map(std::result::Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("scene_"))
+                && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg"))
+        })
+        .collect();
+    scene_frames.sort();
+
+    let hero_path = output_dir.join("hero_thumbnail.jpg");
+    let hero_ok = run_ffmpeg(&[
+        "-y".to_owned(),
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-i".to_owned(),
+        input_path.to_string_lossy().into_owned(),
+        "-vf".to_owned(),
+        "thumbnail=24".to_owned(),
+        "-frames:v".to_owned(),
+        "1".to_owned(),
+        "-q:v".to_owned(),
+        "2".to_owned(),
+        hero_path.to_string_lossy().into_owned(),
+    ])
+    .is_ok();
+
+    Ok(SceneDetectReport {
+        scene_frames,
+        timestamps_secs,
+        hero_thumbnail: hero_ok.then_some(hero_path),
+    })
+}
+
+/// Generates a tiled JPEG sprite sheet (`sprites.jpg`) and player-ready `WebVTT` hover-scrub file
+/// (`thumbs.vtt`) with `#xywh=x,y,w,h` coordinates for web video players.
+pub fn export_video_sprites_vtt(
+    input_path: &Path,
+    output_dir: &Path,
+    interval_secs: f32,
+    columns: u32,
+    thumb_width: u32,
+) -> Result<SpriteVttReport> {
+    if !probe_video_accel().ffmpeg_available {
+        return Err(Error::codec("video", "sprite VTT export requires ffmpeg on host"));
+    }
+    fs::create_dir_all(output_dir).map_err(|e| Error::io(output_dir, e))?;
+    let step = f64::from(interval_secs.clamp(0.2, 60.0));
+    let cols = columns.clamp(1, 20);
+    let tw = (thumb_width.clamp(64, 640)) & !1;
+    let meta = probe_file_meta(input_path, Format::Mp4);
+    let dur = meta.duration_secs.unwrap_or(10.0).max(step);
+    let est_cues = ((dur / step).ceil() as u32).clamp(1, cols * 40);
+    let rows = est_cues.div_ceil(cols).max(1);
+
+    let src_info = inspect_video_file_native(input_path, Format::Mp4);
+    let (src_w, src_h) = src_info
+        .as_ref()
+        .and_then(|i| Some((i.width?, i.height?)))
+        .unwrap_or((16, 9));
+    let th = (((f64::from(tw) * f64::from(src_h)) / f64::from(src_w.max(1))).round() as u32)
+        .max(2)
+        & !1;
+
+    let sprite_path = output_dir.join("sprites.jpg");
+    let vf = format!("fps=1/{step:.3},scale={tw}:{th},tile={cols}x{rows}");
+    run_ffmpeg(&[
+        "-y".to_owned(),
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-i".to_owned(),
+        input_path.to_string_lossy().into_owned(),
+        "-vf".to_owned(),
+        vf,
+        "-frames:v".to_owned(),
+        "1".to_owned(),
+        "-q:v".to_owned(),
+        "4".to_owned(),
+        sprite_path.to_string_lossy().into_owned(),
+    ])?;
+
+    let mut vtt = String::from("WEBVTT\n\n");
+    for idx in 0..est_cues {
+        let t0 = f64::from(idx) * step;
+        let t1 = (t0 + step).min(dur.max(t0 + 0.1));
+        let col = idx % cols;
+        let row = idx / cols;
+        let x = col * tw;
+        let y = row * th;
+        let _ = writeln!(
+            vtt,
+            "{} --> {}\nsprites.jpg#xywh={x},{y},{tw},{th}\n",
+            fmt_vtt_ts(t0),
+            fmt_vtt_ts(t1)
+        );
+    }
+    let vtt_path = output_dir.join("thumbs.vtt");
+    fs::write(&vtt_path, vtt.as_bytes()).map_err(|e| Error::io(&vtt_path, e))?;
+
+    Ok(SpriteVttReport {
+        sprite_image: sprite_path,
+        vtt_file: vtt_path,
+        cue_count: est_cues as usize,
+        columns: cols,
+        rows,
+    })
+}
+
+/// Packages a video into modern single-package **CMAF fMP4** (`.m4s` + `init`) serving both
+/// MPEG-DASH (`manifest.mpd`) and CMAF HLS (`master.m3u8`) simultaneously.
+pub fn export_cmaf_dash_hls(
+    input_path: &Path,
+    output_dir: &Path,
+    segment_secs: u32,
+) -> Result<CmafPackageReport> {
+    if !probe_video_accel().ffmpeg_available {
+        return Err(Error::codec("cmaf", "CMAF DASH/HLS packaging requires ffmpeg on host"));
+    }
+    fs::create_dir_all(output_dir).map_err(|e| Error::io(output_dir, e))?;
+    let seg = segment_secs.clamp(1, 15);
+    let mpd_path = output_dir.join("manifest.mpd");
+    let accel = probe_video_accel();
+    let (vcodec, _) = pick_video_encoder(accel, Format::Mp4, VideoCodec::H264, true);
+
+    let build_cmaf_args = |enc: &str| {
+        vec![
+            "-y".to_owned(),
+            "-hide_banner".to_owned(),
+            "-loglevel".to_owned(),
+            "error".to_owned(),
+            "-i".to_owned(),
+            input_path.to_string_lossy().into_owned(),
+            "-vf".to_owned(),
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2".to_owned(),
+            "-c:v".to_owned(),
+            enc.to_owned(),
+            "-b:v".to_owned(),
+            "3000k".to_owned(),
+            "-pix_fmt".to_owned(),
+            "yuv420p".to_owned(),
+            "-c:a".to_owned(),
+            "aac".to_owned(),
+            "-b:a".to_owned(),
+            "128k".to_owned(),
+            "-f".to_owned(),
+            "dash".to_owned(),
+            "-seg_duration".to_owned(),
+            seg.to_string(),
+            "-use_template".to_owned(),
+            "1".to_owned(),
+            "-use_timeline".to_owned(),
+            "1".to_owned(),
+            "-hls_playlist".to_owned(),
+            "1".to_owned(),
+            "-hls_master_name".to_owned(),
+            "master.m3u8".to_owned(),
+            mpd_path.to_string_lossy().into_owned(),
+        ]
+    };
+    let mut res = run_ffmpeg(&build_cmaf_args(&vcodec));
+    if res.is_err() && vcodec != "libx264" {
+        res = run_ffmpeg(&build_cmaf_args("libx264"));
+    }
+    res?;
+
+    let seg_count = fs::read_dir(output_dir).map_or(0, |rd| {
+        rd.filter_map(std::result::Result::ok)
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .is_some_and(|x| x == "m4s" || x == "mp4")
+            })
+            .count()
+    });
+    let hls_master = output_dir.join("master.m3u8");
+    Ok(CmafPackageReport {
+        dash_manifest: mpd_path,
+        hls_playlist: hls_master.exists().then_some(hls_master),
+        segment_count: seg_count,
+    })
+}
+
+/// Parallel GOP-chunked transcoding: losslessly splits `input_path` at keyframe boundaries into
+/// `chunk_secs` pieces, encodes all chunks concurrently across up to `max_jobs` worker threads,
+/// and concatenates them losslessly back into `output_path`.
+pub fn transcode_video_chunked(
+    input_path: &Path,
+    output_path: &Path,
+    chunk_secs: u32,
+    max_jobs: usize,
+    ops: &[Operation],
+    quality: Option<u8>,
+) -> Result<ChunkedEncodeReport> {
+    if !probe_video_accel().ffmpeg_available {
+        return Err(Error::codec("video", "chunked parallel encoding requires ffmpeg on host"));
+    }
+    let work_dir = make_temp_dir("chunked")?;
+    let split_dir = work_dir.join("in_chunks");
+    let enc_dir = work_dir.join("out_chunks");
+    fs::create_dir_all(&enc_dir).map_err(|e| Error::io(&enc_dir, e))?;
+
+    let chunks = split_video_segments(input_path, &split_dir, chunk_secs)?;
+    if chunks.is_empty() {
+        let _ = fs::remove_dir_all(&work_dir);
+        return Err(Error::codec("video", "split produced zero chunks"));
+    }
+
+    let workers = max_jobs.clamp(1, chunks.len().max(1));
+    let target = output_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(|e| e.parse::<Format>().ok())
+        .unwrap_or(Format::Mp4);
+    let out_ext = target.extension();
+
+    let encode_all = || -> Result<Vec<PathBuf>> {
+        let results: Vec<Result<PathBuf>> = chunks
+            .par_iter()
+            .enumerate()
+            .map(|(idx, chunk_in)| {
+                let chunk_out = enc_dir.join(format!("enc_{idx:04}.{out_ext}"));
+                process_video_file_native_with_config(
+                    chunk_in,
+                    &chunk_out,
+                    Format::Mp4,
+                    target,
+                    ops,
+                    quality,
+                    VideoExecConfig {
+                        timeout_secs: None,
+                        threads: Some(2),
+                        atomic_write: false,
+                    },
+                    None,
+                )?;
+                Ok(chunk_out)
+            })
+            .collect();
+        let mut outs = Vec::with_capacity(results.len());
+        for r in results {
+            outs.push(r?);
+        }
+        Ok(outs)
+    };
+
+    let encoded_chunks = if let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(workers).build() {
+        pool.install(encode_all)
+    } else {
+        encode_all()
+    };
+
+    let final_res = match encoded_chunks {
+        Ok(outs) => {
+            if outs.len() == 1 {
+                if let Some(parent) = output_path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+                }
+                fs::copy(&outs[0], output_path).map_err(|e| Error::io(output_path, e))?;
+                Ok(ChunkedEncodeReport {
+                    output: output_path.to_path_buf(),
+                    chunk_count: 1,
+                    workers,
+                })
+            } else {
+                concat_videos(&outs, output_path, None, 0.0)?;
+                Ok(ChunkedEncodeReport {
+                    output: output_path.to_path_buf(),
+                    chunk_count: outs.len(),
+                    workers,
+                })
+            }
+        }
+        Err(e) => Err(e),
+    };
+    let _ = fs::remove_dir_all(&work_dir);
+    final_res
+}
+
+/// Headless live stream ingest (`rtmp://`, `rtsp://`, `srt://`, `https://...m3u8`) into a file
+/// or rolling segmented archive.
+pub fn capture_live_stream(
+    stream_url: &str,
+    output_path: &Path,
+    duration_secs: Option<u64>,
+    segment_secs: Option<u32>,
+    timeout_secs: Option<u64>,
+) -> Result<Vec<String>> {
+    if !probe_video_accel().ffmpeg_available {
+        return Err(Error::codec("live", "live stream capture requires ffmpeg on host"));
+    }
+    let mut args = vec![
+        "-y".to_owned(),
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-i".to_owned(),
+        stream_url.to_owned(),
+    ];
+    if let Some(d) = duration_secs {
+        args.extend(["-t".into(), d.to_string()]);
+    }
+    if let Some(seg) = segment_secs {
+        fs::create_dir_all(output_path).map_err(|e| Error::io(output_path, e))?;
+        let pat = output_path.join("live_%04d.ts");
+        args.extend([
+            "-c".into(),
+            "copy".into(),
+            "-f".into(),
+            "segment".into(),
+            "-segment_time".into(),
+            seg.clamp(1, 3600).to_string(),
+            "-reset_timestamps".into(),
+            "1".into(),
+            pat.to_string_lossy().into_owned(),
+        ]);
+    } else {
+        if let Some(parent) = output_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+        }
+        args.extend([
+            "-c".into(),
+            "copy".into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            output_path.to_string_lossy().into_owned(),
+        ]);
+    }
+    let cfg = VideoExecConfig {
+        timeout_secs,
+        threads: None,
+        atomic_write: false,
+    };
+    run_ffmpeg_timed(&args, cfg)?;
+    Ok(vec![format!("captured live stream `{stream_url}` -> {}", output_path.display())])
+}
+
+fn fmt_vtt_ts(secs: f64) -> String {
+    let total_ms = (secs.max(0.0) * 1000.0).round() as u64;
+    let h = total_ms / 3_600_000;
+    let m = (total_ms / 60_000) % 60;
+    let s = (total_ms / 1000) % 60;
+    let ms = total_ms % 1000;
+    format!("{h:02}:{m:02}:{s:02}.{ms:03}")
+}
+
 struct ProbedVideoMeta {
     duration_secs: Option<f64>,
     fps: Option<f64>,
@@ -779,7 +1490,7 @@ struct ProbedVideoMeta {
 
 fn probe_file_meta(path: &Path, source: Format) -> ProbedVideoMeta {
     // Fast ffprobe check first (zero full-file read, works on 50GB 4K files in <10ms)
-    if let Ok(out) = Command::new("ffprobe")
+    if let Ok(out) = Command::new(ffprobe_bin())
         .args([
             "-v",
             "error",
@@ -881,6 +1592,7 @@ fn run_native_pipeline_to_file(
     ops: &[Operation],
     quality: Option<u8>,
     meta: &ProbedVideoMeta,
+    config: VideoExecConfig,
     on_progress: &mut Option<&mut dyn FnMut(VideoProgress)>,
 ) -> Result<Vec<String>> {
     let mut log = Vec::new();
@@ -1231,6 +1943,33 @@ fn run_native_pipeline_to_file(
                 ));
                 log.push(format!("overlay `{overlay_path}` ({anchor:?})"));
             }
+            Operation::VideoLoudnorm {
+                target_lufs,
+                true_peak_db,
+                lra,
+            } => {
+                let filt = measure_loudnorm_filter(in_path, *target_lufs, *true_peak_db, *lra);
+                afilters.push(filt);
+                log.push(format!(
+                    "EBU R128 2-pass loudnorm ({target_lufs:.1} LUFS, TP {true_peak_db:.1} dB)"
+                ));
+            }
+            Operation::VideoTrimSilence {
+                noise_db,
+                min_silence_secs,
+            } => {
+                if let Some((v_sel, a_sel, kept)) =
+                    build_silence_trim_filters(in_path, meta.duration_secs, *noise_db, *min_silence_secs)
+                {
+                    vfilters.push(v_sel);
+                    afilters.push(a_sel);
+                    log.push(format!(
+                        "trim silence (< {noise_db:.0} dB, >= {min_silence_secs:.2}s): kept {kept} segment(s)"
+                    ));
+                } else {
+                    log.push("silence detection found no dead-air spans to trim".into());
+                }
+            }
             Operation::StripMetadata => {
                 strip_meta = true;
                 log.push("strip container metadata".into());
@@ -1374,7 +2113,7 @@ fn run_native_pipeline_to_file(
             _ => {}
         }
         args.push(out_path.to_string_lossy().into_owned());
-        run_ffmpeg_with_progress(&args, meta.duration_secs, "extract-audio", on_progress)?;
+        run_ffmpeg_with_progress_cfg(&args, meta.duration_secs, "extract-audio", config, on_progress)?;
         log.push(format!("extract audio track -> {target}"));
         return Ok(log);
     }
@@ -1430,7 +2169,7 @@ fn run_native_pipeline_to_file(
         );
         args.extend(["-vf".into(), graph, "-loop".into(), "0".into()]);
         args.push(out_path.to_string_lossy().into_owned());
-        run_ffmpeg_with_progress(&args, meta.duration_secs, "gif", on_progress)?;
+        run_ffmpeg_with_progress_cfg(&args, meta.duration_secs, "gif", config, on_progress)?;
         if !gif_hq {
             log.push("encode 2-pass palettegen GIF".into());
         }
@@ -1523,7 +2262,7 @@ fn run_native_pipeline_to_file(
             args.extend(["-movflags".into(), "+faststart".into()]);
         }
         args.push(out_path.to_string_lossy().into_owned());
-        if run_ffmpeg_with_progress(&args, meta.duration_secs, "remux", on_progress).is_ok() {
+        if run_ffmpeg_with_progress_cfg(&args, meta.duration_secs, "remux", config, on_progress).is_ok() {
             log.push(format!("zero-copy stream remux {source} -> {target} (-c copy)"));
             return Ok(log);
         }
@@ -1579,7 +2318,7 @@ fn run_native_pipeline_to_file(
             &state,
             Some((1, &passlog)),
         );
-        run_ffmpeg_with_progress(&pass1_args, meta.duration_secs, "pass1", on_progress)?;
+        run_ffmpeg_with_progress_cfg(&pass1_args, meta.duration_secs, "pass1", config, on_progress)?;
         let pass2_args = build_transcode_args(
             in_path,
             out_path,
@@ -1601,7 +2340,7 @@ fn run_native_pipeline_to_file(
             &state,
             Some((2, &passlog)),
         );
-        run_ffmpeg_with_progress(&pass2_args, meta.duration_secs, "pass2", on_progress)?;
+        run_ffmpeg_with_progress_cfg(&pass2_args, meta.duration_secs, "pass2", config, on_progress)?;
         log.push(format!("2-pass ABR transcode {source} -> {target} ({vcodec})"));
         return Ok(log);
     }
@@ -1628,7 +2367,7 @@ fn run_native_pipeline_to_file(
         None,
     );
 
-    if run_ffmpeg_with_progress(&attempt_args, meta.duration_secs, "transcode", on_progress).is_err()
+    if run_ffmpeg_with_progress_cfg(&attempt_args, meta.duration_secs, "transcode", config, on_progress).is_err()
     {
         // Clean software fallback (also drops zscale/hwaccel if host FFmpeg lacks them)
         let (sw_codec, _) = pick_video_encoder(accel, target, req_codec, false);
@@ -1658,7 +2397,7 @@ fn run_native_pipeline_to_file(
             &state,
             None,
         );
-        run_ffmpeg_with_progress(&sw_args, meta.duration_secs, "transcode", on_progress)?;
+        run_ffmpeg_with_progress_cfg(&sw_args, meta.duration_secs, "transcode", config, on_progress)?;
         log.push(format!("transcode {source} -> {target} ({sw_codec} software)"));
     } else {
         let tag = if is_hw { accel.backend.as_str() } else { "software" };
@@ -2123,7 +2862,7 @@ fn build_atempo_chain(mut factor: f64) -> Vec<String> {
 }
 
 fn probe_cropdetect(in_path: &Path) -> Option<String> {
-    let out = Command::new("ffmpeg")
+    let out = Command::new(ffmpeg_bin())
         .args([
             "-hide_banner",
             "-t",
@@ -2146,40 +2885,228 @@ fn probe_cropdetect(in_path: &Path) -> Option<String> {
         .map(|expr| format!("crop={}", expr.split_whitespace().next().unwrap_or_default()))
 }
 
-fn run_ffmpeg(args: &[String]) -> Result<()> {
-    let out = Command::new("ffmpeg")
-        .args(args)
+/// Runs EBU R128 pass-1 loudness measurement and returns a linear pass-2 `loudnorm` filter
+/// expression (falling back cleanly to single-pass `loudnorm` on short/silent streams).
+fn measure_loudnorm_filter(in_path: &Path, i: f32, tp: f32, lra: f32) -> String {
+    let base = format!("loudnorm=I={i:.1}:TP={tp:.1}:LRA={lra:.1}");
+    let pass1_af = format!("{base}:print_format=json");
+    let Ok(out) = Command::new(ffmpeg_bin())
+        .args([
+            "-hide_banner",
+            "-i",
+            in_path.to_string_lossy().as_ref(),
+            "-vn",
+            "-af",
+            &pass1_af,
+            "-f",
+            "null",
+            "-",
+        ])
         .output()
-        .map_err(|e| Error::codec("video", format!("ffmpeg spawn failed: {e}")))?;
-    if out.status.success() {
-        Ok(())
+    else {
+        return base;
+    };
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let Some(start) = stderr.rfind('{') else {
+        return base;
+    };
+    let Some(end) = stderr[start..].find('}') else {
+        return base;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&stderr[start..=start + end]) else {
+        return base;
+    };
+    let get_f = |k: &str| {
+        val.get(k)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+    };
+    if let (Some(mi), Some(mtp), Some(mlra), Some(mth), Some(off)) = (
+        get_f("input_i"),
+        get_f("input_tp"),
+        get_f("input_lra"),
+        get_f("input_thresh"),
+        get_f("target_offset"),
+    ) {
+        format!(
+            "{base}:measured_I={mi:.2}:measured_TP={mtp:.2}:measured_LRA={mlra:.2}:measured_thresh={mth:.2}:offset={off:.2}:linear=true"
+        )
     } else {
-        Err(Error::codec(
-            "video",
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ))
+        base
     }
 }
 
-fn run_ffmpeg_with_progress(
+/// Runs `silencedetect` and builds synchronized `select` / `aselect` jump-cut filter expressions
+/// for all non-silent speech/action intervals.
+fn build_silence_trim_filters(
+    in_path: &Path,
+    total_dur: Option<f64>,
+    noise_db: f32,
+    min_silence: f32,
+) -> Option<(String, String, usize)> {
+    let af = format!("silencedetect=noise={noise_db:.1}dB:d={min_silence:.2}");
+    let out = Command::new(ffmpeg_bin())
+        .args([
+            "-hide_banner",
+            "-i",
+            in_path.to_string_lossy().as_ref(),
+            "-vn",
+            "-af",
+            &af,
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .ok()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut silences: Vec<(f64, f64)> = Vec::new();
+    let mut cur_start: Option<f64> = None;
+    for line in stderr.lines() {
+        if let Some(rest) = line.split("silence_start:").nth(1)
+            && let Some(tok) = rest.split_whitespace().next()
+            && let Ok(t) = tok.parse::<f64>()
+        {
+            cur_start = Some(t);
+        } else if let Some(rest) = line.split("silence_end:").nth(1)
+            && let Some(tok) = rest.split_whitespace().next()
+            && let Ok(t_end) = tok.parse::<f64>()
+        {
+            let s = cur_start.take().unwrap_or(0.0);
+            if t_end > s {
+                silences.push((s, t_end));
+            }
+        }
+    }
+    if silences.is_empty() {
+        return None;
+    }
+    let dur = total_dur.unwrap_or_else(|| silences.last().map_or(10.0, |&(_, e)| e + 1.0));
+    let mut keep: Vec<(f64, f64)> = Vec::new();
+    let mut cursor = 0.0f64;
+    for (s, e) in silences {
+        if s > cursor + 0.05 {
+            keep.push((cursor, s));
+        }
+        cursor = cursor.max(e);
+    }
+    if dur > cursor + 0.05 {
+        keep.push((cursor, dur));
+    }
+    if keep.is_empty() {
+        return None;
+    }
+    let expr: Vec<String> = keep
+        .iter()
+        .map(|(a, b)| format!("between(t,{a:.3},{b:.3})"))
+        .collect();
+    let joined = expr.join("+");
+    Some((
+        format!("select='{joined}',setpts=N/FRAME_RATE/TB"),
+        format!("aselect='{joined}',asetpts=N/SR/TB"),
+        keep.len(),
+    ))
+}
+
+fn inject_threads_arg(args: &[String], threads: Option<u32>) -> Vec<String> {
+    let Some(t) = threads.filter(|n| *n > 0) else {
+        return args.to_vec();
+    };
+    let mut out = Vec::with_capacity(args.len() + 2);
+    if args.len() > 1 {
+        out.extend_from_slice(&args[..args.len() - 1]);
+        out.push("-threads".to_owned());
+        out.push(t.to_string());
+        out.push(args[args.len() - 1].clone());
+    } else {
+        out.extend_from_slice(args);
+    }
+    out
+}
+
+fn run_ffmpeg(args: &[String]) -> Result<()> {
+    run_ffmpeg_timed(args, VideoExecConfig::default())
+}
+
+fn run_ffmpeg_timed(args: &[String], config: VideoExecConfig) -> Result<()> {
+    let final_args = inject_threads_arg(args, config.threads);
+    let Some(secs) = config.timeout_secs else {
+        let out = Command::new(ffmpeg_bin())
+            .args(&final_args)
+            .output()
+            .map_err(|e| Error::codec("video", format!("ffmpeg spawn failed: {e}")))?;
+        return if out.status.success() {
+            Ok(())
+        } else {
+            Err(Error::codec(
+                "video",
+                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            ))
+        };
+    };
+
+    let mut child = Command::new(ffmpeg_bin())
+        .args(&final_args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Error::codec("video", format!("ffmpeg spawn failed: {e}")))?;
+    let deadline = Instant::now() + Duration::from_secs(secs.max(1));
+    loop {
+        if let Some(_status) = child
+            .try_wait()
+            .map_err(|e| Error::codec("video", format!("ffmpeg wait failed: {e}")))?
+        {
+            let out = child
+                .wait_with_output()
+                .map_err(|e| Error::codec("video", format!("ffmpeg wait failed: {e}")))?;
+            return if out.status.success() {
+                Ok(())
+            } else {
+                Err(Error::codec(
+                    "video",
+                    String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+                ))
+            };
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::codec(
+                "video",
+                format!("ffmpeg timed out after {secs}s (process killed)"),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn run_ffmpeg_with_progress_cfg(
     args: &[String],
     total_dur_secs: Option<f64>,
     stage: &str,
+    config: VideoExecConfig,
     on_progress: &mut Option<&mut dyn FnMut(VideoProgress)>,
 ) -> Result<()> {
     let Some(cb) = on_progress.as_mut() else {
-        return run_ffmpeg(args);
+        return run_ffmpeg_timed(args, config);
     };
-    let mut full_args = Vec::with_capacity(args.len() + 3);
+    let threaded = inject_threads_arg(args, config.threads);
+    let mut full_args = Vec::with_capacity(threaded.len() + 3);
     full_args.extend(["-progress".to_owned(), "pipe:1".to_owned(), "-nostats".to_owned()]);
-    full_args.extend_from_slice(args);
+    full_args.extend(threaded);
 
-    let mut child = Command::new("ffmpeg")
+    let mut child = Command::new(ffmpeg_bin())
         .args(&full_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| Error::codec("video", format!("ffmpeg spawn failed: {e}")))?;
+
+    let deadline = config
+        .timeout_secs
+        .map(|s| Instant::now() + Duration::from_secs(s.max(1)));
 
     let mut out_time_secs = 0.0f64;
     let mut fps = 0.0f32;
@@ -2188,6 +3115,19 @@ fn run_ffmpeg_with_progress(
     if let Some(stdout) = child.stdout.take() {
         let reader = BufReader::new(stdout);
         for line in reader.lines().map_while(std::result::Result::ok) {
+            if let Some(dl) = deadline
+                && Instant::now() >= dl
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Error::codec(
+                    "video",
+                    format!(
+                        "ffmpeg timed out after {}s (process killed)",
+                        config.timeout_secs.unwrap_or(0)
+                    ),
+                ));
+            }
             if let Some(v) = line.strip_prefix("out_time_us=") {
                 if let Ok(us) = v.trim().parse::<i64>()
                     && us >= 0

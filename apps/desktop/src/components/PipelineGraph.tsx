@@ -152,6 +152,10 @@ function summarizeOp(op: Operation): string {
       return op.mix_original > 0 ? `mix ${op.audio_path}` : `swap ${op.audio_path}`;
     case "video-overlay":
       return `${op.overlay_path} @ ${op.anchor}`;
+    case "video-loudnorm":
+      return `${op.target_lufs} LUFS`;
+    case "video-trim-silence":
+      return `< ${op.noise_db} dB (${op.min_silence_secs}s)`;
     case "sub-shift":
       return `${op.offset_ms >= 0 ? "+" : ""}${op.offset_ms} ms`;
     case "sub-speed":

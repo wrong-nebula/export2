@@ -19,6 +19,7 @@ use export2_core::{
 
 mod mcp;
 mod scaffold;
+mod serve;
 mod video;
 
 #[derive(Debug, Parser)]
@@ -64,6 +65,21 @@ enum Command {
         /// Override recipe template variables (`--var key=val`). Repeatable.
         #[arg(long = "var")]
         vars: Vec<String>,
+        /// Maximum concurrent batch workers (`--jobs N`, prevents OOM / GPU session exhaustion).
+        #[arg(short = 'j', long)]
+        jobs: Option<usize>,
+        /// Skip files whose output already exists on disk (resumable batch runs).
+        #[arg(long)]
+        skip_existing: bool,
+        /// Write outputs to sibling temp files and atomically rename into place.
+        #[arg(long)]
+        atomic: bool,
+        /// Per-transcode wall-clock timeout in seconds for native video jobs.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Cap `FFmpeg` CPU threads per worker (`-threads N`).
+        #[arg(long)]
+        video_threads: Option<u32>,
         /// Emit report as JSON.
         #[arg(long)]
         json: bool,
@@ -125,6 +141,29 @@ enum Command {
 
     /// Start the Export² Model Context Protocol (MCP) server over stdio for AI agents.
     Mcp,
+
+    /// Diagnose host video accelerators, `FFmpeg`/`ffprobe` paths, CPU threads, and Apple ML availability.
+    Doctor {
+        /// Emit diagnostics as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Start the headless HTTP/1.1 media job server (`GET /health`, `POST /jobs`, `GET /jobs/:id`, webhooks).
+    Serve {
+        /// Bind address (default `127.0.0.1`; use `0.0.0.0` in Docker).
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// Listening port (default `8080`).
+        #[arg(short, long, default_value_t = 8080)]
+        port: u16,
+        /// Bounded concurrent media worker count (default `2`).
+        #[arg(short, long, default_value_t = 2)]
+        workers: usize,
+        /// Default output directory for jobs without an explicit `output` path.
+        #[arg(short, long, default_value = "./export2-jobs")]
+        output_dir: PathBuf,
+    },
 
     /// Perceptual & structural diff between two assets with optional PNG heatmap.
     Diff {
@@ -710,8 +749,28 @@ fn main() -> Result<()> {
             dry_run,
             allow_exec,
             vars,
+            jobs,
+            skip_existing,
+            atomic,
+            timeout,
+            video_threads,
             json,
-        } => cmd_run(&recipe, &input, &output, dry_run, allow_exec, &vars, json),
+        } => cmd_run(
+            &recipe,
+            &input,
+            &output,
+            dry_run,
+            ProcessOptions {
+                allow_exec,
+                max_jobs: jobs,
+                skip_existing,
+                atomic_write: atomic,
+                timeout_secs: timeout,
+                video_threads,
+            },
+            &vars,
+            json,
+        ),
         Command::Check {
             input,
             max_bytes,
@@ -743,6 +802,13 @@ fn main() -> Result<()> {
         Command::WatchAll { config } => cmd_watch_all(&config),
         Command::Init { path } => cmd_init(&path),
         Command::Mcp => mcp::run_stdio(),
+        Command::Doctor { json } => video::run_doctor(json),
+        Command::Serve {
+            host,
+            port,
+            workers,
+            output_dir,
+        } => serve::run_serve(&host, port, workers, output_dir),
         Command::Diff {
             before,
             after,
@@ -1584,7 +1650,7 @@ fn cmd_run(
     input: &Path,
     output: &Path,
     dry_run: bool,
-    allow_exec: bool,
+    options: ProcessOptions,
     raw_vars: &[String],
     as_json: bool,
 ) -> Result<()> {
@@ -1609,8 +1675,7 @@ fn cmd_run(
     } else {
         ExecutionMode::Apply
     };
-    let report =
-        run_recipe_with_options(&loaded, input, output, mode, ProcessOptions { allow_exec })?;
+    let report = run_recipe_with_options(&loaded, input, output, mode, options)?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());

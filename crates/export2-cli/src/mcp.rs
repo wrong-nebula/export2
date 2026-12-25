@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use export2_core::{
-    AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, Recipe, Rgba, Rule,
-    check_path, contact_sheet, diff_files, inspect_file, pack_atlas, process_file, run_recipe,
+    AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
+    Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
+    export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
+    measure_video_quality, pack_atlas, probe_video_accel, process_file_with_options_and_progress,
+    run_recipe, split_video_segments, transcode_video_chunked,
 };
 use serde_json::{Value, json};
 
@@ -159,6 +162,14 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "pack_atlas" => tool_pack_atlas(args),
         "contact_sheet" => tool_contact_sheet(args),
         "list_formats" => Ok(tool_list_formats()),
+        "video_accel_probe" => Ok(tool_video_accel_probe()),
+        "video_concat" => tool_video_concat(args),
+        "video_hls" => tool_video_hls(args),
+        "video_split" => tool_video_split(args),
+        "video_diff" => tool_video_diff(args),
+        "video_scenes" => tool_video_scenes(args),
+        "video_sprites_vtt" => tool_video_sprites_vtt(args),
+        "video_chunked_transcode" => tool_video_chunked_transcode(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -183,9 +194,28 @@ fn tool_convert_file(args: &Value) -> Result<Value, String> {
         .and_then(Value::as_u64)
         .map(|q| q.clamp(1, 100) as u8);
     let ops = parse_ops(args.get("ops"))?;
+    let options = ProcessOptions {
+        allow_exec: false,
+        max_jobs: None,
+        skip_existing: false,
+        atomic_write: args.get("atomic_write").and_then(Value::as_bool).unwrap_or(true),
+        timeout_secs: args.get("timeout_secs").and_then(Value::as_u64),
+        video_threads: args
+            .get("threads")
+            .and_then(Value::as_u64)
+            .map(|t| t.clamp(1, 64) as u32),
+    };
 
-    let processed = process_file(&input, &output, &ops, target_format, quality)
-        .map_err(|e| e.to_string())?;
+    let processed = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target_format,
+        quality,
+        options,
+        None,
+    )
+    .map_err(|e| e.to_string())?;
 
     Ok(json!({
         "input": input.display().to_string(),
@@ -363,6 +393,116 @@ fn require_path_list(args: &Value, key: &str) -> Result<Vec<PathBuf>, String> {
         out.push(PathBuf::from(s));
     }
     Ok(out)
+}
+
+fn tool_video_accel_probe() -> Value {
+    let accel = probe_video_accel();
+    serde_json::to_value(accel).unwrap_or_else(|_| json!({ "ffmpegAvailable": false }))
+}
+
+fn tool_video_concat(args: &Value) -> Result<Value, String> {
+    let inputs: Vec<PathBuf> = args
+        .get("inputs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "missing `inputs` array".to_owned())?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(PathBuf::from)
+        .collect();
+    let output = PathBuf::from(require_str(args, "output")?);
+    let transition = args.get("transition").and_then(Value::as_str);
+    let duration = args
+        .get("duration")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.5) as f32;
+    let log = concat_videos(&inputs, &output, transition, duration).map_err(|e| e.to_string())?;
+    Ok(json!({ "output": output.display().to_string(), "clips": inputs.len(), "log": log }))
+}
+
+fn tool_video_hls(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output_dir = PathBuf::from(require_str(args, "output_dir")?);
+    let seg_secs = args
+        .get("segment_secs")
+        .and_then(Value::as_u64)
+        .unwrap_or(4) as u32;
+    let cmaf = args.get("cmaf").and_then(Value::as_bool).unwrap_or(false);
+    if cmaf {
+        let rep = export_cmaf_dash_hls(&input, &output_dir, seg_secs).map_err(|e| e.to_string())?;
+        serde_json::to_value(rep).map_err(|e| e.to_string())
+    } else {
+        let rep = export_hls_ladder(&input, &output_dir, seg_secs).map_err(|e| e.to_string())?;
+        serde_json::to_value(rep).map_err(|e| e.to_string())
+    }
+}
+
+fn tool_video_split(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output_dir = PathBuf::from(require_str(args, "output_dir")?);
+    let seg_secs = args
+        .get("segment_secs")
+        .and_then(Value::as_u64)
+        .unwrap_or(10) as u32;
+    let parts = split_video_segments(&input, &output_dir, seg_secs).map_err(|e| e.to_string())?;
+    Ok(json!({ "segments": parts, "count": parts.len() }))
+}
+
+fn tool_video_diff(args: &Value) -> Result<Value, String> {
+    let reference = PathBuf::from(require_str(args, "reference")?);
+    let distorted = PathBuf::from(require_str(args, "distorted")?);
+    let metrics = measure_video_quality(&reference, &distorted).map_err(|e| e.to_string())?;
+    serde_json::to_value(metrics).map_err(|e| e.to_string())
+}
+
+fn tool_video_scenes(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output_dir = PathBuf::from(require_str(args, "output_dir")?);
+    let threshold = args
+        .get("threshold")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.3) as f32;
+    let max_frames = args
+        .get("max_frames")
+        .and_then(Value::as_u64)
+        .unwrap_or(24) as usize;
+    let rep =
+        detect_video_scenes(&input, &output_dir, threshold, max_frames).map_err(|e| e.to_string())?;
+    serde_json::to_value(rep).map_err(|e| e.to_string())
+}
+
+fn tool_video_sprites_vtt(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output_dir = PathBuf::from(require_str(args, "output_dir")?);
+    let interval = args
+        .get("interval_secs")
+        .and_then(Value::as_f64)
+        .unwrap_or(2.0) as f32;
+    let cols = args.get("columns").and_then(Value::as_u64).unwrap_or(5) as u32;
+    let width = args
+        .get("thumb_width")
+        .and_then(Value::as_u64)
+        .unwrap_or(160) as u32;
+    let rep = export_video_sprites_vtt(&input, &output_dir, interval, cols, width)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(rep).map_err(|e| e.to_string())
+}
+
+fn tool_video_chunked_transcode(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let chunk_secs = args
+        .get("chunk_secs")
+        .and_then(Value::as_u64)
+        .unwrap_or(30) as u32;
+    let jobs = args.get("jobs").and_then(Value::as_u64).unwrap_or(4) as usize;
+    let quality = args
+        .get("quality")
+        .and_then(Value::as_u64)
+        .map(|q| q.clamp(1, 100) as u8);
+    let ops = parse_ops(args.get("ops"))?;
+    let rep = transcode_video_chunked(&input, &output, chunk_secs, jobs, &ops, quality)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(rep).map_err(|e| e.to_string())
 }
 
 fn tool_list_formats() -> Value {
@@ -599,6 +739,112 @@ fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {}
+            }
+        },
+        {
+            "name": "video_accel_probe",
+            "description": "Probe host hardware video encoders (VideoToolbox, NVENC, QSV, VAAPI, software) and FFmpeg availability.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "video_concat",
+            "description": "Join multiple video clips losslessly (-c copy) or with chained xfade transitions (fade, wipeleft, dissolve).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" } },
+                    "output": { "type": "string" },
+                    "transition": { "type": "string" },
+                    "duration": { "type": "number" }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "video_hls",
+            "description": "Package an adaptive multi-rendition HLS ladder (.m3u8 + .ts) or modern CMAF fMP4 (DASH manifest.mpd + HLS master.m3u8).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output_dir": { "type": "string" },
+                    "segment_secs": { "type": "integer" },
+                    "cmaf": { "type": "boolean" }
+                },
+                "required": ["input", "output_dir"]
+            }
+        },
+        {
+            "name": "video_split",
+            "description": "Losslessly split a video at keyframe boundaries into N-second chunks.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output_dir": { "type": "string" },
+                    "segment_secs": { "type": "integer" }
+                },
+                "required": ["input", "output_dir"]
+            }
+        },
+        {
+            "name": "video_diff",
+            "description": "Compute objective perceptual video quality metrics (PSNR, SSIM, and VMAF when supported) between reference and transcoded clips.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "reference": { "type": "string" },
+                    "distorted": { "type": "string" }
+                },
+                "required": ["reference", "distorted"]
+            }
+        },
+        {
+            "name": "video_scenes",
+            "description": "Detect scene changes, extract keyframe stills, and generate a sharp non-black hero thumbnail.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output_dir": { "type": "string" },
+                    "threshold": { "type": "number" },
+                    "max_frames": { "type": "integer" }
+                },
+                "required": ["input", "output_dir"]
+            }
+        },
+        {
+            "name": "video_sprites_vtt",
+            "description": "Generate player-ready hover-scrub JPEG sprite sheet (sprites.jpg) and WebVTT cues (thumbs.vtt).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output_dir": { "type": "string" },
+                    "interval_secs": { "type": "number" },
+                    "columns": { "type": "integer" },
+                    "thumb_width": { "type": "integer" }
+                },
+                "required": ["input", "output_dir"]
+            }
+        },
+        {
+            "name": "video_chunked_transcode",
+            "description": "Split a long video at keyframes, transcode chunks concurrently across bounded worker threads, and lossless-concat back.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output": { "type": "string" },
+                    "chunk_secs": { "type": "integer" },
+                    "jobs": { "type": "integer" },
+                    "quality": { "type": "integer" },
+                    "ops": ops_schema
+                },
+                "required": ["input", "output"]
             }
         }
     ])

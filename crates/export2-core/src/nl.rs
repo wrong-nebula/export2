@@ -419,6 +419,26 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             downmix_stereo: true,
         });
     }
+    if lower.contains("loudnorm") || lower.contains("lufs") || lower.contains("broadcast loudness") {
+        let target_lufs = if lower.contains("-24") || lower.contains("broadcast") {
+            -24.0
+        } else if lower.contains("-16") || lower.contains("podcast") {
+            -16.0
+        } else {
+            -14.0
+        };
+        ops.push(Operation::VideoLoudnorm {
+            target_lufs,
+            true_peak_db: -1.5,
+            lra: 11.0,
+        });
+    }
+    if lower.contains("trim silence") || lower.contains("remove silence") || lower.contains("jump cut") {
+        ops.push(Operation::VideoTrimSilence {
+            noise_db: -35.0,
+            min_silence_secs: 0.5,
+        });
+    }
     if lower.contains("clean sub") || lower.contains("strip sdh") || lower.contains("fix overlap") {
         ops.push(Operation::SubClean {
             strip_sdh: true,
