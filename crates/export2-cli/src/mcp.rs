@@ -19,7 +19,7 @@ const PROTOCOL_VERSION: &str = "2024-11-05";
 pub fn run_stdio() -> Result<()> {
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let mut reader = io::BufReader::new(stdin.lock());
+    let mut reader = stdin.lock();
     let mut writer = io::BufWriter::new(stdout.lock());
 
     while let Some(raw) = read_message(&mut reader)? {
