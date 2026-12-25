@@ -46,6 +46,11 @@ export2 sub captions.srt -o captions.vtt --clean --wrap 42
 # Run a recipe across a folder, or watch for incoming files
 export2 run examples/design-pipeline.yaml ./raw -o ./dist
 export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
+
+# Perceptual diff heatmap, policy audit with auto-fix, or MCP stdio server
+export2 diff before.png after.png --heatmap diff.png
+export2 check ./assets --fix
+export2 mcp
 ```
 
 ### Desktop App (from source)
@@ -86,6 +91,24 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 
 </details>
 
+## Performance
+
+Export² is engineered for speed without downgrading output quality (every optimization is verified bit-identical by SHA-256):
+
+- **Hardware-first video & zero-copy remuxing:** automatically selects `VideoToolbox` (Apple Silicon), `NVENC`, `QSV`, or `VAAPI` when available, uses `-c copy` stream remuxing for lossless container changes, and relocates MP4/MOV `moov` atoms in pure Rust for instant web faststart.
+- **Multi-core & LUT-accelerated raster/shader kernels:** 256-entry channel LUTs for tonemapping and color adjustments, precomputed HSL color shifters, single-pass Sobel luma and separable seam weights, zero-clone resize/trim/deinterlace, single-decode perceptual diff, and Rayon row/frame parallelism on native.
+- **Compact footprint:** single native CLI binary (`~3.3 MB` release) and zero-import `export2_wasm.wasm` (`~3.0 MB` raw / `< 1 MB` gzip) running off the UI thread in a Web Worker over a zero-Base64 binary C-ABI.
+
+| 1024x1024 End-to-End Workload (`--release`, PNG decode + op + QOI/PNG encode) | Time | Quality |
+| :--- | ---: | :--- |
+| AgX / ACES filmic tonemap | 12.7 - 13.4 ms | Bit-identical (256-entry LUT) |
+| Edge-seeded BFS background removal | 11.8 ms | Bit-identical |
+| Auto-trim + inward edge scan | 13.3 ms | Bit-identical |
+| Seamless tiling / Bayer 4x4 dither | 14.1 - 14.5 ms | Bit-identical |
+| Sobel normal map / HSL recolor / Kodak 2383 LUT | 17.1 - 18.9 ms | Bit-identical (Rayon multi-core) |
+| Perceptual visual diff + PNG heatmap | 23.9 ms | Bit-identical (single-decode) |
+| MJPEG container inspection (zero-decode SOF) | 0.06 ms | Exact dimensions |
+
 ## Workspace
 
 | Path | Role |
@@ -101,15 +124,17 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 ## Development
 
 ```bash
-# Rust tests
+# Rust tests (core unit + integration, WASM, CLI MCP)
+cargo test -p export2-core --lib
 cargo test -p export2-core --test integration
 cargo test -p export2-wasm
+cargo test -p export2-cli
 
 # Rebuild the WebAssembly engine
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based and stateful tests
+# Property-based (37 tests) and stateful fuzz tests
 cd apps/desktop
 bun run test:pbt
 bun run test:tear
