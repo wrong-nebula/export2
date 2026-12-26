@@ -496,6 +496,8 @@ fn apply_single_svg_op(
         | Operation::CadOffset { .. }
         | Operation::CadPanelize { .. }
         | Operation::CadExtrude { .. }
+        | Operation::CadMirror { .. }
+        | Operation::CadRotate { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

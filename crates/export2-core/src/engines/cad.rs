@@ -871,6 +871,15 @@ fn apply_ops(doc: &mut CadDocument, ops: &[Operation]) -> Result<Vec<String>> {
                 doc.extrude_depth_mm = *depth_mm;
                 log.push(format!("cad-extrude depth={depth_mm:.2}mm"));
             }
+            Operation::CadMirror { axis } => {
+                let horiz = !axis.trim().eq_ignore_ascii_case("y");
+                mirror_doc(doc, horiz);
+                log.push(format!("cad-mirror axis={}", if horiz { "x" } else { "y" }));
+            }
+            Operation::CadRotate { angle_deg } => {
+                rotate_doc(doc, *angle_deg);
+                log.push(format!("cad-rotate {angle_deg:.1}deg"));
+            }
             Operation::Optimize => {
                 let _ = simplify_doc(doc, 0.02);
                 let _ = optimize_toolpath_tsp(doc);
@@ -1095,8 +1104,179 @@ fn optimize_toolpath_tsp(doc: &mut CadDocument) -> (f64, f64) {
     }
 
     doc.entities = ordered;
+    // Bounded 2-opt local refinement to eliminate crossing rapid moves.
+    let n = doc.entities.len();
+    if (4..=512).contains(&n) {
+        let mut improved = true;
+        let mut passes = 0usize;
+        while improved && passes < 6 {
+            improved = false;
+            passes += 1;
+            for i in 0..(n - 2) {
+                for j in (i + 2)..n {
+                    let before_seg = rapid_gap(&doc.entities, i, j);
+                    doc.entities[i + 1..=j].reverse();
+                    for item in &mut doc.entities[i + 1..=j] {
+                        item.reverse_in_place();
+                    }
+                    let after_seg = rapid_gap(&doc.entities, i, j);
+                    if after_seg + 1e-4 < before_seg {
+                        improved = true;
+                    } else {
+                        for item in &mut doc.entities[i + 1..=j] {
+                            item.reverse_in_place();
+                        }
+                        doc.entities[i + 1..=j].reverse();
+                    }
+                }
+            }
+        }
+    }
     let after = total_inter_entity_rapid(&doc.entities);
     (before, after)
+}
+
+fn rapid_gap(entities: &[CadEntity], i: usize, j: usize) -> f64 {
+    let mut d = 0.0;
+    if let (Some(a), Some(b)) = (entities[i].end_xy(), entities[i + 1].start_xy()) {
+        d += (b[0] - a[0]).hypot(b[1] - a[1]);
+    }
+    if j + 1 < entities.len()
+        && let (Some(a), Some(b)) = (entities[j].end_xy(), entities[j + 1].start_xy())
+    {
+        d += (b[0] - a[0]).hypot(b[1] - a[1]);
+    }
+    d
+}
+
+fn mirror_doc(doc: &mut CadDocument, horizontal_x: bool) {
+    let Some([min_x, min_y, max_x, max_y]) = doc.bounds_xy() else {
+        return;
+    };
+    let center_x = f64::midpoint(min_x, max_x);
+    let center_y = f64::midpoint(min_y, max_y);
+    let mx = |x: f64| if horizontal_x { 2.0 * center_x - x } else { x };
+    let my = |y: f64| if horizontal_x { y } else { 2.0 * center_y - y };
+
+    for e in &mut doc.entities {
+        match e {
+            CadEntity::Line { x1, y1, x2, y2, .. } => {
+                *x1 = mx(*x1);
+                *y1 = my(*y1);
+                *x2 = mx(*x2);
+                *y2 = my(*y2);
+            }
+            CadEntity::Polyline { points, .. } => {
+                for p in points {
+                    p[0] = mx(p[0]);
+                    p[1] = my(p[1]);
+                }
+            }
+            CadEntity::Circle { cx, cy, .. } | CadEntity::Pad { cx, cy, .. } => {
+                *cx = mx(*cx);
+                *cy = my(*cy);
+            }
+            CadEntity::Arc {
+                cx,
+                cy,
+                start_deg,
+                end_deg,
+                ccw,
+                ..
+            } => {
+                *cx = mx(*cx);
+                *cy = my(*cy);
+                if horizontal_x {
+                    *start_deg = (180.0 - *start_deg).rem_euclid(360.0);
+                    *end_deg = (180.0 - *end_deg).rem_euclid(360.0);
+                } else {
+                    *start_deg = (-*start_deg).rem_euclid(360.0);
+                    *end_deg = (-*end_deg).rem_euclid(360.0);
+                }
+                *ccw = !*ccw;
+            }
+            CadEntity::Drill {
+                cx, cy, slot_end, ..
+            } => {
+                *cx = mx(*cx);
+                *cy = my(*cy);
+                if let Some(end) = slot_end {
+                    end[0] = mx(end[0]);
+                    end[1] = my(end[1]);
+                }
+            }
+            CadEntity::Text { x, y, .. } => {
+                *x = mx(*x);
+                *y = my(*y);
+            }
+        }
+    }
+}
+
+fn rotate_doc(doc: &mut CadDocument, angle_deg: f64) {
+    let Some([min_x, min_y, max_x, max_y]) = doc.bounds_xy() else {
+        return;
+    };
+    let center_x = f64::midpoint(min_x, max_x);
+    let center_y = f64::midpoint(min_y, max_y);
+    let (sin_a, cos_a) = angle_deg.to_radians().sin_cos();
+    let rot_xy = |x: f64, y: f64| -> (f64, f64) {
+        let dx = x - center_x;
+        let dy = y - center_y;
+        (center_x + dx * cos_a - dy * sin_a, center_y + dx * sin_a + dy * cos_a)
+    };
+    let quarter_swap = (angle_deg.rem_euclid(180.0) - 90.0).abs() < 1e-3;
+
+    for e in &mut doc.entities {
+        match e {
+            CadEntity::Line { x1, y1, x2, y2, .. } => {
+                (*x1, *y1) = rot_xy(*x1, *y1);
+                (*x2, *y2) = rot_xy(*x2, *y2);
+            }
+            CadEntity::Polyline { points, .. } => {
+                for p in points {
+                    (p[0], p[1]) = rot_xy(p[0], p[1]);
+                }
+            }
+            CadEntity::Circle { cx, cy, .. } => {
+                (*cx, *cy) = rot_xy(*cx, *cy);
+            }
+            CadEntity::Arc {
+                cx,
+                cy,
+                start_deg,
+                end_deg,
+                ..
+            } => {
+                (*cx, *cy) = rot_xy(*cx, *cy);
+                *start_deg = (*start_deg + angle_deg).rem_euclid(360.0);
+                *end_deg = (*end_deg + angle_deg).rem_euclid(360.0);
+            }
+            CadEntity::Pad {
+                cx,
+                cy,
+                width_mm,
+                height_mm,
+                ..
+            } => {
+                (*cx, *cy) = rot_xy(*cx, *cy);
+                if quarter_swap {
+                    std::mem::swap(width_mm, height_mm);
+                }
+            }
+            CadEntity::Drill {
+                cx, cy, slot_end, ..
+            } => {
+                (*cx, *cy) = rot_xy(*cx, *cy);
+                if let Some(end) = slot_end {
+                    (end[0], end[1]) = rot_xy(end[0], end[1]);
+                }
+            }
+            CadEntity::Text { x, y, .. } => {
+                (*x, *y) = rot_xy(*x, *y);
+            }
+        }
+    }
 }
 
 fn simplify_doc(doc: &mut CadDocument, tolerance_mm: f64) -> (usize, usize) {
@@ -1368,7 +1548,9 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
         }
     }
 
-    // Walk ENTITIES section (or entire file if simplified)
+    // Walk BLOCKS and ENTITIES sections
+    let mut blocks: BTreeMap<String, (f64, f64, Vec<CadEntity>)> = BTreeMap::new();
+    let mut active_block: Option<(String, f64, f64, Vec<CadEntity>)> = None;
     let mut idx = 0usize;
     while idx < pairs.len() && doc.entities.len() < MAX_CAD_ENTITIES {
         if pairs[idx].0 != 0 {
@@ -1377,6 +1559,36 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
         }
         let kind = pairs[idx].1.to_ascii_uppercase();
         idx += 1;
+        if kind == "BLOCK" {
+            let mut bname = String::new();
+            let (mut bx, mut by) = (0.0, 0.0);
+            while idx < pairs.len() && pairs[idx].0 != 0 {
+                match pairs[idx].0 {
+                    2 => pairs[idx].1.clone_into(&mut bname),
+                    10 => bx = pairs[idx].1.parse().unwrap_or(0.0) * unit_scale,
+                    20 => by = pairs[idx].1.parse().unwrap_or(0.0) * unit_scale,
+                    _ => {}
+                }
+                idx += 1;
+            }
+            active_block = Some((bname, bx, by, Vec::new()));
+            continue;
+        }
+        if kind == "ENDBLK" {
+            if let Some((bname, bx, by, ents)) = active_block.take()
+                && !bname.is_empty()
+            {
+                blocks.insert(bname, (bx, by, ents));
+            }
+            while idx < pairs.len() && pairs[idx].0 != 0 {
+                idx += 1;
+            }
+            continue;
+        }
+        let target_vec: &mut Vec<CadEntity> = match &mut active_block {
+            Some((_, _, _, ents)) => ents,
+            None => &mut doc.entities,
+        };
         match kind.as_str() {
             "LINE" => {
                 let mut layer = "0".to_owned();
@@ -1396,7 +1608,7 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
                     }
                     idx += 1;
                 }
-                doc.entities.push(CadEntity::Line {
+                target_vec.push(CadEntity::Line {
                     x1,
                     y1,
                     z1,
@@ -1434,7 +1646,7 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
                     idx += 1;
                 }
                 if points.len() >= 2 {
-                    doc.entities.push(CadEntity::Polyline {
+                    target_vec.push(CadEntity::Polyline {
                         points,
                         closed,
                         layer,
@@ -1481,7 +1693,7 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
                     }
                 }
                 if points.len() >= 2 {
-                    doc.entities.push(CadEntity::Polyline {
+                    target_vec.push(CadEntity::Polyline {
                         points,
                         closed,
                         layer,
@@ -1507,7 +1719,7 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
                     idx += 1;
                 }
                 if r > 0.0 {
-                    doc.entities.push(CadEntity::Circle {
+                    target_vec.push(CadEntity::Circle {
                         cx,
                         cy,
                         z,
@@ -1537,7 +1749,7 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
                     idx += 1;
                 }
                 if r > 0.0 {
-                    doc.entities.push(CadEntity::Arc {
+                    target_vec.push(CadEntity::Arc {
                         cx,
                         cy,
                         z,
@@ -1548,6 +1760,136 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
                         layer,
                         width_mm: 0.25,
                     });
+                }
+            }
+            "ELLIPSE" => {
+                let mut layer = "0".to_owned();
+                let (mut cx, mut cy, mut cz) = (0.0, 0.0, 0.0);
+                let (mut mx, mut my) = (1.0, 0.0);
+                let mut ratio = 0.5f64;
+                let mut t0 = 0.0f64;
+                let mut t1 = 2.0 * PI;
+                while idx < pairs.len() && pairs[idx].0 != 0 {
+                    let (c, v) = pairs[idx];
+                    match c {
+                        8 => v.clone_into(&mut layer),
+                        10 => cx = v.parse().unwrap_or(0.0) * unit_scale,
+                        20 => cy = v.parse().unwrap_or(0.0) * unit_scale,
+                        30 => cz = v.parse().unwrap_or(0.0) * unit_scale,
+                        11 => mx = v.parse().unwrap_or(1.0) * unit_scale,
+                        21 => my = v.parse().unwrap_or(0.0) * unit_scale,
+                        40 => ratio = v.parse::<f64>().unwrap_or(0.5).clamp(0.01, 10.0),
+                        41 => t0 = v.parse().unwrap_or(0.0),
+                        42 => t1 = v.parse().unwrap_or(2.0 * PI),
+                        _ => {}
+                    }
+                    idx += 1;
+                }
+                let major = mx.hypot(my);
+                if major > 1e-5 {
+                    let rot = my.atan2(mx);
+                    let (sin_r, cos_r) = rot.sin_cos();
+                    let minor = major * ratio;
+                    let sweep = if (t1 - t0).abs() < 1e-6 {
+                        2.0 * PI
+                    } else {
+                        t1 - t0
+                    };
+                    let closed = (sweep.abs() - 2.0 * PI).abs() < 0.02;
+                    let steps = 32usize;
+                    let mut pts = Vec::with_capacity(steps + 1);
+                    let end_step = if closed { steps } else { steps + 1 };
+                    for k in 0..end_step {
+                        let ang = t0 + sweep * (k as f64 / steps as f64);
+                        let lx = major * ang.cos();
+                        let ly = minor * ang.sin();
+                        pts.push([
+                            cx + lx * cos_r - ly * sin_r,
+                            cy + lx * sin_r + ly * cos_r,
+                            cz,
+                        ]);
+                    }
+                    target_vec.push(CadEntity::Polyline {
+                        points: pts,
+                        closed,
+                        layer,
+                        width_mm: 0.25,
+                        is_rapid: false,
+                        is_filled: false,
+                    });
+                }
+            }
+            "INSERT" => {
+                let mut layer = String::new();
+                let mut bname = String::new();
+                let (mut ix, mut iy) = (0.0, 0.0);
+                let (mut sx, mut sy) = (1.0, 1.0);
+                let mut rot_deg = 0.0f64;
+                while idx < pairs.len() && pairs[idx].0 != 0 {
+                    match pairs[idx].0 {
+                        2 => pairs[idx].1.clone_into(&mut bname),
+                        8 => pairs[idx].1.clone_into(&mut layer),
+                        10 => ix = pairs[idx].1.parse().unwrap_or(0.0) * unit_scale,
+                        20 => iy = pairs[idx].1.parse().unwrap_or(0.0) * unit_scale,
+                        41 => sx = pairs[idx].1.parse().unwrap_or(1.0),
+                        42 => sy = pairs[idx].1.parse().unwrap_or(1.0),
+                        50 => rot_deg = pairs[idx].1.parse().unwrap_or(0.0),
+                        _ => {}
+                    }
+                    idx += 1;
+                }
+                if let Some((bx, by, block_ents)) = blocks.get(&bname) {
+                    let (sin_r, cos_r) = rot_deg.to_radians().sin_cos();
+                    let xform = |x: f64, y: f64| -> (f64, f64) {
+                        let lx = (x - *bx) * sx;
+                        let ly = (y - *by) * sy;
+                        (ix + lx * cos_r - ly * sin_r, iy + lx * sin_r + ly * cos_r)
+                    };
+                    let r_scale = sx.abs().midpoint(sy.abs()).max(1e-4);
+                    for proto in block_ents {
+                        if target_vec.len() >= MAX_CAD_ENTITIES {
+                            break;
+                        }
+                        let mut inst = proto.clone();
+                        if !layer.is_empty() && inst.layer() == "0" {
+                            inst.set_layer(layer.clone());
+                        }
+                        match &mut inst {
+                            CadEntity::Line { x1, y1, x2, y2, .. } => {
+                                (*x1, *y1) = xform(*x1, *y1);
+                                (*x2, *y2) = xform(*x2, *y2);
+                            }
+                            CadEntity::Polyline { points, .. } => {
+                                for p in points {
+                                    (p[0], p[1]) = xform(p[0], p[1]);
+                                }
+                            }
+                            CadEntity::Circle { cx, cy, r, .. } => {
+                                (*cx, *cy) = xform(*cx, *cy);
+                                *r *= r_scale;
+                            }
+                            CadEntity::Arc {
+                                cx,
+                                cy,
+                                r,
+                                start_deg,
+                                end_deg,
+                                ..
+                            } => {
+                                (*cx, *cy) = xform(*cx, *cy);
+                                *r *= r_scale;
+                                *start_deg = (*start_deg + rot_deg).rem_euclid(360.0);
+                                *end_deg = (*end_deg + rot_deg).rem_euclid(360.0);
+                            }
+                            CadEntity::Drill { cx, cy, .. } | CadEntity::Pad { cx, cy, .. } => {
+                                (*cx, *cy) = xform(*cx, *cy);
+                            }
+                            CadEntity::Text { x, y, .. } => {
+                                (*x, *y) = xform(*x, *y);
+                            }
+                        }
+                        target_vec.push(inst);
+                    }
                 }
             }
             "SPLINE" => {
@@ -1571,7 +1913,7 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
                     idx += 1;
                 }
                 if points.len() >= 2 {
-                    doc.entities.push(CadEntity::Polyline {
+                    target_vec.push(CadEntity::Polyline {
                         points,
                         closed: false,
                         layer,
@@ -1593,7 +1935,7 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
                     }
                     idx += 1;
                 }
-                doc.entities.push(CadEntity::Drill {
+                target_vec.push(CadEntity::Drill {
                     cx: x,
                     cy: y,
                     diameter_mm: 0.5,
@@ -1618,7 +1960,7 @@ fn parse_dxf(text: &str) -> Result<CadDocument> {
                     idx += 1;
                 }
                 if !content.is_empty() {
-                    doc.entities.push(CadEntity::Text {
+                    target_vec.push(CadEntity::Text {
                         x,
                         y,
                         text: content,
@@ -1691,6 +2033,7 @@ fn parse_gcode(text: &str) -> Result<CadDocument> {
         let mut next_z: Option<f64> = None;
         let mut i_off: Option<f64> = None;
         let mut j_off: Option<f64> = None;
+        let mut arc_r: Option<f64> = None;
 
         for (letter, val) in words {
             match letter {
@@ -1733,6 +2076,7 @@ fn parse_gcode(text: &str) -> Result<CadDocument> {
                 'Z' => next_z = Some(val * unit_scale),
                 'I' => i_off = Some(val * unit_scale),
                 'J' => j_off = Some(val * unit_scale),
+                'R' => arc_r = Some(val * unit_scale),
                 _ => {}
             }
         }
@@ -1785,11 +2129,37 @@ fn parse_gcode(text: &str) -> Result<CadDocument> {
                         is_rapid: false,
                     });
                 }
-                2 | 3 if i_off.is_some() || j_off.is_some() => {
-                    let cx = cur_x + i_off.unwrap_or(0.0);
-                    let cy = cur_y + j_off.unwrap_or(0.0);
-                    let r = (cur_x - cx).hypot(cur_y - cy);
-                    if r > 1e-5 {
+                2 | 3 if i_off.is_some() || j_off.is_some() || arc_r.is_some() => {
+                    let ccw = modal_motion == 3;
+                    let center = if i_off.is_some() || j_off.is_some() {
+                        let cx = cur_x + i_off.unwrap_or(0.0);
+                        let cy = cur_y + j_off.unwrap_or(0.0);
+                        Some((cx, cy, (cur_x - cx).hypot(cur_y - cy)))
+                    } else if let Some(r_signed) = arc_r {
+                        let r_abs = r_signed.abs();
+                        let dx = tx - cur_x;
+                        let dy = ty - cur_y;
+                        let chord = dx.hypot(dy);
+                        if chord > 1e-6 && r_abs * 2.0 >= chord - 1e-4 {
+                            let h = (r_abs * r_abs - (chord * 0.5).powi(2)).max(0.0).sqrt();
+                            let mx = f64::midpoint(cur_x, tx);
+                            let my = f64::midpoint(cur_y, ty);
+                            // Left perpendicular of chord: (-dy/chord, dx/chord)
+                            let side = if (ccw && r_signed > 0.0) || (!ccw && r_signed < 0.0) {
+                                1.0
+                            } else {
+                                -1.0
+                            };
+                            Some((mx + side * (-dy / chord) * h, my + side * (dx / chord) * h, r_abs))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some((cx, cy, r)) = center
+                        && r > 1e-5
+                    {
                         let start_deg = (cur_y - cy).atan2(cur_x - cx).to_degrees();
                         let end_deg = (ty - cy).atan2(tx - cx).to_degrees();
                         doc.entities.push(CadEntity::Arc {
@@ -1799,7 +2169,7 @@ fn parse_gcode(text: &str) -> Result<CadDocument> {
                             r,
                             start_deg,
                             end_deg,
-                            ccw: modal_motion == 3,
+                            ccw,
                             layer: cur_layer.clone(),
                             width_mm: 0.3,
                         });
@@ -2057,6 +2427,7 @@ fn parse_gerber(text: &str) -> Result<CadDocument> {
     let mut in_region = false;
     let mut region_pts: Vec<[f64; 3]> = Vec::new();
     let mut interp_mode: u8 = 1; // 1=linear, 2=CW, 3=CCW
+    let mut polarity_dark = true; // %LPD*% dark vs %LPC*% clear
 
     // Tokenize extended commands `%...%` and standard commands ending in `*`
     let mut chars = text.chars().peekable();
@@ -2100,6 +2471,10 @@ fn parse_gerber(text: &str) -> Result<CadDocument> {
                 } else if param == "MOIN" {
                     doc.units = CadUnit::Inches;
                     unit_scale = MM_PER_INCH;
+                } else if param == "LPD" {
+                    polarity_dark = true;
+                } else if param == "LPC" {
+                    polarity_dark = false;
                 } else if let Some(rest) = param.strip_prefix("TF.FileFunction,") {
                     let clean = rest.split(',').next().unwrap_or("Copper").trim();
                     if !clean.is_empty() {
@@ -2175,7 +2550,7 @@ fn parse_gerber(text: &str) -> Result<CadDocument> {
             continue;
         }
         if s == "G37" {
-            if in_region && region_pts.len() >= 3 && doc.entities.len() < MAX_CAD_ENTITIES {
+            if in_region && polarity_dark && region_pts.len() >= 3 && doc.entities.len() < MAX_CAD_ENTITIES {
                 doc.entities.push(CadEntity::Polyline {
                     points: std::mem::take(&mut region_pts),
                     closed: true,
@@ -2184,6 +2559,8 @@ fn parse_gerber(text: &str) -> Result<CadDocument> {
                     is_rapid: false,
                     is_filled: true,
                 });
+            } else {
+                region_pts.clear();
             }
             in_region = false;
             continue;
@@ -2258,7 +2635,7 @@ fn parse_gerber(text: &str) -> Result<CadDocument> {
         let trace_w = ap.map_or(0.25, |a| a.w_mm.max(0.05));
 
         match d_code {
-            Some(1) => {
+            Some(1) if polarity_dark => {
                 if in_region {
                     if region_pts.is_empty() {
                         region_pts.push([cur_x, cur_y, 0.0]);
@@ -2316,7 +2693,7 @@ fn parse_gerber(text: &str) -> Result<CadDocument> {
                     region_pts.push([nx, ny, 0.0]);
                 }
             }
-            Some(3) if doc.entities.len() < MAX_CAD_ENTITIES => {
+            Some(3) if polarity_dark && doc.entities.len() < MAX_CAD_ENTITIES => {
                 let (shape, w, h, hole) = ap.map_or((PadShape::Circle, 1.0, 1.0, None), |a| {
                     (a.shape, a.w_mm, a.h_mm, a.hole_mm)
                 });
@@ -4885,6 +5262,24 @@ fn render_blueprint_svg(doc: &CadDocument) -> String {
     }
     svg.push_str("</g>\n");
 
+    // Origin (0,0) datum crosshair when within or near workpiece bounds
+    let datum_x = screen_x(0.0);
+    let datum_y = screen_y(0.0);
+    if datum_x >= pad_l - 8.0
+        && datum_x <= pad_l + draw_w + 8.0
+        && datum_y >= pad_t - 8.0
+        && datum_y <= pad_t + draw_h + 8.0
+    {
+        let _ = writeln!(
+            svg,
+            "<g id=\"cad-origin\" stroke=\"#22d3ee\" stroke-width=\"1.1\" opacity=\"0.85\">\n  <line x1=\"{:.1}\" y1=\"{datum_y:.1}\" x2=\"{:.1}\" y2=\"{datum_y:.1}\"/>\n  <line x1=\"{datum_x:.1}\" y1=\"{:.1}\" x2=\"{datum_x:.1}\" y2=\"{:.1}\"/>\n  <circle cx=\"{datum_x:.1}\" cy=\"{datum_y:.1}\" r=\"3.5\" fill=\"none\"/>\n</g>",
+            datum_x - 8.0,
+            datum_x + 8.0,
+            datum_y - 8.0,
+            datum_y + 8.0
+        );
+    }
+
     // Dimension callout bars
     let dim_y = pad_t + draw_h + 24.0;
     let _ = writeln!(
@@ -4927,11 +5322,18 @@ fn render_blueprint_svg(doc: &CadDocument) -> String {
         "<g id=\"cad-title-block\" font-family=\"monospace\" font-size=\"11\">\n  <rect x=\"{panel_x:.1}\" y=\"{pad_t:.1}\" width=\"174\" height=\"{draw_h:.1}\" fill=\"#0f1826\" stroke=\"#24364d\" rx=\"4\"/>"
     );
     if let Some(c) = cad {
+        let total_travel = c.cut_length_mm + c.rapid_length_mm;
+        let efficiency_pct = if total_travel > 1e-6 {
+            (c.cut_length_mm / total_travel) * 100.0
+        } else {
+            100.0
+        };
         let stats = [
             ("Entities", c.entity_count.to_string()),
             ("Layers", c.layer_count.to_string()),
             ("Cut Path", format!("{:.1} mm", c.cut_length_mm)),
             ("Rapid", format!("{:.1} mm", c.rapid_length_mm)),
+            ("Efficiency", format!("{efficiency_pct:.0}% cut")),
             ("Est. Time", format!("{:.1} s", c.estimated_time_secs)),
             ("Pads/Drills", format!("{}/{}", c.pad_count, c.drill_count)),
             (
@@ -4949,7 +5351,7 @@ fn render_blueprint_svg(doc: &CadDocument) -> String {
                 panel_x + 162.0
             );
         }
-        let leg_top = pad_t + 216.0;
+        let leg_top = pad_t + 236.0;
         let _ = writeln!(
             svg,
             "  <text x=\"{:.1}\" y=\"{leg_top:.1}\" fill=\"#38bdf8\" font-weight=\"600\">LAYERS</text>",

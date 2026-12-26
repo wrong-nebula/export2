@@ -258,6 +258,10 @@ function summarizeOp(op: Operation): string {
       return `panel ${op.cols}x${op.rows}`;
     case "cad-extrude":
       return `extrude ${op.depth_mm}mm`;
+    case "cad-mirror":
+      return `mirror ${op.axis.toUpperCase()}`;
+    case "cad-rotate":
+      return `rotate ${op.angle_deg}°`;
     case "optimize":
       return "compact output";
   }

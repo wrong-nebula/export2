@@ -1038,6 +1038,20 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "cad-extrude", depth_mm: 1.6 }),
   },
   {
+    key: "cad-mirror",
+    label: "Mirror CAD / PCB",
+    desc: "Flip 2D CAD, bottom-side PCB, or embroidery geometry horizontally (X) or vertically (Y)",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-mirror", axis: "x" }),
+  },
+  {
+    key: "cad-rotate",
+    label: "Rotate CAD / PCB",
+    desc: "Rotate 2D CAD/CAM geometry CCW around its bounding-box center (degrees)",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-rotate", angle_deg: 90 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -4288,6 +4302,18 @@ export function App() {
                             onClick={() => addOp({ op: "cad-offset", distance_mm: 0.1 })}
                           >
                             + Kerf 0.1mm
+                          </Pill>
+                          <Pill
+                            title="Rotate workpiece 90 degrees CCW around center"
+                            onClick={() => addOp({ op: "cad-rotate", angle_deg: 90 })}
+                          >
+                            + Rotate 90°
+                          </Pill>
+                          <Pill
+                            title="Mirror workpiece horizontally (e.g. bottom copper or vinyl)"
+                            onClick={() => addOp({ op: "cad-mirror", axis: "x" })}
+                          >
+                            + Mirror X
                           </Pill>
                         </div>
                       </div>
@@ -8127,6 +8153,38 @@ function OperationEditor({
               onChange={(e) =>
                 onChange({ ...op, depth_mm: Math.max(0.1, Number(e.target.value) || 1.6) })
               }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-mirror" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Mirror Axis</span>
+            <Select
+              ariaLabel="Mirror axis"
+              value={op.axis}
+              options={[
+                { value: "x", label: "Horizontal (X)" },
+                { value: "y", label: "Vertical (Y)" },
+              ]}
+              onChange={(next) => onChange({ ...op, axis: next === "y" ? "y" : "x" })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-rotate" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Angle (deg CCW)</span>
+            <Input
+              type="number"
+              step={15}
+              numeric
+              value={op.angle_deg}
+              onChange={(e) => onChange({ ...op, angle_deg: Number(e.target.value) || 0 })}
             />
           </label>
         </div>

@@ -1226,6 +1226,8 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::CadOffset { .. }
             | Operation::CadPanelize { .. }
             | Operation::CadExtrude { .. }
+            | Operation::CadMirror { .. }
+            | Operation::CadRotate { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

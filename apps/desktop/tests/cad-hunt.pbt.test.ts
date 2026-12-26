@@ -213,12 +213,86 @@ propTest(
       { op: "cad-offset", distance_mm: 0.15 },
       { op: "cad-panelize", cols: 2, rows: 3, spacing_mm: 2 },
       { op: "cad-extrude", depth_mm: 1.6 },
+      { op: "cad-mirror", axis: "x" },
+      { op: "cad-rotate", angle_deg: 90 },
     ),
     (op) => {
       const cli = buildCliCommand("board.kicad_pcb", [op], "gerber");
       expect(cli.startsWith("export2 cad ")).toBe(true);
       const yaml = buildYamlRecipe("CAD Pipeline", "kicad-pcb", [op], "gerber");
       expect(yaml).toContain(`op: ${op.op}`);
+    },
+  ),
+);
+
+// 7. Wave 14 Polish: CadMirror involution + CadRotate 90 swaps width/height
+propTest(
+  "CAD mirror preserves workpiece dimensions and rotate 90 swaps width and height cleanly",
+  { maxRuns: 16 },
+  property(gen.constantFrom<"x" | "y">("x", "y"), (axis) => {
+    const sample = getSampleAssets().find((s) => s.id === "sample-dxf");
+    expect(sample).toBeDefined();
+    const mirrored = callWasm<{
+      before: { cad?: CadInfo | null };
+      after: { cad?: CadInfo | null };
+    }>("export2_process", {
+      bytesBase64: sample!.bytesBase64,
+      fileName: sample!.name,
+      ops: [
+        { op: "cad-mirror", axis },
+        { op: "cad-mirror", axis },
+      ],
+      targetFormat: "dxf",
+    });
+    expect(
+      Math.abs((mirrored.after.cad?.width_mm ?? 0) - (mirrored.before.cad?.width_mm ?? 0)),
+    ).toBeLessThan(0.2);
+    expect(
+      Math.abs((mirrored.after.cad?.height_mm ?? 0) - (mirrored.before.cad?.height_mm ?? 0)),
+    ).toBeLessThan(0.2);
+
+    const rotated = callWasm<{
+      before: { cad?: CadInfo | null };
+      after: { cad?: CadInfo | null };
+    }>("export2_process", {
+      bytesBase64: sample!.bytesBase64,
+      fileName: sample!.name,
+      ops: [{ op: "cad-rotate", angle_deg: 90 }],
+      targetFormat: "dxf",
+    });
+    expect(
+      Math.abs((rotated.after.cad?.width_mm ?? 0) - (rotated.before.cad?.height_mm ?? 0)),
+    ).toBeLessThan(0.25);
+    expect(
+      Math.abs((rotated.after.cad?.height_mm ?? 0) - (rotated.before.cad?.width_mm ?? 0)),
+    ).toBeLessThan(0.25);
+  }),
+);
+
+// 8. Wave 14 Polish: STEP, IGES, and Tajima DST fixtures inspect and render blueprint previews cleanly
+propTest(
+  "Built-in STEP, IGES, and Tajima DST fixtures inspect and cross-convert with blueprint SVG origin markers",
+  { maxRuns: 12 },
+  property(
+    gen.constantFrom("sample-step", "sample-iges", "sample-dst"),
+    (sampleId) => {
+      const sample = getSampleAssets().find((s) => s.id === sampleId);
+      expect(sample).toBeDefined();
+      const res = callWasm<{
+        outputBase64: string;
+        outputBytes: number;
+        before: { cad?: CadInfo | null };
+      }>("export2_process", {
+        bytesBase64: sample!.bytesBase64,
+        fileName: sample!.name,
+        ops: [{ op: "cad-normalize-origin", margin_mm: 0 }],
+        targetFormat: "svg",
+      });
+      expect(res.before.cad?.entity_count ?? 0).toBeGreaterThanOrEqual(1);
+      expect(res.outputBytes).toBeGreaterThan(200);
+      const svg = b64ToUtf8(res.outputBase64);
+      expect(svg).toContain('id="cad-origin"');
+      expect(svg).toContain('id="cad-title-block"');
     },
   ),
 );

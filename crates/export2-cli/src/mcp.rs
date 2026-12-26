@@ -1215,6 +1215,14 @@ fn tool_cad_convert(args: &Value) -> Result<Value, String> {
     if let Some(depth_mm) = args.get("extrude_mm").and_then(Value::as_f64) {
         ops.push(Operation::CadExtrude { depth_mm });
     }
+    if let Some(axis) = args.get("mirror").and_then(Value::as_str) {
+        ops.push(Operation::CadMirror {
+            axis: axis.to_owned(),
+        });
+    }
+    if let Some(angle_deg) = args.get("rotate_deg").and_then(Value::as_f64) {
+        ops.push(Operation::CadRotate { angle_deg });
+    }
 
     let res = process_file_with_options_and_progress(
         &input,
@@ -1277,7 +1285,7 @@ fn tool_cad_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 164 formats and 115 operations in one JSON object")]
+#[expect(clippy::too_many_lines, reason = "lists all 164 formats and 117 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -1393,6 +1401,8 @@ fn tool_list_formats() -> Value {
             "cad-offset",
             "cad-panelize",
             "cad-extrude",
+            "cad-mirror",
+            "cad-rotate",
             "optimize",
             "exec",
     ];
@@ -1885,7 +1895,9 @@ fn tool_definitions() -> Value {
                     "panel_cols": { "type": "integer", "description": "Panelization columns (1..=32)." },
                     "panel_rows": { "type": "integer", "description": "Panelization rows (1..=32)." },
                     "panel_spacing_mm": { "type": "number", "description": "Gap between panel copies in mm." },
-                    "extrude_mm": { "type": "number", "description": "3D extrusion or PCB thickness in mm." }
+                    "extrude_mm": { "type": "number", "description": "3D extrusion or PCB thickness in mm." },
+                    "mirror": { "type": "string", "description": "Mirror axis ('x' or 'y') around bounding-box center." },
+                    "rotate_deg": { "type": "number", "description": "Rotate CCW around bounding-box center in degrees." }
                 },
                 "required": ["input", "output"]
             }

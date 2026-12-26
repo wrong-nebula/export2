@@ -521,6 +521,12 @@ struct CadArgs {
     /// Set 3D extrusion or PCB thickness in millimeters (for `OBJ`/`STL`/`PLY`/`GLB`).
     #[arg(long)]
     extrude_mm: Option<f64>,
+    /// Mirror CAD/PCB geometry horizontally (`x`) or vertically (`y`) around its center.
+    #[arg(long)]
+    mirror: Option<String>,
+    /// Rotate CAD/PCB geometry around its center in degrees (CCW positive, e.g. `90`).
+    #[arg(long)]
+    rotate: Option<f64>,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -1936,6 +1942,12 @@ fn cmd_cad(args: &CadArgs) -> Result<()> {
     }
     if let Some(depth_mm) = args.extrude_mm {
         ops.push(Operation::CadExtrude { depth_mm });
+    }
+    if let Some(axis) = &args.mirror {
+        ops.push(Operation::CadMirror { axis: axis.clone() });
+    }
+    if let Some(angle_deg) = args.rotate {
+        ops.push(Operation::CadRotate { angle_deg });
     }
     let target = args.format.or_else(|| {
         args.output

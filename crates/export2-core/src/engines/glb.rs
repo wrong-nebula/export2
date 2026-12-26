@@ -489,6 +489,8 @@ fn apply_3d_op(
         | Operation::CadOffset { .. }
         | Operation::CadPanelize { .. }
         | Operation::CadExtrude { .. }
+        | Operation::CadMirror { .. }
+        | Operation::CadRotate { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
