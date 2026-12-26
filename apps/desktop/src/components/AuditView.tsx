@@ -40,6 +40,9 @@ export function AuditView({
   const [minBioQuality, setMinBioQuality] = useState<string>("");
   const [maxAmbiguousPct, setMaxAmbiguousPct] = useState<string>("");
   const [forbidWaterHetatm, setForbidWaterHetatm] = useState<boolean>(true);
+  const [maxCadEntities, setMaxCadEntities] = useState<string>("");
+  const [maxCadWidthMm, setMaxCadWidthMm] = useState<string>("");
+  const [minCadFeatureMm, setMinCadFeatureMm] = useState<string>("");
 
   const [busy, setBusy] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -72,6 +75,9 @@ export function AuditView({
       min_bio_quality: Number(minBioQuality) > 0 ? Number(minBioQuality) : null,
       max_ambiguous_pct: Number(maxAmbiguousPct) > 0 ? Number(maxAmbiguousPct) : null,
       forbid_water_hetatm: forbidWaterHetatm,
+      max_cad_entities: Number(maxCadEntities) > 0 ? Number(maxCadEntities) : null,
+      max_cad_width_mm: Number(maxCadWidthMm) > 0 ? Number(maxCadWidthMm) : null,
+      min_cad_feature_mm: Number(minCadFeatureMm) > 0 ? Number(minCadFeatureMm) : null,
     }),
     [
       maxKb,
@@ -93,6 +99,9 @@ export function AuditView({
       minBioQuality,
       maxAmbiguousPct,
       forbidWaterHetatm,
+      maxCadEntities,
+      maxCadWidthMm,
+      minCadFeatureMm,
     ],
   );
 
@@ -307,6 +316,36 @@ export function AuditView({
               value={maxAmbiguousPct}
               placeholder="e.g. 5"
               onChange={(e) => setMaxAmbiguousPct(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max CAD Entities</span>
+            <Input
+              type="number"
+              numeric
+              value={maxCadEntities}
+              placeholder="e.g. 5000"
+              onChange={(e) => setMaxCadEntities(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Bed (mm)</span>
+            <Input
+              type="number"
+              numeric
+              value={maxCadWidthMm}
+              placeholder="e.g. 300"
+              onChange={(e) => setMaxCadWidthMm(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Min DRC (mm)</span>
+            <Input
+              type="number"
+              numeric
+              value={minCadFeatureMm}
+              placeholder="e.g. 0.15"
+              onChange={(e) => setMinCadFeatureMm(e.target.value)}
             />
           </label>
         </div>

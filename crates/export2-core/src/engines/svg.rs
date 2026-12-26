@@ -87,6 +87,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         localization: None,
         geo: None,
         bio: None,
+        cad: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -486,6 +487,15 @@ fn apply_single_svg_op(
         | Operation::BioCenterMolecule
         | Operation::BioStripMetadata
         | Operation::BioFindOrfs { .. }
+        | Operation::CadScale { .. }
+        | Operation::CadNormalizeOrigin { .. }
+        | Operation::CadFilterLayer { .. }
+        | Operation::CadFlattenLayers { .. }
+        | Operation::CadOptimizeToolpath
+        | Operation::CadSimplify { .. }
+        | Operation::CadOffset { .. }
+        | Operation::CadPanelize { .. }
+        | Operation::CadExtrude { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

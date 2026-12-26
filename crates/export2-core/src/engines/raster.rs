@@ -563,6 +563,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         localization: None,
         geo: None,
         bio: None,
+        cad: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1216,6 +1217,15 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::BioCenterMolecule
             | Operation::BioStripMetadata
             | Operation::BioFindOrfs { .. }
+            | Operation::CadScale { .. }
+            | Operation::CadNormalizeOrigin { .. }
+            | Operation::CadFilterLayer { .. }
+            | Operation::CadFlattenLayers { .. }
+            | Operation::CadOptimizeToolpath
+            | Operation::CadSimplify { .. }
+            | Operation::CadOffset { .. }
+            | Operation::CadPanelize { .. }
+            | Operation::CadExtrude { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

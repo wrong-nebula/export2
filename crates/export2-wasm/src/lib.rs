@@ -19,8 +19,8 @@ use export2_core::{
     AssetInspection, AssetPolicy, BundleEntry, CombineInput, Format, Operation, Rgba,
     assemble_apng_bytes, assemble_gif_bytes, check_bytes, compile_natural_language_recipe,
     contact_sheet_bytes, create_zip_bundle, diff_bytes, explode_bytes, inspect_bytes, merge_bio,
-    merge_data_to_xlsx, merge_documents_to_pdf, merge_geo, merge_localizations, pack_atlas_bytes,
-    process_bytes,
+    merge_cad, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo, merge_localizations,
+    pack_atlas_bytes, process_bytes,
 };
 use serde::{Deserialize, Serialize};
 
@@ -438,7 +438,16 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
         | Format::BioVcf
         | Format::Pdb
         | Format::Mmcif
-        | Format::Sdf => {
+        | Format::Sdf
+        | Format::Dxf
+        | Format::Gcode
+        | Format::Hpgl
+        | Format::Gerber
+        | Format::Excellon
+        | Format::KicadPcb
+        | Format::Step
+        | Format::Iges
+        | Format::Dst => {
             let fallback = format!("preview.{}", format.extension());
             let effective_hint = hint.unwrap_or_else(|| Path::new(&fallback));
             process_bytes(bytes, Some(effective_hint), &[], Some(Format::Png), None)
@@ -538,7 +547,16 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::BioVcf
         | Format::Pdb
         | Format::Mmcif
-        | Format::Sdf => {
+        | Format::Sdf
+        | Format::Dxf
+        | Format::Gcode
+        | Format::Hpgl
+        | Format::Gerber
+        | Format::Excellon
+        | Format::KicadPcb
+        | Format::Step
+        | Format::Iges
+        | Format::Dst => {
             let fallback = format!("preview.{}", format.extension());
             process_bytes(
                 bytes,
@@ -1467,6 +1485,74 @@ fn bio_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
 pub extern "C" fn export2_bio_merge(ptr: *const u8, len: usize) {
     dispatch_c_abi(ptr, len, |s| {
         let v = bio_merge_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+/// Merges multiple 2D CAD, PCB, or CAM files into one unified stackup with a live blueprint preview PNG.
+#[must_use]
+pub fn cad_merge_json(request_json: &str) -> String {
+    match cad_merge_inner(request_json) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(msg) => error_json(&msg),
+    }
+}
+
+fn cad_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmLocMergeRequest =
+        serde_json::from_str(request_json).map_err(|e| format!("invalid cad merge JSON: {e}"))?;
+    if req.items.is_empty() {
+        return Err("cad_merge requires at least one CAD/PCB/CAM item".to_owned());
+    }
+    let target = req.target_format.unwrap_or(Format::Dxf);
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.items.len());
+    for item in req.items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.name))?;
+        decoded.push((item.name, bytes));
+    }
+    let merged_bytes = merge_cad(&decoded, target).map_err(|e| e.to_string())?;
+    let fallback_name = format!("merged.{}", target.extension());
+    let info = inspect_bytes(&merged_bytes, Some(Path::new(&fallback_name)))
+        .map_err(|e| e.to_string())?;
+    let preview_png = if target == Format::Png {
+        Some(base64::engine::general_purpose::STANDARD.encode(&merged_bytes))
+    } else if target == Format::Svg {
+        process_bytes(
+            &merged_bytes,
+            Some(Path::new("merged.svg")),
+            &[],
+            Some(Format::Png),
+            None,
+        )
+        .ok()
+        .map(|p| base64::engine::general_purpose::STANDARD.encode(p.bytes))
+    } else {
+        preview_png_for_output(target, &merged_bytes)
+            .map(|png| base64::engine::general_purpose::STANDARD.encode(png))
+    };
+    let cad = info.cad.as_ref();
+    Ok(serde_json::json!({
+        "format": target,
+        "outputBase64": base64::engine::general_purpose::STANDARD.encode(&merged_bytes),
+        "previewPngBase64": preview_png,
+        "byteSize": merged_bytes.len(),
+        "inputCount": decoded.len(),
+        "entityCount": cad.map_or(0, |c| c.entity_count),
+        "layerCount": cad.map_or(0, |c| c.layer_count),
+        "widthMm": cad.map_or(0.0, |c| c.width_mm),
+        "heightMm": cad.map_or(0.0, |c| c.height_mm),
+        "cutLengthMm": cad.map_or(0.0, |c| c.cut_length_mm),
+    }))
+}
+
+/// C-ABI WASM entrypoint for `merge_cad` (N-to-1 CAD/PCB/CAM stackup merge).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_cad_merge(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = cad_merge_inner(s)?;
         serde_json::to_string(&v).map_err(|e| e.to_string())
     });
 }

@@ -12,6 +12,7 @@ import {
   combineAssembleGif,
   combineContactSheet,
   combineMergeBio,
+  combineMergeCad,
   combineMergeGeo,
   combineMergeLocales,
   combineMergePdf,
@@ -31,7 +32,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -199,6 +200,7 @@ export function CombineView({
   const [locMergeFmt, setLocMergeFmt] = useState<"xcstrings" | "xliff" | "xlsx" | "csv">("xcstrings");
   const [geoMergeFmt, setGeoMergeFmt] = useState<"geojson" | "kml" | "kmz" | "gpx" | "topojson" | "svg">("geojson");
   const [bioMergeFmt, setBioMergeFmt] = useState<"fasta" | "fastq" | "gff3" | "bed" | "pdb" | "sdf" | "svg">("fasta");
+  const [cadMergeFmt, setCadMergeFmt] = useState<"dxf" | "gerber" | "kicad-pcb" | "gcode" | "svg" | "stl" | "glb">("dxf");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -357,12 +359,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-bio") {
+      if (effectiveMode === "merge-cad") {
+        const res = await combineMergeCad({ items: activeItems, targetFormat: cadMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.entityCount} entities · ${res.layerCount} layers · ${res.widthMm.toFixed(1)}x${res.heightMm.toFixed(1)} mm · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-bio") {
         const res = await combineMergeBio({ items: activeItems, targetFormat: bioMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -498,6 +511,7 @@ export function CombineView({
     locMergeFmt,
     geoMergeFmt,
     bioMergeFmt,
+    cadMergeFmt,
     animFmt,
     fps,
   ]);
@@ -561,6 +575,7 @@ export function CombineView({
             { value: "merge-loc", label: "Merge Locales" },
             { value: "merge-geo", label: "Merge Maps" },
             { value: "merge-bio", label: "Merge Bio" },
+            { value: "merge-cad", label: "Merge CAD" },
           ]}
         />
       </div>
@@ -1013,6 +1028,43 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 bio-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${bioMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-cad" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>
+                        Output Format
+                      </span>
+                      <div className="mini-toggle" role="group" aria-label="Merge CAD format">
+                        {(["dxf", "gerber", "kicad-pcb", "gcode", "svg", "stl", "glb"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={cadMergeFmt === f ? "active" : ""}
+                            onClick={() => setCadMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Combines selected DXF, Gerber, Excellon drill, KiCad PCB, G-Code, STEP, or IGES layers into one unified <code>.{cadMergeFmt}</code> stackup or blueprint.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 cad-merge ${chosen.map((c) => c.name).join(" ")} -o stackup.${cadMergeFmt}`}
                       </pre>
                     )}
                   </div>

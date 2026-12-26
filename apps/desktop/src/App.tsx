@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -975,6 +975,69 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "bio-find-orfs", min_aa: 10 }),
   },
   {
+    key: "cad-scale",
+    label: "CAD Scale",
+    desc: "Uniformly scale 2D CAD, PCB, or CNC coordinates, widths, and drills (e.g. 25.4 in->mm)",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-scale", factor: 1.0 }),
+  },
+  {
+    key: "cad-normalize-origin",
+    label: "Normalize CAD Origin",
+    desc: "Translate lower-left workpiece bounding box to (margin, margin) mm",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-normalize-origin", margin_mm: 0 }),
+  },
+  {
+    key: "cad-filter-layer",
+    label: "Filter CAD Layer",
+    desc: "Keep or strip CAD/PCB layers matching a glob or substring pattern",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-filter-layer", pattern: "F.Cu", keep: true }),
+  },
+  {
+    key: "cad-flatten-layers",
+    label: "Flatten CAD Layers",
+    desc: "Merge all CAD/PCB layers into one single production layer",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-flatten-layers", layer_name: "0" }),
+  },
+  {
+    key: "cad-optimize-toolpath",
+    label: "Optimize Toolpath (TSP)",
+    desc: "Greedy nearest-neighbor TSP reordering to minimize CNC/laser rapid air travel",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-optimize-toolpath" }),
+  },
+  {
+    key: "cad-simplify",
+    label: "Simplify CAD Polylines",
+    desc: "Ramer-Douglas-Peucker polyline decimation in millimeters",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-simplify", tolerance_mm: 0.1 }),
+  },
+  {
+    key: "cad-offset",
+    label: "Kerf / Cutter Offset",
+    desc: "Offset closed CAD contours and circles outward (+) or inward (-) in mm",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-offset", distance_mm: 0.1 }),
+  },
+  {
+    key: "cad-panelize",
+    label: "Panelize PCB / Part",
+    desc: "Step-and-repeat a CAD/PCB layout into a cols x rows manufacturing panel",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-panelize", cols: 2, rows: 2, spacing_mm: 2.0 }),
+  },
+  {
+    key: "cad-extrude",
+    label: "Extrude CAD 3D Depth",
+    desc: "Set board/part thickness in mm for 3D OBJ/STL/PLY/GLB exports",
+    group: "CAD & CAM",
+    create: () => ({ op: "cad-extrude", depth_mm: 1.6 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1331,6 +1394,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   localization: ["loc-redact-secrets", "loc-fill-missing", "loc-normalize-placeholders", "loc-sort-keys"],
   geo: ["geo-simplify", "geo-round-precision", "geo-rewind", "geo-strip-properties"],
   bio: ["bio-reverse-complement", "bio-trim-quality", "bio-strip-hetatm", "bio-center-molecule"],
+  cad: ["cad-normalize-origin", "cad-optimize-toolpath", "cad-panelize", "cad-offset"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -2682,6 +2746,7 @@ export function App() {
       localization: ["android-xml", "arb", "xcstrings", "xlsx", "env"],
       geo: ["svg", "kml", "gpx", "topojson", "geojson"],
       bio: ["svg", "fasta", "mmcif", "stl", "xlsx"],
+      cad: ["svg", "dxf", "gcode", "gerber", "stl"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -4167,6 +4232,67 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.cad && (
+                      <div className="dock-row">
+                        <span className="dock-label">CAD / CAM</span>
+                        <div className="pill-list">
+                          <Pill mono>
+                            {selected.inspection.cad.width_mm.toFixed(1)} ×{" "}
+                            {selected.inspection.cad.height_mm.toFixed(1)} mm
+                          </Pill>
+                          <Pill mono>
+                            {selected.inspection.cad.entity_count} entities ·{" "}
+                            {selected.inspection.cad.layer_count} layers
+                          </Pill>
+                          <Pill mono>
+                            Cut {selected.inspection.cad.cut_length_mm.toFixed(1)} mm · Rapid{" "}
+                            {selected.inspection.cad.rapid_length_mm.toFixed(1)} mm
+                          </Pill>
+                          <Pill mono>
+                            Est. {selected.inspection.cad.estimated_time_secs.toFixed(1)}s
+                          </Pill>
+                          {selected.inspection.cad.min_feature_mm != null && (
+                            <Pill mono>
+                              Min DRC {selected.inspection.cad.min_feature_mm.toFixed(3)} mm
+                            </Pill>
+                          )}
+                          {(selected.inspection.cad.pad_count > 0 ||
+                            selected.inspection.cad.drill_count > 0) && (
+                            <Pill mono>
+                              {selected.inspection.cad.pad_count} pads ·{" "}
+                              {selected.inspection.cad.drill_count} drills
+                            </Pill>
+                          )}
+                          <Pill
+                            title="Snap workpiece lower-left corner to (0, 0)"
+                            onClick={() => addOp({ op: "cad-normalize-origin", margin_mm: 0 })}
+                          >
+                            + Origin
+                          </Pill>
+                          <Pill
+                            title="Minimize rapid air-travel distance via nearest-neighbor TSP"
+                            onClick={() => addOp({ op: "cad-optimize-toolpath" })}
+                          >
+                            + Optimize TSP
+                          </Pill>
+                          <Pill
+                            title="Step-and-repeat 2x2 manufacturing panel"
+                            onClick={() =>
+                              addOp({ op: "cad-panelize", cols: 2, rows: 2, spacing_mm: 2 })
+                            }
+                          >
+                            + Panel 2×2
+                          </Pill>
+                          <Pill
+                            title="Apply +0.1mm kerf compensation offset"
+                            onClick={() => addOp({ op: "cad-offset", distance_mm: 0.1 })}
+                          >
+                            + Kerf 0.1mm
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -4244,7 +4370,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Scientific & Bio", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Scientific & Bio", "CAD & CAM", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -7835,6 +7961,171 @@ function OperationEditor({
                   ...op,
                   min_aa: Math.max(1, Math.round(Number(e.target.value) || 10)),
                 })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-scale" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Scale Factor (25.4 = in-&gt;mm)</span>
+            <Input
+              type="number"
+              min={0.001}
+              step={0.1}
+              numeric
+              value={op.factor}
+              onChange={(e) =>
+                onChange({ ...op, factor: Math.max(0.001, Number(e.target.value) || 1) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-normalize-origin" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Origin Margin (mm)</span>
+            <Input
+              type="number"
+              min={0}
+              step={1}
+              numeric
+              value={op.margin_mm}
+              onChange={(e) =>
+                onChange({ ...op, margin_mm: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-filter-layer" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Layer Pattern</span>
+            <Input
+              value={op.pattern}
+              placeholder="F.Cu, Edge*"
+              onChange={(e) => onChange({ ...op, pattern: e.target.value })}
+            />
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={op.keep}
+              onChange={(e) => onChange({ ...op, keep: e.target.checked })}
+            />
+            Keep matching (uncheck to strip)
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-flatten-layers" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Target Layer Name</span>
+            <Input
+              value={op.layer_name}
+              placeholder="0"
+              onChange={(e) => onChange({ ...op, layer_name: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-simplify" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>RDP Tolerance (mm)</span>
+            <Input
+              type="number"
+              min={0.001}
+              step={0.05}
+              numeric
+              value={op.tolerance_mm}
+              onChange={(e) =>
+                onChange({ ...op, tolerance_mm: Math.max(0.001, Number(e.target.value) || 0.1) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-offset" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Kerf Offset (mm)</span>
+            <Input
+              type="number"
+              step={0.05}
+              numeric
+              value={op.distance_mm}
+              onChange={(e) => onChange({ ...op, distance_mm: Number(e.target.value) || 0 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-panelize" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Cols</span>
+            <Input
+              type="number"
+              min={1}
+              max={32}
+              numeric
+              value={op.cols}
+              onChange={(e) =>
+                onChange({ ...op, cols: Math.max(1, Math.min(32, Math.round(Number(e.target.value) || 1))) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Rows</span>
+            <Input
+              type="number"
+              min={1}
+              max={32}
+              numeric
+              value={op.rows}
+              onChange={(e) =>
+                onChange({ ...op, rows: Math.max(1, Math.min(32, Math.round(Number(e.target.value) || 1))) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Gap (mm)</span>
+            <Input
+              type="number"
+              min={0}
+              step={0.5}
+              numeric
+              value={op.spacing_mm}
+              onChange={(e) =>
+                onChange({ ...op, spacing_mm: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "cad-extrude" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>3D Extrude Depth (mm)</span>
+            <Input
+              type="number"
+              min={0.1}
+              step={0.2}
+              numeric
+              value={op.depth_mm}
+              onChange={(e) =>
+                onChange({ ...op, depth_mm: Math.max(0.1, Number(e.target.value) || 1.6) })
               }
             />
           </label>

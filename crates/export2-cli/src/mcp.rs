@@ -11,8 +11,8 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, merge_bio, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo,
-    merge_localizations, pack_atlas, probe_video_accel,
+    measure_video_quality, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf,
+    merge_geo, merge_localizations, pack_atlas, probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
 };
@@ -195,6 +195,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "geo_merge" => tool_geo_merge(args),
         "bio_convert" => tool_bio_convert(args),
         "bio_merge" => tool_bio_merge(args),
+        "cad_convert" => tool_cad_convert(args),
+        "cad_merge" => tool_cad_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -437,6 +439,12 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("forbid_water_hetatm")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        max_cad_entities: args
+            .get("max_cad_entities")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok()),
+        max_cad_width_mm: args.get("max_cad_width_mm").and_then(Value::as_f64),
+        min_cad_feature_mm: args.get("min_cad_feature_mm").and_then(Value::as_f64),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -1119,25 +1127,160 @@ fn tool_bio_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 157 formats and 105 operations in one JSON object")]
-fn tool_list_formats() -> Value {
-    let formats: Vec<Value> = Format::all()
-        .iter()
-        .map(|f| {
-            json!({
-                "format": f,
-                "extension": f.extension(),
-                "kind": f.kind(),
-                "mime": f.mime_type(),
-                "export_targets": f.export_targets(),
-            })
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps all 9 CAD/PCB/CAM operation arguments onto export2-core"
+)]
+fn tool_cad_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+
+    let mut ops = Vec::new();
+    if let Some(factor) = args.get("scale").and_then(Value::as_f64) {
+        ops.push(Operation::CadScale { factor });
+    }
+    if let Some(margin_mm) = args.get("normalize_origin_mm").and_then(Value::as_f64) {
+        ops.push(Operation::CadNormalizeOrigin { margin_mm });
+    } else if args
+        .get("normalize_origin")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::CadNormalizeOrigin { margin_mm: 0.0 });
+    }
+    if let Some(pattern) = args.get("filter_layer").and_then(Value::as_str) {
+        ops.push(Operation::CadFilterLayer {
+            pattern: pattern.to_owned(),
+            keep: true,
+        });
+    }
+    if let Some(pattern) = args.get("strip_layer").and_then(Value::as_str) {
+        ops.push(Operation::CadFilterLayer {
+            pattern: pattern.to_owned(),
+            keep: false,
+        });
+    }
+    if let Some(layer_name) = args.get("flatten_layers").and_then(Value::as_str) {
+        ops.push(Operation::CadFlattenLayers {
+            layer_name: layer_name.to_owned(),
+        });
+    } else if args
+        .get("flatten_layers")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::CadFlattenLayers {
+            layer_name: "0".to_owned(),
+        });
+    }
+    if args
+        .get("optimize_toolpath")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::CadOptimizeToolpath);
+    }
+    if let Some(tolerance_mm) = args.get("simplify_mm").and_then(Value::as_f64) {
+        ops.push(Operation::CadSimplify { tolerance_mm });
+    }
+    if let Some(distance_mm) = args.get("offset_mm").and_then(Value::as_f64) {
+        ops.push(Operation::CadOffset { distance_mm });
+    }
+    if let (Some(cols), Some(rows)) = (
+        args.get("panel_cols").and_then(Value::as_u64),
+        args.get("panel_rows").and_then(Value::as_u64),
+    ) {
+        let spacing_mm = args
+            .get("panel_spacing_mm")
+            .and_then(Value::as_f64)
+            .unwrap_or(2.0);
+        ops.push(Operation::CadPanelize {
+            cols: usize::try_from(cols).unwrap_or(2).clamp(1, 32),
+            rows: usize::try_from(rows).unwrap_or(2).clamp(1, 32),
+            spacing_mm,
+        });
+    }
+    if let Some(depth_mm) = args.get("extrude_mm").and_then(Value::as_f64) {
+        ops.push(Operation::CadExtrude { depth_mm });
+    }
+
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "cad_after": res.after.cad,
+    }))
+}
+
+fn tool_cad_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
         })
-        .collect();
-    json!({
-        "count": formats.len(),
-        "formats": formats,
-        "operations": [
-            "strip-layers",
+        .unwrap_or(Format::Dxf);
+    let mut named = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("layer.dxf")
+            .to_owned();
+        named.push((name, bytes));
+    }
+    let merged = merge_cad(&named, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 164 formats and 115 operations in one JSON object")]
+fn tool_list_formats() -> Value {
+    const OPERATIONS: &[&str] = &[
+        "strip-layers",
             "flatten",
             "recolor",
             "recolor-map",
@@ -1241,9 +1384,34 @@ fn tool_list_formats() -> Value {
             "bio-center-molecule",
             "bio-strip-metadata",
             "bio-find-orfs",
+            "cad-scale",
+            "cad-normalize-origin",
+            "cad-filter-layer",
+            "cad-flatten-layers",
+            "cad-optimize-toolpath",
+            "cad-simplify",
+            "cad-offset",
+            "cad-panelize",
+            "cad-extrude",
             "optimize",
-            "exec"
-        ]
+            "exec",
+    ];
+    let formats: Vec<Value> = Format::all()
+        .iter()
+        .map(|f| {
+            json!({
+                "format": f,
+                "extension": f.extension(),
+                "kind": f.kind(),
+                "mime": f.mime_type(),
+                "export_targets": f.export_targets(),
+            })
+        })
+        .collect();
+    json!({
+        "count": formats.len(),
+        "formats": formats,
+        "operations": OPERATIONS,
     })
 }
 
@@ -1364,6 +1532,9 @@ fn tool_definitions() -> Value {
                     "forbid_hidden_layers": { "type": "boolean" },
                     "forbid_animations": { "type": "boolean" },
                     "max_triangles": { "type": "integer" },
+                    "max_cad_entities": { "type": "integer" },
+                    "max_cad_width_mm": { "type": "number" },
+                    "min_cad_feature_mm": { "type": "number" },
                     "fix": { "type": "boolean", "description": "Automatically repair fixable violations in place." }
                 },
                 "required": ["input"]
@@ -1689,6 +1860,45 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input bio or molecular paths." },
                     "output": { "type": "string", "description": "Destination merged file path." },
                     "format": { "type": "string", "description": "Optional target format (default inferred from output or fasta)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "cad_convert",
+            "description": "Inspect, transform (scale, normalize origin, filter/flatten layers, TSP toolpath optimization, RDP simplify, kerf offset, PCB panelize, 3D extrude), render technical SVG/PNG blueprints or 3D OBJ/STL/GLB meshes, and cross-convert 2D CAD, PCB & CAM formats (dxf, gcode, hpgl, gerber, excellon, kicad-pcb, step, iges, dst).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input CAD, PCB, or CAM file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "scale": { "type": "number", "description": "Uniform scale factor (e.g. 25.4 for in->mm)." },
+                    "normalize_origin": { "type": "boolean", "description": "Snap lower-left bounding box to (0,0)." },
+                    "normalize_origin_mm": { "type": "number", "description": "Snap lower-left bounding box to (margin, margin) mm." },
+                    "filter_layer": { "type": "string", "description": "Keep only layers matching this glob/substring." },
+                    "strip_layer": { "type": "string", "description": "Remove layers matching this glob/substring." },
+                    "flatten_layers": { "type": "string", "description": "Flatten all layers into one destination layer name." },
+                    "optimize_toolpath": { "type": "boolean", "description": "Greedy nearest-neighbor TSP reordering to minimize rapid travel." },
+                    "simplify_mm": { "type": "number", "description": "Ramer-Douglas-Peucker polyline tolerance in mm." },
+                    "offset_mm": { "type": "number", "description": "Kerf / cutter radius compensation offset in mm." },
+                    "panel_cols": { "type": "integer", "description": "Panelization columns (1..=32)." },
+                    "panel_rows": { "type": "integer", "description": "Panelization rows (1..=32)." },
+                    "panel_spacing_mm": { "type": "number", "description": "Gap between panel copies in mm." },
+                    "extrude_mm": { "type": "number", "description": "3D extrusion or PCB thickness in mm." }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "cad_merge",
+            "description": "Merge multiple 2D CAD, Gerber, Excellon drill, KiCad PCB, DXF, or G-Code files into one unified stackup (DXF, Gerber, KiCad PCB, SVG blueprint, OBJ/STL/GLB, or BOM JSON).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input CAD/PCB/CAM paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default inferred from output or dxf)." }
                 },
                 "required": ["inputs", "output"]
             }
