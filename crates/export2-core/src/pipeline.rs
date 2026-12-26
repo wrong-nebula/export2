@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    audio, bio, codegen, data, document, font, formats_ext, geo, glb, localization, lottie,
+    audio, bio, cad, codegen, data, document, font, formats_ext, geo, glb, localization, lottie,
     mesh_pro, palette, photo, psd, raster, subtitle, svg, video,
 };
 use crate::error::{Error, Result};
@@ -217,6 +217,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Pdb
         | Format::Mmcif
         | Format::Sdf => bio::inspect(format, bytes),
+        Format::Dxf
+        | Format::Gcode
+        | Format::Hpgl
+        | Format::Gerber
+        | Format::Excellon
+        | Format::KicadPcb
+        | Format::Step
+        | Format::Iges
+        | Format::Dst => cad::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -228,8 +237,6 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Tres
         | Format::Ascii
         | Format::Ansi
-        | Format::Gcode
-        | Format::Hpgl
         | Format::Plist
         | Format::Xcassets
         | Format::Glsl
@@ -680,6 +687,15 @@ pub fn process_bytes_with_options(
         | Format::Pdb
         | Format::Mmcif
         | Format::Sdf => bio::process(source_format, bytes, output_format, ops, quality)?,
+        Format::Dxf
+        | Format::Gcode
+        | Format::Hpgl
+        | Format::Gerber
+        | Format::Excellon
+        | Format::KicadPcb
+        | Format::Step
+        | Format::Iges
+        | Format::Dst => cad::process(source_format, bytes, output_format, ops, quality)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -691,8 +707,6 @@ pub fn process_bytes_with_options(
         | Format::Tres
         | Format::Ascii
         | Format::Ansi
-        | Format::Gcode
-        | Format::Hpgl
         | Format::Plist
         | Format::Xcassets
         | Format::Glsl

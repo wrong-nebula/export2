@@ -44,6 +44,8 @@ pub enum MediaKind {
     Geo,
     /// Scientific, bioinformatics, genomics, and molecular structure formats (`FASTA`, `FASTQ`, `GenBank`, `GFF3`, `BED`, `BioVCF`, `PDB`, `mmCIF`, `SDF/MOL`).
     Bio,
+    /// 2D CAD, technical drawings, PCB artwork, CNC/laser toolpaths, and CAM formats (`DXF`, `G-Code`, `HP-GL`, `Gerber`, `Excellon`, `KiCad PCB`, `STEP`, `IGES`, `DST`).
+    Cad,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -371,10 +373,25 @@ pub enum Format {
     Mmcif,
     /// MDL V2000/V3000 Molecular Structure-Data File (`.sdf`, `.mol`).
     Sdf,
+    /// `AutoCAD` DXF ASCII 2D CAD drawing (`.dxf`).
+    Dxf,
+    /// RS-274X / Gerber X2 PCB fabrication artwork (`.gbr`, `.gtl`, `.gbl`, `.gts`, `.gbs`, `.gto`, `.gbo`, `.gko`, `.gm1`).
+    Gerber,
+    /// Excellon NC PCB drill & routed slot file (`.drl`, `.xln`, `.exc`).
+    Excellon,
+    /// `KiCad` S-expression PCB layout document (`.kicad_pcb`).
+    #[serde(rename = "kicad-pcb")]
+    KicadPcb,
+    /// ISO 10303-21 STEP AP214 CAD geometry exchange (`.step`, `.stp`).
+    Step,
+    /// ANSI / ISO IGES 5.3 fixed-width CAD geometry exchange (`.igs`, `.iges`).
+    Iges,
+    /// Tajima DST binary embroidery stitch CAM format (`.dst`).
+    Dst,
 }
 
 impl Format {
-    /// Returns a slice of all 157 core media formats supported by `export2-core`.
+    /// Returns a slice of all 164 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -401,6 +418,8 @@ impl Format {
             Self::Dotenv, Self::Ics, Self::Vcf, Self::GeojsonSeq, Self::Kml, Self::Kmz, Self::Gpx,
             Self::Topojson, Self::Wkt, Self::Polyline, Self::Shp, Self::Fasta, Self::Fastq,
             Self::Genbank, Self::Gff3, Self::Bed, Self::BioVcf, Self::Pdb, Self::Mmcif, Self::Sdf,
+            Self::Dxf, Self::Gerber, Self::Excellon, Self::KicadPcb, Self::Step, Self::Iges,
+            Self::Dst,
         ]
     }
 }
@@ -839,6 +858,34 @@ const BIO_MOL_EXPORT_TARGETS: &[Format] = &[
     Format::DataUri,
 ];
 
+const CAD_EXPORT_TARGETS: &[Format] = &[
+    Format::Dxf,
+    Format::Gcode,
+    Format::Hpgl,
+    Format::Gerber,
+    Format::Excellon,
+    Format::KicadPcb,
+    Format::Step,
+    Format::Iges,
+    Format::Dst,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Pdf,
+    Format::Html,
+    Format::Obj,
+    Format::Stl,
+    Format::Ply,
+    Format::Glb,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Ascii,
+    Format::Plist,
+    Format::DataUri,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1000,6 +1047,13 @@ impl Format {
             Self::Pdb => "pdb",
             Self::Mmcif => "cif",
             Self::Sdf => "sdf",
+            Self::Dxf => "dxf",
+            Self::Gerber => "gbr",
+            Self::Excellon => "drl",
+            Self::KicadPcb => "kicad_pcb",
+            Self::Step => "step",
+            Self::Iges => "iges",
+            Self::Dst => "dst",
         }
     }
 
@@ -1059,8 +1113,6 @@ impl Format {
             | Self::Svelte
             | Self::VectorDrawable
             | Self::SwiftUi
-            | Self::Gcode
-            | Self::Hpgl
             | Self::Ascii
             | Self::Ansi => MediaKind::Vector,
             Self::Lottie | Self::DotLottie | Self::Smil => MediaKind::Animation,
@@ -1155,6 +1207,15 @@ impl Format {
             | Self::Pdb
             | Self::Mmcif
             | Self::Sdf => MediaKind::Bio,
+            Self::Dxf
+            | Self::Gcode
+            | Self::Hpgl
+            | Self::Gerber
+            | Self::Excellon
+            | Self::KicadPcb
+            | Self::Step
+            | Self::Iges
+            | Self::Dst => MediaKind::Cad,
         }
     }
 
@@ -1216,6 +1277,12 @@ impl Format {
     #[must_use]
     pub const fn is_bio_molecule(self) -> bool {
         matches!(self, Self::Pdb | Self::Mmcif | Self::Sdf)
+    }
+
+    /// Returns `true` when this format is a 2D CAD, PCB, CNC/laser toolpath, or CAM format.
+    #[must_use]
+    pub const fn is_cad(self) -> bool {
+        matches!(self.kind(), MediaKind::Cad)
     }
 
     /// Returns MIME type used for data-URI previews and browser rendering.
@@ -1303,13 +1370,19 @@ impl Format {
             | Self::Genbank
             | Self::Gff3
             | Self::Bed
-            | Self::BioVcf => "text/plain",
+            | Self::BioVcf
+            | Self::Excellon
+            | Self::KicadPcb => "text/plain",
+            Self::Dxf => "image/vnd.dxf",
+            Self::Gerber => "application/vnd.gerber",
+            Self::Step => "application/step",
+            Self::Iges => "model/iges",
             Self::Pdb => "chemical/x-pdb",
             Self::Mmcif => "chemical/x-mmcif",
             Self::Sdf => "chemical/x-mdl-sdfile",
             Self::Stl => "model/stl",
             Self::Usdz => "model/vnd.usdz+zip",
-            Self::Ase | Self::Aco | Self::Shp => "application/octet-stream",
+            Self::Ase | Self::Aco | Self::Shp | Self::Dst => "application/octet-stream",
             Self::Ttf => "font/ttf",
             Self::Otf => "font/otf",
             Self::Woff => "font/woff",
@@ -1436,8 +1509,15 @@ impl Format {
             Self::Tres => &[Self::Tres],
             Self::Ascii => &[Self::Ascii],
             Self::Ansi => &[Self::Ansi],
-            Self::Gcode => &[Self::Gcode],
-            Self::Hpgl => &[Self::Hpgl],
+            Self::Dxf
+            | Self::Gcode
+            | Self::Hpgl
+            | Self::Gerber
+            | Self::Excellon
+            | Self::KicadPcb
+            | Self::Step
+            | Self::Iges
+            | Self::Dst => CAD_EXPORT_TARGETS,
             Self::Geojson
             | Self::GeojsonSeq
             | Self::Kml
@@ -1623,6 +1703,16 @@ impl Format {
                     "wkt" | "ewkt" => return Ok(Self::Wkt),
                     "polyline" | "poly" => return Ok(Self::Polyline),
                     "shp" => return Ok(Self::Shp),
+                    "dxf" => return Ok(Self::Dxf),
+                    "gcode" | "nc" | "ngc" | "tap" | "cnc" => return Ok(Self::Gcode),
+                    "hpgl" | "hpg" | "plt" => return Ok(Self::Hpgl),
+                    "gbr" | "gerber" | "gtl" | "gbl" | "gts" | "gbs" | "gto" | "gbo" | "gko"
+                    | "gm1" => return Ok(Self::Gerber),
+                    "drl" | "xln" | "exc" | "excellon" => return Ok(Self::Excellon),
+                    "kicad_pcb" | "kicadpcb" => return Ok(Self::KicadPcb),
+                    "step" | "stp" => return Ok(Self::Step),
+                    "igs" | "iges" => return Ok(Self::Iges),
+                    "dst" => return Ok(Self::Dst),
                     _ => {}
                 }
             }
@@ -1961,6 +2051,14 @@ impl Format {
                 return Some(Self::Aco);
             }
         }
+        // Tajima DST binary embroidery stitch CAM (.dst): 512-byte ASCII header + 3-byte stitch packets
+        if bytes.len() >= 515
+            && bytes.starts_with(b"LA:")
+            && bytes[..512].windows(3).any(|w| w == b"ST:")
+            && bytes[..512].windows(3).any(|w| w == b"CO:")
+        {
+            return Some(Self::Dst);
+        }
 
         // Text-based XML / JSON / 3D / Palette / Subtitle / Playlist / G-Code detection.
         let prefix = std::str::from_utf8(&bytes[..bytes.len().min(4096)]).ok()?;
@@ -2057,6 +2155,30 @@ impl Format {
             return Some(Self::Wrl);
         }
         if trimmed.starts_with("; Export2 G-Code") {
+            return Some(Self::Gcode);
+        }
+        if trimmed.starts_with("ISO-10303-21;") {
+            return Some(Self::Step);
+        }
+        if trimmed.starts_with("(kicad_pcb") {
+            return Some(Self::KicadPcb);
+        }
+        if looks_like_gerber(trimmed) {
+            return Some(Self::Gerber);
+        }
+        if looks_like_excellon(trimmed) {
+            return Some(Self::Excellon);
+        }
+        if looks_like_dxf(trimmed) {
+            return Some(Self::Dxf);
+        }
+        if looks_like_iges(trimmed) {
+            return Some(Self::Iges);
+        }
+        if looks_like_hpgl(trimmed) {
+            return Some(Self::Hpgl);
+        }
+        if looks_like_gcode(trimmed) {
             return Some(Self::Gcode);
         }
         if trimmed.starts_with("<COLLADA") || (trimmed.starts_with("<?xml") && trimmed.contains("<COLLADA")) {
@@ -2400,6 +2522,103 @@ fn looks_like_lrc(s: &str) -> bool {
     })
 }
 
+fn looks_like_dxf(s: &str) -> bool {
+    let mut has_section = false;
+    let mut has_cad_marker = false;
+    for line in s.lines().take(80) {
+        let t = line.trim();
+        if t.eq_ignore_ascii_case("SECTION") {
+            has_section = true;
+        } else if t.eq_ignore_ascii_case("HEADER")
+            || t.eq_ignore_ascii_case("ENTITIES")
+            || t.eq_ignore_ascii_case("TABLES")
+            || t.eq_ignore_ascii_case("BLOCKS")
+        {
+            has_cad_marker = true;
+        }
+    }
+    has_section && has_cad_marker
+}
+
+fn looks_like_gerber(s: &str) -> bool {
+    s.contains("%FSLA")
+        || s.contains("%FSTA")
+        || s.contains("%MOMM*%")
+        || s.contains("%MOIN*%")
+        || s.contains("%TF.FileFunction")
+        || (s.contains("%ADD") && s.contains("*%"))
+}
+
+fn looks_like_excellon(s: &str) -> bool {
+    let mut has_m48 = false;
+    let mut has_drill_marker = false;
+    for line in s.lines().take(32) {
+        let t = line.trim();
+        if t == "M48" || t.starts_with("M48;") {
+            has_m48 = true;
+        } else if t.starts_with("METRIC")
+            || t.starts_with("INCH")
+            || (t.starts_with('T') && t.contains('C'))
+        {
+            has_drill_marker = true;
+        }
+    }
+    has_m48 && has_drill_marker
+}
+
+fn looks_like_iges(s: &str) -> bool {
+    let mut valid = 0usize;
+    for line in s.lines().take(6) {
+        let raw = line.trim_end_matches('\r');
+        if raw.len() == 80 {
+            let b = raw.as_bytes();
+            let sec = b[72];
+            if matches!(sec, b'S' | b'G' | b'D' | b'P' | b'T')
+                && raw[73..80].trim().chars().all(|c| c.is_ascii_digit())
+            {
+                valid += 1;
+            }
+        }
+    }
+    valid >= 2
+}
+
+fn looks_like_hpgl(s: &str) -> bool {
+    let upper = s.trim_start().to_ascii_uppercase();
+    if upper.starts_with("IN;") || upper.starts_with("SP") && upper.contains(';') {
+        return upper.contains("PU") || upper.contains("PD") || upper.contains("PA") || upper.contains("CI");
+    }
+    (upper.starts_with("PU") || upper.starts_with("PD")) && upper.contains(';')
+}
+
+fn looks_like_gcode(s: &str) -> bool {
+    let mut g_cmds = 0usize;
+    let mut has_coord = false;
+    for line in s.lines().take(48) {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with(';') || t.starts_with('(') {
+            continue;
+        }
+        let upper = t.to_ascii_uppercase();
+        let first = upper.split_whitespace().next().unwrap_or("");
+        if matches!(
+            first,
+            "G0" | "G00" | "G1" | "G01" | "G2" | "G02" | "G3" | "G03" | "G20" | "G21" | "G90" | "G91"
+        ) || (first.starts_with("G0") || first.starts_with("G1") || first.starts_with("G2") || first.starts_with("G3"))
+            && first.len() >= 2
+            && first.as_bytes()[1].is_ascii_digit()
+        {
+            g_cmds += 1;
+            if upper.contains(" X") || upper.contains(" Y") || upper.contains(" Z")
+                || upper.starts_with("G0X") || upper.starts_with("G1X")
+            {
+                has_coord = true;
+            }
+        }
+    }
+    g_cmds >= 2 && has_coord
+}
+
 fn png_has_actl_chunk(bytes: &[u8]) -> bool {
     let mut pos = 8usize;
     while bytes.len().saturating_sub(pos) >= 12 {
@@ -2581,6 +2800,13 @@ impl fmt::Display for Format {
             Self::Pdb => "pdb",
             Self::Mmcif => "mmcif",
             Self::Sdf => "sdf",
+            Self::Dxf => "dxf",
+            Self::Gerber => "gerber",
+            Self::Excellon => "excellon",
+            Self::KicadPcb => "kicad-pcb",
+            Self::Step => "step",
+            Self::Iges => "iges",
+            Self::Dst => "dst",
         })
     }
 }
@@ -2625,7 +2851,7 @@ impl FromStr for Format {
             "tres" => Ok(Self::Tres),
             "ascii" | "txt" => Ok(Self::Ascii),
             "ansi" | "ans" => Ok(Self::Ansi),
-            "gcode" | "nc" => Ok(Self::Gcode),
+            "gcode" | "nc" | "ngc" | "tap" | "cnc" => Ok(Self::Gcode),
             "psd" => Ok(Self::Psd),
             "tokens" | "dtcg" => Ok(Self::Tokens),
             "css" => Ok(Self::Css),
@@ -2672,7 +2898,7 @@ impl FromStr for Format {
             "woff" => Ok(Self::Woff),
             "vue" => Ok(Self::Vue),
             "svelte" => Ok(Self::Svelte),
-            "hpgl" | "plt" => Ok(Self::Hpgl),
+            "hpgl" | "plt" | "hpg" => Ok(Self::Hpgl),
             "ps" => Ok(Self::Ps),
             "plist" => Ok(Self::Plist),
             "xcassets" => Ok(Self::Xcassets),
@@ -2753,6 +2979,15 @@ impl FromStr for Format {
             "pdb" | "ent" => Ok(Self::Pdb),
             "mmcif" | "cif" => Ok(Self::Mmcif),
             "sdf" | "mol" => Ok(Self::Sdf),
+            "dxf" => Ok(Self::Dxf),
+            "gerber" | "gbr" | "gtl" | "gbl" | "gts" | "gbs" | "gto" | "gbo" | "gko" | "gm1" => {
+                Ok(Self::Gerber)
+            }
+            "excellon" | "drl" | "xln" | "exc" => Ok(Self::Excellon),
+            "kicad-pcb" | "kicad_pcb" | "kicadpcb" => Ok(Self::KicadPcb),
+            "step" | "stp" => Ok(Self::Step),
+            "iges" | "igs" => Ok(Self::Iges),
+            "dst" => Ok(Self::Dst),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

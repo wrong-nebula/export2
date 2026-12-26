@@ -240,6 +240,24 @@ function summarizeOp(op: Operation): string {
       return "strip bio metadata";
     case "bio-find-orfs":
       return `6-frame ORFs (>=${op.min_aa}aa)`;
+    case "cad-scale":
+      return `scale x${op.factor}`;
+    case "cad-normalize-origin":
+      return `origin (${op.margin_mm}mm)`;
+    case "cad-filter-layer":
+      return `${op.keep ? "keep" : "strip"} ${op.pattern}`;
+    case "cad-flatten-layers":
+      return `flatten -> ${op.layer_name}`;
+    case "cad-optimize-toolpath":
+      return "TSP toolpath";
+    case "cad-simplify":
+      return `RDP ${op.tolerance_mm}mm`;
+    case "cad-offset":
+      return `kerf ${op.distance_mm >= 0 ? "+" : ""}${op.distance_mm}mm`;
+    case "cad-panelize":
+      return `panel ${op.cols}x${op.rows}`;
+    case "cad-extrude":
+      return `extrude ${op.depth_mm}mm`;
     case "optimize":
       return "compact output";
   }

@@ -90,6 +90,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         localization: None,
         geo: None,
         bio: None,
+        cad: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -479,6 +480,15 @@ fn apply_3d_op(
         | Operation::BioCenterMolecule
         | Operation::BioStripMetadata
         | Operation::BioFindOrfs { .. }
+        | Operation::CadScale { .. }
+        | Operation::CadNormalizeOrigin { .. }
+        | Operation::CadFilterLayer { .. }
+        | Operation::CadFlattenLayers { .. }
+        | Operation::CadOptimizeToolpath
+        | Operation::CadSimplify { .. }
+        | Operation::CadOffset { .. }
+        | Operation::CadPanelize { .. }
+        | Operation::CadExtrude { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1147,6 +1157,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         localization: None,
         geo: None,
         bio: None,
+        cad: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1181,6 +1192,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         localization: None,
         geo: None,
         bio: None,
+        cad: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

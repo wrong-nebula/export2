@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "CAD, PCB & CAM"
     | "Scientific & Bio"
     | "Geospatial & GIS"
     | "Localization & Config"
@@ -39,6 +40,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // 2D CAD, Technical Drawings, PCB Artwork & CAM (9)
+  { format: "dxf", ext: ".dxf", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "AutoCAD DXF 2D CAD drawings (lines, polylines, circles, arcs, layers, $INSUNITS) <-> G-Code, Gerber, STEP, SVG blueprint & 3D OBJ/STL", sampleId: "sample-dxf" },
+  { format: "gcode", ext: ".gcode", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "CNC / laser / plotter G-Code toolpaths (G0/G1/G2/G3, G20/G21, F/T): TSP rapid optimization, machining time, blueprint SVG & DXF", sampleId: "sample-gcode" },
+  { format: "hpgl", ext: ".hpgl", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "HP-GL/2 pen plotter vector toolpaths (PU/PD/SP/CI/EA/LB) for AxiDraw & vinyl cutters <-> DXF, G-Code & SVG", sampleId: "sample-dxf" },
+  { format: "gerber", ext: ".gbr", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "RS-274X / Gerber X2 PCB copper artwork (apertures, traces, flashed pads, G36/G37 pours) <-> KiCad, DXF, SVG & 3D PCB", sampleId: "sample-gerber" },
+  { format: "excellon", ext: ".drl", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "Excellon NC PCB drill & G85 routed slot files (M48 tool table, DRC min drill check) <-> Gerber, KiCad, G-Code & DXF", sampleId: "sample-excellon" },
+  { format: "kicad-pcb", ext: ".kicad_pcb", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "KiCad S-expression PCB layouts (F.Cu traces, vias, footprints, Edge.Cuts, panelization) <-> Gerber, Excellon, DXF & 3D STL/GLB", sampleId: "sample-kicad" },
+  { format: "step", ext: ".step", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "ISO 10303-21 STEP AP214 CAD geometry (points, edges, circles, polylines) <-> DXF, IGES, SVG blueprint & 3D meshes", sampleId: "sample-dxf" },
+  { format: "iges", ext: ".igs", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "ANSI / ISO IGES 5.3 fixed-width 80-column CAD exchange (lines, arcs, polylines, points) <-> DXF, STEP & G-Code", sampleId: "sample-dxf" },
+  { format: "dst", ext: ".dst", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "Tajima DST binary embroidery stitch CAM (512-byte header + balanced-ternary stitches, thread changes) <-> DXF, SVG & G-Code", sampleId: "sample-dxf" },
+
   // Scientific, Bioinformatics, Genomics & Molecular Structure (9)
   { format: "fasta", ext: ".fasta", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "FASTA DNA/RNA/protein sequences: IUPAC revcomp, transcribe, NCBI translate, GC% SVG profile & CSV/XLSX bridge", sampleId: "sample-fasta" },
   { format: "fastq", ext: ".fastq", category: "Scientific & Bio", io: "Read / Write", engine: "export2-wasm", summary: "FASTQ sequencing reads with Phred+33 quality scores, 5'/3' Q-trimming, quality filter & Q20/Q30 chart", sampleId: "sample-fastq" },
@@ -196,8 +208,6 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
   // Vector & Code (10)
   { format: "svg", ext: ".svg", category: "Vector & Code", io: "Read / Write", engine: "export2-wasm", summary: "Group strip/flatten, recolor, Bezier trace & waveform bridge", sampleId: "sample-svg" },
   { format: "ai", ext: ".ai", category: "Vector & Code", io: "Read / Write", engine: "Clipen WASM", summary: "Adobe Illustrator vector import & export", sampleId: "sample-svg" },
-  { format: "dxf", ext: ".dxf", category: "Vector & Code", io: "Write Only", engine: "Clipen WASM", summary: "AutoCAD 2D DXF polylines for laser & CNC", sampleId: "sample-svg" },
-  { format: "hpgl", ext: ".hpgl", category: "Vector & Code", io: "Write Only", engine: "export2-wasm", summary: "HP-GL/2 pen plotter toolpaths for AxiDraw & vinyl cutters", sampleId: "sample-svg" },
   { format: "tsx", ext: ".tsx", category: "Vector & Code", io: "Write Only", engine: "export2-wasm", summary: "Typed React SVGProps<SVGSVGElement> icon component", sampleId: "sample-svg" },
   { format: "vue", ext: ".vue", category: "Vector & Code", io: "Write Only", engine: "export2-wasm", summary: "Typed Vue 3 <script setup lang=\"ts\"> icon component", sampleId: "sample-svg" },
   { format: "svelte", ext: ".svelte", category: "Vector & Code", io: "Write Only", engine: "export2-wasm", summary: "Typed Svelte 5 $props() icon component", sampleId: "sample-svg" },
@@ -222,13 +232,11 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
   { format: "dae", ext: ".dae", category: "3D & CNC", io: "Write Only", engine: "export2-wasm", summary: "COLLADA 1.4.1 XML interchange for SketchUp / Blender / Gazebo", sampleId: "sample-glb" },
   { format: "x3d", ext: ".x3d", category: "3D & CNC", io: "Write Only", engine: "export2-wasm", summary: "Web3D Consortium ISO X3D XML 3D scene", sampleId: "sample-glb" },
   { format: "wrl", ext: ".wrl", category: "3D & CNC", io: "Write Only", engine: "export2-wasm", summary: "VRML97 IndexedFaceSet 3D interchange & KiCad/ECAD", sampleId: "sample-glb" },
-  { format: "gcode", ext: ".gcode", category: "3D & CNC", io: "Write Only", engine: "export2-wasm", summary: "Metric 2.5D CNC / laser-cutter G-Code toolpaths from SVG or 3D", sampleId: "sample-svg" },
   { format: "obj", ext: ".obj", category: "3D & CNC", io: "Read / Write", engine: "export2-wasm", summary: "Wavefront OBJ mesh interchange", sampleId: "sample-glb" },
   { format: "stl", ext: ".stl", category: "3D & CNC", io: "Read / Write", engine: "export2-wasm", summary: "Binary STL watertight 3D printing mesh", sampleId: "sample-glb" },
   { format: "fbx", ext: ".fbx", category: "3D & CNC", io: "Write Only", engine: "export2-wasm", summary: "Autodesk FBX 7.4 ASCII mesh for Maya / Unreal / Unity", sampleId: "sample-glb" },
   { format: "mjcf", ext: ".mjcf", category: "3D & CNC", io: "Write Only", engine: "export2-wasm", summary: "MuJoCo robotics XML scene with inline mesh buffers", sampleId: "sample-ply" },
   { format: "scad", ext: ".scad", category: "3D & CNC", io: "Write Only", engine: "export2-wasm", summary: "OpenSCAD polyhedron script for parametric makers", sampleId: "sample-ply" },
-  { format: "step", ext: ".step", category: "3D & CNC", io: "Write Only", engine: "Sculta WASM", summary: "ISO 10303-21 analytic STEP CAD solid", sampleId: "sample-glb" },
   { format: "3mf", ext: ".3mf", category: "3D & CNC", io: "Write Only", engine: "Sculta WASM", summary: "3D Manufacturing Format slicer package", sampleId: "sample-glb" },
   { format: "usda", ext: ".usda", category: "3D & CNC", io: "Write Only", engine: "Hullyeah WASM", summary: "OpenUSD ASCII scene with UCX collision hulls", sampleId: "sample-glb" },
   { format: "tscn", ext: ".tscn", category: "3D & CNC", io: "Write Only", engine: "Hullyeah WASM", summary: "Godot 4 scene resource", sampleId: "sample-glb" },
@@ -242,6 +250,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "CAD, PCB & CAM",
   "Scientific & Bio",
   "Geospatial & GIS",
   "Localization & Config",

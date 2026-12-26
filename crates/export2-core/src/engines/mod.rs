@@ -2,6 +2,7 @@
 
 pub(crate) mod audio;
 pub(crate) mod bio;
+pub(crate) mod cad;
 pub(crate) mod codegen;
 pub(crate) mod data;
 pub(crate) mod document;

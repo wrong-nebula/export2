@@ -49,6 +49,9 @@ pub struct AssetInspection {
     /// Scientific, bioinformatics, genomics, and 3D molecular structure metadata (`FASTA`, `FASTQ`, `GenBank`, `GFF3`, `BED`, `BioVCF`, `PDB`, `mmCIF`, `SDF/MOL`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bio: Option<BioInfo>,
+    /// 2D CAD, technical drawing, PCB artwork, CNC/laser toolpath, and CAM metadata (`DXF`, `G-Code`, `HP-GL`, `Gerber`, `Excellon`, `KiCad PCB`, `STEP`, `IGES`, `DST`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cad: Option<CadInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -75,6 +78,7 @@ impl AssetInspection {
             localization: None,
             geo: None,
             bio: None,
+            cad: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -468,4 +472,68 @@ pub struct BioInfo {
     /// Up to 12 leading records for instant inspection and UI preview.
     #[serde(default)]
     pub preview_records: Vec<BioRecordPreview>,
+}
+
+/// Preview summary for a single layer or tool inside a 2D CAD, PCB, or CAM file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CadLayerPreview {
+    /// Layer name, pen/tool ID, or PCB layer (`"0"`, `"F.Cu"`, `"Edge.Cuts"`, `"T01"`).
+    pub name: String,
+    /// Number of geometric entities, pads, drills, or stitches on this layer.
+    pub entity_count: usize,
+    /// Total cut, trace, or stitch length in millimeters.
+    pub cut_length_mm: f64,
+    /// Secondary manufacturing metric (e.g. `"0.80mm drill"`, `"0.25mm trace"`, `"1280 stitches"`).
+    pub metric: String,
+}
+
+/// Structural, DRC, and toolpath summary for 2D CAD, PCB, CNC, plotter, and stitch CAM assets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CadInfo {
+    /// CAD/CAM subdomain (`"drawing"`, `"toolpath"`, `"pcb"`, `"drill"`, `"embroidery"`, `"step"`, `"iges"`).
+    pub cad_kind: String,
+    /// Original drawing or machine units (`"mm"` or `"in"`).
+    pub units: String,
+    /// Total geometric entities (lines, polylines, circles, arcs, pads, drills, text).
+    pub entity_count: usize,
+    /// Number of distinct layers or thread colors.
+    pub layer_count: usize,
+    /// Discovered layer names (up to 32).
+    #[serde(default)]
+    pub layers: Vec<String>,
+    /// Number of distinct tools, apertures, pens, or thread colors.
+    pub tool_count: usize,
+    /// Number of drill hits or routed slots (`Excellon`, `KiCad PCB`, `DXF`).
+    pub drill_count: usize,
+    /// Number of flashed SMD/THT PCB pads (`Gerber`, `KiCad PCB`).
+    pub pad_count: usize,
+    /// Number of rapid air-travel / pen-up / jump moves.
+    pub rapid_move_count: usize,
+    /// Overall workpiece width in millimeters (`max_x - min_x`).
+    pub width_mm: f64,
+    /// Overall workpiece height in millimeters (`max_y - min_y`).
+    pub height_mm: f64,
+    /// Minimum Z depth in millimeters when 2.5D/3D coordinates are present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_z_mm: Option<f64>,
+    /// Maximum Z height in millimeters when 2.5D/3D coordinates are present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_z_mm: Option<f64>,
+    /// Bounding box `[min_x, min_y, max_x, max_y]` in millimeters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox: Option<[f64; 4]>,
+    /// Total cutting, drawing, copper trace, or stitch length in millimeters.
+    pub cut_length_mm: f64,
+    /// Total rapid air-travel, pen-up, or jump length in millimeters.
+    pub rapid_length_mm: f64,
+    /// Estimated CNC/plotter/drill/stitch machining time in seconds.
+    pub estimated_time_secs: f64,
+    /// Smallest trace width, aperture, or drill diameter in millimeters (for DRC checks).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_feature_mm: Option<f64>,
+    /// Count of open (unclosed) polylines or contours.
+    pub open_contour_count: usize,
+    /// Up to 12 leading layer/tool summaries for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_layers: Vec<CadLayerPreview>,
 }

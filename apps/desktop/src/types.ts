@@ -162,7 +162,12 @@ export type Format =
   | "biovcf"
   | "pdb"
   | "mmcif"
-  | "sdf";
+  | "sdf"
+  | "gerber"
+  | "excellon"
+  | "kicad-pcb"
+  | "iges"
+  | "dst";
 
 export type MediaKind =
   | "raster"
@@ -179,7 +184,8 @@ export type MediaKind =
   | "data"
   | "localization"
   | "geo"
-  | "bio";
+  | "bio"
+  | "cad";
 
 export interface LayerInfo {
   name: string;
@@ -360,6 +366,36 @@ export interface BioInfo {
   preview_records: BioRecordPreview[];
 }
 
+export interface CadLayerPreview {
+  name: string;
+  entity_count: number;
+  cut_length_mm: number;
+  metric: string;
+}
+
+export interface CadInfo {
+  cad_kind: string;
+  units: string;
+  entity_count: number;
+  layer_count: number;
+  layers: string[];
+  tool_count: number;
+  drill_count: number;
+  pad_count: number;
+  rapid_move_count: number;
+  width_mm: number;
+  height_mm: number;
+  min_z_mm?: number | null;
+  max_z_mm?: number | null;
+  bbox?: [number, number, number, number] | null;
+  cut_length_mm: number;
+  rapid_length_mm: number;
+  estimated_time_secs: number;
+  min_feature_mm?: number | null;
+  open_contour_count: number;
+  preview_layers: CadLayerPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -378,6 +414,7 @@ export interface AssetInspection {
   localization?: LocalizationInfo | null;
   geo?: GeoInfo | null;
   bio?: BioInfo | null;
+  cad?: CadInfo | null;
   export_targets: Format[];
 }
 
@@ -610,6 +647,15 @@ export type Operation =
   | { op: "bio-center-molecule" }
   | { op: "bio-strip-metadata" }
   | { op: "bio-find-orfs"; min_aa: number }
+  | { op: "cad-scale"; factor: number }
+  | { op: "cad-normalize-origin"; margin_mm: number }
+  | { op: "cad-filter-layer"; pattern: string; keep: boolean }
+  | { op: "cad-flatten-layers"; layer_name: string }
+  | { op: "cad-optimize-toolpath" }
+  | { op: "cad-simplify"; tolerance_mm: number }
+  | { op: "cad-offset"; distance_mm: number }
+  | { op: "cad-panelize"; cols: number; rows: number; spacing_mm: number }
+  | { op: "cad-extrude"; depth_mm: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -737,6 +783,9 @@ export interface AssetPolicy {
   min_bio_quality?: number | null;
   max_ambiguous_pct?: number | null;
   forbid_water_hetatm?: boolean;
+  max_cad_entities?: number | null;
+  max_cad_width_mm?: number | null;
+  min_cad_feature_mm?: number | null;
 }
 
 export interface PolicyViolation {

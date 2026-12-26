@@ -645,6 +645,34 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             .map_or(10usize, |n| (n as usize).clamp(3, 500));
         ops.push(Operation::BioFindOrfs { min_aa });
     }
+    if lower.contains("normalize origin") || lower.contains("snap to origin") || lower.contains("zero origin") {
+        ops.push(Operation::CadNormalizeOrigin { margin_mm: 0.0 });
+    }
+    if lower.contains("optimize toolpath") || lower.contains("minimize rapid") || lower.contains("tsp toolpath") {
+        ops.push(Operation::CadOptimizeToolpath);
+    }
+    if lower.contains("flatten layer") || lower.contains("merge cad layer") {
+        ops.push(Operation::CadFlattenLayers {
+            layer_name: "0".to_owned(),
+        });
+    }
+    if lower.contains("kerf") || lower.contains("cutter offset") || lower.contains("cad offset") {
+        ops.push(Operation::CadOffset { distance_mm: 0.1 });
+    }
+    if lower.contains("panelize") || lower.contains("step and repeat") {
+        let cols = if lower.contains("3x") { 3 } else { 2 };
+        let rows = if lower.contains("x3") { 3 } else { 2 };
+        ops.push(Operation::CadPanelize {
+            cols,
+            rows,
+            spacing_mm: 2.0,
+        });
+    }
+    if lower.contains("extrude") && (lower.contains("mm") || lower.contains("cad") || lower.contains("dxf") || lower.contains("pcb")) {
+        let depth_mm = extract_number_with_suffix(&lower, "mm")
+            .map_or(1.6, |n| f64::from(n).clamp(0.2, 200.0));
+        ops.push(Operation::CadExtrude { depth_mm });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -882,6 +910,22 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("cif", Format::Mmcif),
         ("sdf", Format::Sdf),
         ("mol", Format::Sdf),
+        ("dxf", Format::Dxf),
+        ("gerber", Format::Gerber),
+        ("gbr", Format::Gerber),
+        ("excellon", Format::Excellon),
+        ("drill", Format::Excellon),
+        ("drl", Format::Excellon),
+        ("kicad_pcb", Format::KicadPcb),
+        ("kicad-pcb", Format::KicadPcb),
+        ("kicad", Format::KicadPcb),
+        ("step", Format::Step),
+        ("stp", Format::Step),
+        ("iges", Format::Iges),
+        ("igs", Format::Iges),
+        ("tajima", Format::Dst),
+        ("embroidery", Format::Dst),
+        ("dst", Format::Dst),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

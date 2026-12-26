@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 157);
+    assert_eq!(Format::all().len(), 164);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -3234,4 +3234,179 @@ fn wave13_scientific_bio_genomics_and_molecular_structures() {
     let bb_svg = process_bytes(backbone_pdb, Some(Path::new("bb.pdb")), &[], Some(Format::Svg), None)
         .expect("backbone pdb -> svg");
     assert!(String::from_utf8_lossy(&bb_svg.bytes).contains("id=\"bio-ramachandran\""));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 14 2D CAD, PCB & CAM test covering all 9 formats, 9 ops, DRC, 3D extrusion, merge, and explode"
+)]
+fn wave14_cad_pcb_cam_dxf_gcode_hpgl_gerber_excellon_kicad_step_iges_dst() {
+    use std::path::Path;
+
+    let dxf = b"0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nLWPOLYLINE\n8\nOutline\n90\n4\n70\n1\n10\n10\n20\n10\n10\n90\n20\n10\n10\n90\n20\n55\n10\n10\n20\n55\n\
+0\nCIRCLE\n8\nHoles\n10\n20\n20\n20\n40\n2.5\n\
+0\nCIRCLE\n8\nHoles\n10\n80\n20\n45\n40\n2.5\n\
+0\nLINE\n8\nSlot\n10\n30\n20\n32.5\n11\n70\n21\n32.5\n\
+0\nTEXT\n8\nNotes\n10\n20\n20\n50\n40\n2.5\n1\nBRACKET REV A\n\
+0\nENDSEC\n0\nEOF\n";
+
+    // 1. Inspect DXF
+    let info = inspect_bytes(dxf, Some(Path::new("bracket.dxf"))).expect("inspect dxf");
+    assert_eq!(info.format, Format::Dxf);
+    assert_eq!(info.kind, export2_core::MediaKind::Cad);
+    let cad = info.cad.as_ref().expect("cad info");
+    assert_eq!(cad.entity_count, 5);
+    assert_eq!(cad.layer_count, 4);
+    assert!((cad.width_mm - 80.0).abs() < 0.1);
+    assert!((cad.height_mm - 45.0).abs() < 0.1);
+    assert!(cad.cut_length_mm > 250.0);
+
+    // 2. Cross-convert DXF across all 9 CAD/PCB/CAM formats + re-inspect each!
+    for target in [
+        Format::Dxf,
+        Format::Gcode,
+        Format::Hpgl,
+        Format::Gerber,
+        Format::Excellon,
+        Format::KicadPcb,
+        Format::Step,
+        Format::Iges,
+        Format::Dst,
+    ] {
+        let out = process_bytes(dxf, Some(Path::new("bracket.dxf")), &[], Some(target), None)
+            .unwrap_or_else(|e| panic!("dxf -> {target} failed: {e}"));
+        assert_eq!(out.output_format, target);
+        assert_ne!(out.bytes.len(), 0);
+        assert_eq!(
+            Format::sniff_bytes(&out.bytes),
+            Some(target),
+            "sniff_bytes failed for encoded {target}"
+        );
+        let reinsp = inspect_bytes(&out.bytes, None)
+            .unwrap_or_else(|e| panic!("re-inspect {target} failed: {e}"));
+        assert_eq!(reinsp.format, target);
+        assert!(reinsp.cad.as_ref().expect("cad").entity_count >= 1);
+    }
+
+    // 3. Blueprint SVG, PNG, PDF, HTML, 3D OBJ/STL/PLY/GLB, and BOM JSON/CSV/Markdown
+    for target in [
+        Format::Svg,
+        Format::Png,
+        Format::Pdf,
+        Format::Html,
+        Format::Obj,
+        Format::Stl,
+        Format::Ply,
+        Format::Glb,
+        Format::JsonData,
+        Format::Csv,
+        Format::Markdown,
+    ] {
+        let out = process_bytes(
+            dxf,
+            Some(Path::new("bracket.dxf")),
+            &[Operation::CadExtrude { depth_mm: 2.4 }],
+            Some(target),
+            None,
+        )
+        .unwrap_or_else(|e| panic!("dxf -> {target} failed: {e}"));
+        assert_ne!(out.bytes.len(), 0);
+        if target == Format::Svg {
+            let s = String::from_utf8_lossy(&out.bytes);
+            assert!(s.contains("id=\"cad-grid\""));
+            assert!(s.contains("id=\"cad-dimensions\""));
+            assert!(s.contains("id=\"cad-title-block\""));
+        }
+    }
+
+    // 4. All CAD ops: scale, normalize-origin, filter-layer, flatten-layers, TSP, simplify, kerf offset, panelize
+    let transformed = process_bytes(
+        dxf,
+        Some(Path::new("bracket.dxf")),
+        &[
+            Operation::CadFilterLayer {
+                pattern: "Notes".to_owned(),
+                keep: false,
+            },
+            Operation::CadScale { factor: 0.5 },
+            Operation::CadNormalizeOrigin { margin_mm: 5.0 },
+            Operation::CadOffset { distance_mm: 0.2 },
+            Operation::CadOptimizeToolpath,
+            Operation::CadFlattenLayers {
+                layer_name: "PROD".to_owned(),
+            },
+            Operation::CadPanelize {
+                cols: 2,
+                rows: 2,
+                spacing_mm: 2.0,
+            },
+        ],
+        Some(Format::Dxf),
+        None,
+    )
+    .expect("cad transform chain");
+    let tcad = transformed.after.cad.as_ref().expect("tcad");
+    assert_eq!(tcad.layer_count, 1);
+    assert_eq!(tcad.layers, vec!["PROD".to_owned()]);
+    assert_eq!(tcad.entity_count, 16); // 4 remaining entities * 2x2 panel
+
+    // 5. PCB Gerber + Excellon + KiCad PCB inspect & merge_cad stackup
+    let gerber = b"%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.2000*%\n%ADD11R,1.6000X1.0000*%\nD11*\nX5000000Y5000000D03*\nD10*\nG01*\nX5000000Y5000000D02*\nX20000000Y5000000D01*\nM02*\n";
+    let excellon = b"M48\nMETRIC,TZ\nT01C0.400\n%\nG90\nT01\nX5.000Y5.000\nX20.000Y5.000\nM30\n";
+    let gbr_info = inspect_bytes(gerber, Some(Path::new("top.gbr"))).expect("inspect gerber");
+    assert_eq!(gbr_info.cad.as_ref().expect("gbr").pad_count, 1);
+    let drl_info = inspect_bytes(excellon, Some(Path::new("board.drl"))).expect("inspect excellon");
+    assert_eq!(drl_info.cad.as_ref().expect("drl").drill_count, 2);
+
+    let merged_svg = export2_core::merge_cad(
+        &[
+            ("top.gbr".to_owned(), gerber.to_vec()),
+            ("board.drl".to_owned(), excellon.to_vec()),
+        ],
+        Format::Svg,
+    )
+    .expect("merge gerber + excellon -> svg");
+    assert!(String::from_utf8_lossy(&merged_svg).contains("id=\"cad-title-block\""));
+
+    // 6. Explode multi-layer DXF into per-layer files + blueprint.svg + manifest.json
+    let exploded = export2_core::explode_bytes(dxf, Some(Path::new("bracket.dxf"))).expect("explode dxf");
+    assert_eq!(exploded.source_format, Format::Dxf);
+    assert!(exploded.receipt.file_count >= 6); // 4 layers + blueprint.svg + manifest.json
+
+    // 7. Policy DRC & bed-size check + auto-fix
+    let policy = export2_core::AssetPolicy {
+        max_cad_width_mm: Some(50.0),
+        ..Default::default()
+    };
+    let checked = export2_core::check_bytes("bracket.dxf", dxf, &policy, true)
+        .expect("check + auto-fix oversized dxf");
+    assert!(checked.fixed);
+    assert_eq!(checked.violations.len(), 0);
+
+    // 8. Natural language compiler recognizes CAD ops & formats
+    let nl = export2_core::compile_natural_language_recipe(
+        "normalize origin, optimize toolpath, panelize 2x3 and export to gerber",
+    );
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::Gerber));
+    assert!(
+        nl.recipe.rules[0]
+            .ops
+            .iter()
+            .any(|o| matches!(o, Operation::CadNormalizeOrigin { .. }))
+    );
+    assert!(
+        nl.recipe.rules[0]
+            .ops
+            .iter()
+            .any(|o| matches!(o, Operation::CadOptimizeToolpath))
+    );
+    assert!(
+        nl.recipe.rules[0]
+            .ops
+            .iter()
+            .any(|o| matches!(o, Operation::CadPanelize { cols: 2, rows: 3, .. }))
+    );
 }

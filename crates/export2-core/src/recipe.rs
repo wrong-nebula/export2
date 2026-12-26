@@ -517,6 +517,57 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: "bio-find-orfs min_aa must be >= 1".to_owned(),
                 });
             }
+            Operation::CadScale { factor } if !factor.is_finite() || *factor <= 0.0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("cad-scale factor must be positive and finite, got {factor}"),
+                });
+            }
+            Operation::CadNormalizeOrigin { margin_mm }
+                if !margin_mm.is_finite() || *margin_mm < 0.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "cad-normalize-origin margin_mm must be finite and >= 0, got {margin_mm}"
+                    ),
+                });
+            }
+            Operation::CadSimplify { tolerance_mm }
+                if !tolerance_mm.is_finite() || *tolerance_mm <= 0.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "cad-simplify tolerance_mm must be positive and finite, got {tolerance_mm}"
+                    ),
+                });
+            }
+            Operation::CadOffset { distance_mm } if !distance_mm.is_finite() => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("cad-offset distance_mm must be finite, got {distance_mm}"),
+                });
+            }
+            Operation::CadPanelize {
+                cols,
+                rows,
+                spacing_mm,
+            } if *cols == 0
+                || *rows == 0
+                || *cols > 32
+                || *rows > 32
+                || !spacing_mm.is_finite()
+                || *spacing_mm < 0.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "cad-panelize requires cols/rows in 1..=32 and spacing_mm >= 0"
+                        .to_owned(),
+                });
+            }
+            Operation::CadExtrude { depth_mm } if !depth_mm.is_finite() || *depth_mm <= 0.0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "cad-extrude depth_mm must be positive and finite, got {depth_mm}"
+                    ),
+                });
+            }
             _ => {}
         }
     }
@@ -1689,6 +1740,64 @@ pub enum Operation {
         #[serde(default = "default_bio_min_aa")]
         min_aa: usize,
     },
+    /// Uniformly scale 2D CAD, PCB, or CAM coordinates, radii, trace widths, and drills by `factor` (e.g. `25.4` for in->mm).
+    CadScale {
+        /// Positive scale multiplier (defaults to `1.0`).
+        #[serde(default = "default_cad_scale")]
+        factor: f64,
+    },
+    /// Translate 2D CAD/CAM geometry so its lower-left bounding box sits at `(margin_mm, margin_mm)`.
+    CadNormalizeOrigin {
+        /// Origin margin in millimeters (defaults to `0.0`).
+        #[serde(default)]
+        margin_mm: f64,
+    },
+    /// Keep (`keep == true`) or strip (`keep == false`) CAD/PCB layers matching a case-insensitive glob or substring.
+    CadFilterLayer {
+        /// Layer glob or substring pattern (e.g. `"F.Cu"`, `"Edge*"`, `"Construction"`).
+        pattern: String,
+        /// Keep matching layers when `true` (default), or remove them when `false`.
+        #[serde(default = "default_true")]
+        keep: bool,
+    },
+    /// Flatten all CAD/PCB/CAM layers into a single unified production layer.
+    CadFlattenLayers {
+        /// Destination layer name (defaults to `"0"`).
+        #[serde(default = "default_cad_layer_name")]
+        layer_name: String,
+    },
+    /// Reorder CAD/CNC/plotter/drill entities via greedy nearest-neighbor TSP to minimize rapid air-travel distance.
+    CadOptimizeToolpath,
+    /// Simplify CAD/CAM polylines using Ramer-Douglas-Peucker decimation and drop zero-length segments.
+    CadSimplify {
+        /// Simplification tolerance in millimeters (defaults to `0.1`).
+        #[serde(default = "default_cad_simplify_mm")]
+        tolerance_mm: f64,
+    },
+    /// Apply kerf or cutter-radius compensation by offsetting closed contours and circles by `distance_mm`.
+    CadOffset {
+        /// Offset distance in millimeters (positive = outward, negative = inward; defaults to `0.1`).
+        #[serde(default = "default_cad_offset_mm")]
+        distance_mm: f64,
+    },
+    /// Step-and-repeat a CAD/PCB layout into a `cols x rows` manufacturing panel with `spacing_mm` clearance.
+    CadPanelize {
+        /// Panel columns (`1..=32`, defaults to `2`).
+        #[serde(default = "default_cad_panel_dim")]
+        cols: usize,
+        /// Panel rows (`1..=32`, defaults to `2`).
+        #[serde(default = "default_cad_panel_dim")]
+        rows: usize,
+        /// Gap between copies in millimeters (defaults to `2.0`).
+        #[serde(default = "default_cad_panel_spacing")]
+        spacing_mm: f64,
+    },
+    /// Set CAD/PCB 3D extrusion or board thickness in millimeters (used for `OBJ`/`STL`/`PLY`/`GLB` exports).
+    CadExtrude {
+        /// Extrusion height / board thickness in millimeters (defaults to `1.6`).
+        #[serde(default = "default_cad_extrude_mm")]
+        depth_mm: f64,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1767,6 +1876,34 @@ const fn default_bio_qual() -> f64 {
 
 const fn default_bio_min_aa() -> usize {
     10
+}
+
+const fn default_cad_scale() -> f64 {
+    1.0
+}
+
+fn default_cad_layer_name() -> String {
+    "0".to_owned()
+}
+
+const fn default_cad_simplify_mm() -> f64 {
+    0.1
+}
+
+const fn default_cad_offset_mm() -> f64 {
+    0.1
+}
+
+const fn default_cad_panel_dim() -> usize {
+    2
+}
+
+const fn default_cad_panel_spacing() -> f64 {
+    2.0
+}
+
+const fn default_cad_extrude_mm() -> f64 {
+    1.6
 }
 
 fn default_hdr_mode() -> String {
@@ -2040,6 +2177,15 @@ impl Operation {
             Self::BioCenterMolecule => "bio-center-molecule",
             Self::BioStripMetadata => "bio-strip-metadata",
             Self::BioFindOrfs { .. } => "bio-find-orfs",
+            Self::CadScale { .. } => "cad-scale",
+            Self::CadNormalizeOrigin { .. } => "cad-normalize-origin",
+            Self::CadFilterLayer { .. } => "cad-filter-layer",
+            Self::CadFlattenLayers { .. } => "cad-flatten-layers",
+            Self::CadOptimizeToolpath => "cad-optimize-toolpath",
+            Self::CadSimplify { .. } => "cad-simplify",
+            Self::CadOffset { .. } => "cad-offset",
+            Self::CadPanelize { .. } => "cad-panelize",
+            Self::CadExtrude { .. } => "cad-extrude",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

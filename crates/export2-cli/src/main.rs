@@ -1,4 +1,5 @@
 //! `export2`: CLI for Export², the IFTTT of visual, vector, animation, and 3D files.
+#![recursion_limit = "256"]
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -13,7 +14,7 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, merge_bio, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo,
+    inspect_file, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo,
     merge_localizations, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
@@ -147,6 +148,15 @@ enum Command {
         /// Flag `PDB`/`mmCIF` structures containing solvent water (`HOH`) or `HETATM` ligands (auto-fixable via `--fix`).
         #[arg(long)]
         forbid_water_hetatm: bool,
+        /// Maximum allowed geometric entity count in 2D CAD, PCB, or CAM files (auto-fixable via `--fix`).
+        #[arg(long)]
+        max_cad_entities: Option<usize>,
+        /// Maximum allowed CAD/PCB workpiece width or height in mm (machine bed budget; auto-fixable via `--fix`).
+        #[arg(long)]
+        max_cad_width_mm: Option<f64>,
+        /// Minimum allowed CAD/PCB trace width or drill diameter in mm (DRC check).
+        #[arg(long)]
+        min_cad_feature_mm: Option<f64>,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -450,6 +460,70 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// 2D CAD, technical drawings, PCB artwork & CAM pipeline (`dxf`, `gcode`, `hpgl`, `gerber`, `excellon`, `kicad-pcb`, `step`, `iges`, `dst`, `svg`, `obj`/`stl`/`glb`).
+    Cad(Box<CadArgs>),
+
+    /// Merge multiple CAD/PCB/CAM layers (`dxf`, `gerber`, `excellon`, `kicad-pcb`, `gcode`, `hpgl`, `step`, `iges`, `dst`) into one unified stackup.
+    CadMerge {
+        /// Ordered input CAD/PCB/CAM files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination unified stackup path (`.dxf`, `.gbr`, `.kicad_pcb`, `.svg`, `.obj`, `.stl`, `.glb`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+struct CadArgs {
+    /// Input CAD, PCB, or CAM file (`dxf`, `gcode`, `hpgl`, `gerber`, `excellon`, `kicad_pcb`, `step`, `iges`, `dst`).
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format (`dxf`, `gcode`, `hpgl`, `gerber`, `excellon`, `kicad-pcb`, `step`, `iges`, `dst`, `svg`, `png`, `pdf`, `obj`, `stl`, `glb`).
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Uniformly scale coordinates, widths, and drills (e.g. `25.4` for in->mm).
+    #[arg(long)]
+    scale: Option<f64>,
+    /// Translate lower-left bounding box to `(margin, margin)` mm (`0.0` snaps to origin).
+    #[arg(long)]
+    normalize_origin: Option<f64>,
+    /// Keep only layers matching this glob or substring.
+    #[arg(long)]
+    filter_layer: Option<String>,
+    /// Remove layers matching this glob or substring.
+    #[arg(long)]
+    strip_layer: Option<String>,
+    /// Flatten all layers into a single named production layer (e.g. `"0"`).
+    #[arg(long)]
+    flatten_layers: Option<String>,
+    /// Reorder cutting paths via greedy nearest-neighbor TSP to minimize rapid air travel.
+    #[arg(long)]
+    optimize_toolpath: bool,
+    /// Simplify polylines using Ramer-Douglas-Peucker tolerance in millimeters.
+    #[arg(long)]
+    simplify_mm: Option<f64>,
+    /// Kerf / cutter radius offset in millimeters (positive outward, negative inward).
+    #[arg(long)]
+    offset_mm: Option<f64>,
+    /// Step-and-repeat panelization as `COLS x ROWS` (e.g. `2x2` or `3x2`).
+    #[arg(long)]
+    panelize: Option<String>,
+    /// Gap between panelized copies in millimeters (defaults to `2.0`).
+    #[arg(long, default_value_t = 2.0)]
+    panel_spacing_mm: f64,
+    /// Set 3D extrusion or PCB thickness in millimeters (for `OBJ`/`STL`/`PLY`/`GLB`).
+    #[arg(long)]
+    extrude_mm: Option<f64>,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1200,6 +1274,9 @@ fn main() -> Result<()> {
             min_bio_quality,
             max_ambiguous_pct,
             forbid_water_hetatm,
+            max_cad_entities,
+            max_cad_width_mm,
+            min_cad_feature_mm,
             fix,
             json,
         } => cmd_check(
@@ -1224,6 +1301,9 @@ fn main() -> Result<()> {
                 min_bio_quality,
                 max_ambiguous_pct,
                 forbid_water_hetatm,
+                max_cad_entities,
+                max_cad_width_mm,
+                min_cad_feature_mm,
             },
             fix,
             json,
@@ -1425,6 +1505,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_bio_merge(&inputs, &output, format),
+        Command::Cad(args) => cmd_cad(&args),
+        Command::CadMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_cad_merge(&inputs, &output, format),
     }
 }
 
@@ -1764,6 +1850,129 @@ fn cmd_bio_merge(inputs: &[PathBuf], output: &Path, explicit_format: Option<Form
         target,
         merged.len()
     );
+    Ok(())
+}
+
+fn cmd_cad_merge(inputs: &[PathBuf], output: &Path, explicit_format: Option<Format>) -> Result<()> {
+    let mut named = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("layer.dxf")
+            .to_owned();
+        named.push((name, bytes));
+    }
+    let target = explicit_format
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Dxf);
+    let merged = merge_cad(&named, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² cad-merge: {} files -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_cad(args: &CadArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if let Some(factor) = args.scale {
+        ops.push(Operation::CadScale { factor });
+    }
+    if let Some(margin_mm) = args.normalize_origin {
+        ops.push(Operation::CadNormalizeOrigin { margin_mm });
+    }
+    if let Some(pattern) = &args.filter_layer {
+        ops.push(Operation::CadFilterLayer {
+            pattern: pattern.clone(),
+            keep: true,
+        });
+    }
+    if let Some(pattern) = &args.strip_layer {
+        ops.push(Operation::CadFilterLayer {
+            pattern: pattern.clone(),
+            keep: false,
+        });
+    }
+    if let Some(layer_name) = &args.flatten_layers {
+        ops.push(Operation::CadFlattenLayers {
+            layer_name: layer_name.clone(),
+        });
+    }
+    if args.optimize_toolpath {
+        ops.push(Operation::CadOptimizeToolpath);
+    }
+    if let Some(tolerance_mm) = args.simplify_mm {
+        ops.push(Operation::CadSimplify { tolerance_mm });
+    }
+    if let Some(distance_mm) = args.offset_mm {
+        ops.push(Operation::CadOffset { distance_mm });
+    }
+    if let Some(spec) = &args.panelize {
+        let lower = spec.to_ascii_lowercase();
+        let Some((c_str, r_str)) = lower.split_once('x') else {
+            bail!("--panelize expects COLSxROWS (e.g. 2x2 or 3x2)");
+        };
+        let cols: usize = c_str.trim().parse().context("invalid panel columns")?;
+        let rows: usize = r_str.trim().parse().context("invalid panel rows")?;
+        ops.push(Operation::CadPanelize {
+            cols,
+            rows,
+            spacing_mm: args.panel_spacing_mm,
+        });
+    }
+    if let Some(depth_mm) = args.extrude_mm {
+        ops.push(Operation::CadExtrude { depth_mm });
+    }
+    let target = args.format.or_else(|| {
+        args.output
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| e.parse::<Format>().ok())
+    });
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "cad_after": res.after.cad,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² cad: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
     Ok(())
 }
 

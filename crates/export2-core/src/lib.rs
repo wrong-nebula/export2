@@ -44,6 +44,7 @@ pub use crate::diff::{AssetDiff, DiffResult, diff_bytes};
 #[cfg(feature = "native")]
 pub use crate::diff::diff_files;
 pub use crate::engines::bio::merge_bio;
+pub use crate::engines::cad::merge_cad;
 pub use crate::engines::data::merge_data_to_xlsx;
 pub use crate::engines::document::{merge_documents_to_pdf, merge_pdfs};
 pub use crate::engines::geo::merge_geo;
@@ -52,9 +53,10 @@ pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};
 pub use crate::format::{Format, MediaKind};
 pub use crate::inspect::{
-    AnimationInfo, AssetInspection, BioInfo, BioRecordPreview, CatalogPreviewRow, DataColumnInfo,
-    DataInfo, DocumentInfo, GeoFeaturePreview, GeoInfo, LayerInfo, LocalizationInfo, MaterialInfo,
-    PhotoInfo, Scene3dInfo, SubtitleCuePreview, SubtitleInfo, VideoInfo,
+    AnimationInfo, AssetInspection, BioInfo, BioRecordPreview, CadInfo, CadLayerPreview,
+    CatalogPreviewRow, DataColumnInfo, DataInfo, DocumentInfo, GeoFeaturePreview, GeoInfo,
+    LayerInfo, LocalizationInfo, MaterialInfo, PhotoInfo, Scene3dInfo, SubtitleCuePreview,
+    SubtitleInfo, VideoInfo,
 };
 pub use crate::macos::{
     AneInferResult, AppleMlProbe, MacOsCapabilities, VisionClassifyResult, VisionLabel,

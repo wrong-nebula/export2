@@ -6,7 +6,7 @@
 
 Convert and edit creative files in one step.
 
-Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 157 image, photo/RAW, document/office, data/spreadsheet, localization/config, geospatial/GIS, scientific/bio, vector, animation, video, subtitle, 3D, audio, font, and palette formats (164 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, iOS/Android/Flutter localization sync & `.env` secret scrubbing, GPS/GeoJSON simplification, bbox clipping & Mercator SVG/PNG mapping, FASTA/FASTQ revcomp, translate & Phred QC trimming, PDB water stripping & 3D centering, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
+Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 164 image, photo/RAW, document/office, data/spreadsheet, localization/config, geospatial/GIS, scientific/bio, 2D CAD/PCB/CAM, vector, animation, video, subtitle, 3D, audio, font, and palette formats (169 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, iOS/Android/Flutter localization sync & `.env` secret scrubbing, GPS/GeoJSON simplification, bbox clipping & Mercator SVG/PNG mapping, FASTA/FASTQ revcomp, translate & Phred QC trimming, PDB water stripping & 3D centering, CAD/PCB origin normalization, TSP toolpath optimization, kerf offset & panelization, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
 
 ![Export² multi-format pipeline preview](./docs/preview.png)
 
@@ -80,13 +80,18 @@ export2 bio reads.fastq -o clean.fasta --trim-phred 20 --min-qual 25 --revcomp
 export2 bio protein.pdb -o clean.cif --strip-hetatm --center
 export2 bio-merge seq1.fasta seq2.gbk -o combined.fasta
 
+# 2D CAD, Technical Drawings, PCB & CAM: DXF/G-Code/HP-GL/Gerber/Excellon/KiCad/STEP/IGES/DST, TSP, kerf & panelize
+export2 cad bracket.dxf -o job.gcode --normalize-origin 0 --offset-mm 0.1 --optimize-toolpath
+export2 cad board.kicad_pcb -o panel.gbr --panelize 2x2 --panel-spacing-mm 2.0
+export2 cad-merge top.gbr board.drl outline.dxf -o stackup.svg
+
 # Run a recipe across a folder (bounded workers, atomic writes, resumable), or watch for incoming files
 export2 run examples/design-pipeline.yaml ./raw -o ./dist --jobs 4 --atomic --skip-existing
 export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
 
-# Perceptual diff heatmap, policy audit with auto-fix (PII, secrets, missing locales, geo coords, bio QC/HOH, rows, pages), or MCP stdio server
+# Perceptual diff heatmap, policy audit with auto-fix (PII, secrets, missing locales, geo coords, bio QC/HOH, CAD DRC/bed, rows, pages), or MCP stdio server
 export2 diff before.png after.png --heatmap diff.png
-export2 check ./assets --forbid-pii --forbid-secrets --forbid-missing-translations --forbid-invalid-coords --min-bio-quality 20 --forbid-water-hetatm --fix
+export2 check ./assets --forbid-pii --forbid-secrets --forbid-missing-translations --forbid-invalid-coords --min-bio-quality 20 --forbid-water-hetatm --max-cad-width-mm 300 --min-cad-feature-mm 0.15 --fix
 export2 mcp
 ```
 
@@ -105,6 +110,7 @@ bun run tauri dev  # Native Tauri v2 app
 | :--- | :--- | :--- |
 | **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
+| **2D CAD, PCB & CAM** | DXF, G-Code (`.gcode`/`.nc`), HP-GL (`.hpgl`/`.plt`), Gerber X2 (`.gbr`), Excellon (`.drl`), KiCad PCB (`.kicad_pcb`), STEP (`.step`), IGES (`.igs`), Tajima DST (`.dst`) | Pure-Rust workpiece dimensions, cut/rapid path length, machining time & DRC min-feature inspection, unit scaling, origin normalization, layer filter/flatten, nearest-neighbor TSP toolpath optimization, RDP polyline simplification, kerf/cutter offset, `cols x rows` PCB panelization, 3D extrusion (`OBJ`/`STL`/`PLY`/`GLB`), dark blueprint SVG/PNG/PDF rendering, manufacturing BOM (`JSON`/`CSV`/`Markdown`), stackup merge (`cad-merge`), and per-layer explode |
 | **Scientific & Bio** | FASTA, FASTQ, GenBank, GFF3/GTF, BED, BioVCF (4.2), PDB, mmCIF, SDF/MOL | Pure-Rust GC%, DNA `Tm` & Phred+33 QC inspection, IUPAC reverse-complement, DNA/RNA transcription, NCBI Table 1 translation & 6-frame ORF finder (`--find-orfs`), 5'/3' Phred quality trimming, length/quality filtering, PDB water/HETATM stripping, 3D centroid centering, Euler ring counts, Ramachandran `phi`/`psi` secondary-structure inset, Hill formula & Da molecular weight, CPK 3D SVG/PNG & ball-and-stick 3D OBJ/STL/PLY/XYZ export, multi-file merge (`bio-merge`), and per-record/chain explode |
 | **Geospatial & GIS** | GeoJSON, GeoJSONSeq (`.geojsonl`), KML (`gx:Track`), KMZ (DEFLATE), GPX, TopoJSON, WKT/EWKT, Encoded Polyline, ESRI Shapefile (2D/3D Z `.shp`) | Pure-Rust Haversine geodesy & area inspection, Ramer-Douglas-Peucker simplification (`--simplify-m`), precision rounding, exact Sutherland-Hodgman polygon bbox clipping, RFC 7946 Right-Hand Rule ring rewinding, property filtering/stripping, Web Mercator SVG/PNG/HTML cartography with geodesic scale bars & elevation sparklines, lat/lon CSV/XLSX bridge, multi-layer merge (`geo-merge`), and per-layer explode |
 | **Localization & Configs** | XCSTRINGS, `.strings`, Android `strings.xml`, ARB, PO/POT, XLIFF, `.properties`, INI, `.env`, ICS, VCF | Pure-Rust cross-platform catalog sync (`iOS <-> Android <-> Flutter <-> Gettext <-> XLIFF <-> CSV/XLSX`), missing-translation fill, placeholder mismatch audit & normalization (`%@`/`%s`/`{0}`/`{{0}}`), `.env` secret detection & redaction, multi-locale merge (`loc-merge`), and per-locale explode |
@@ -125,6 +131,7 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 
 - **Video & Streaming:** `mp4`, `mov`, `mkv`, `webm`, `avi`, `m4v`, `3gp`, `flv`, `ts`, `ogv`, `y4m`, `mjpeg`, `m3u8`
 - **Subtitles & Lyrics:** `srt`, `vtt`, `ass`, `ssa`, `sbv`, `sub`, `lrc`, `ttml`, `scc`, `subjson`
+- **2D CAD, PCB & CAM:** `dxf`, `gcode`, `nc`, `hpgl`, `plt`, `gerber` (`.gbr`), `excellon` (`.drl`), `kicad-pcb` (`.kicad_pcb`), `step`, `iges`, `dst`
 - **Scientific & Bio:** `fasta`, `fastq`, `genbank`, `gff3`, `bed`, `biovcf`, `pdb`, `mmcif`, `sdf`
 - **Geospatial & GIS:** `geojson`, `geojsonl`, `geojsons`, `kml`, `kmz`, `gpx`, `topojson`, `wkt`, `ewkt`, `polyline`, `shp`
 - **Localization & Configs:** `xcstrings`, `strings`, `android.xml`, `arb`, `po`, `pot`, `xliff`, `xlf`, `properties`, `ini`, `cfg`, `env`, `ics`, `vcf`
@@ -164,7 +171,7 @@ Export² is engineered for speed without downgrading output quality (every optim
 | Path | Role |
 | :--- | :--- |
 | `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
-| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 27-tool MCP server |
+| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 29-tool MCP server |
 | `docker/` | Production CPU (`Dockerfile`) and NVIDIA NVENC (`Dockerfile.nvidia`) container images |
 | `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
 | `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision, Core ML (ANE), and AVFoundation |
@@ -185,7 +192,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (109 tests across 22 suites) and 11 concurrent stateful Tear MBT suites
+# Property-based (115 tests across 23 suites) and 12 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear

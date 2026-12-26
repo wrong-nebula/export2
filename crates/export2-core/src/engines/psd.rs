@@ -49,6 +49,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         localization: None,
         geo: None,
         bio: None,
+        cad: None,
         export_targets: Format::Psd.export_targets().to_vec(),
     })
 }

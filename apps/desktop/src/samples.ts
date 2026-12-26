@@ -1328,6 +1328,101 @@ export function getSampleAssets(): SampleAsset[] {
           "chr12\t25245350\trs121913529\tC\tA\t14.5\tLowQual\tGENE=KRAS;AA=G12C;DP=9\n",
       ),
     },
+    {
+      id: "sample-dxf",
+      label: "CAD Bracket DXF",
+      name: "servo-bracket.dxf",
+      kindLabel: "DXF R12 · 3 layers",
+      bytesBase64: utf8ToBase64(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n" +
+          "0\nSECTION\n2\nENTITIES\n" +
+          "0\nLWPOLYLINE\n8\nOutline\n90\n4\n70\n1\n10\n0\n20\n0\n10\n80\n20\n0\n10\n80\n20\n45\n10\n0\n20\n45\n" +
+          "0\nCIRCLE\n8\nHoles\n10\n10\n20\n10\n40\n2.2\n" +
+          "0\nCIRCLE\n8\nHoles\n10\n70\n20\n10\n40\n2.2\n" +
+          "0\nCIRCLE\n8\nHoles\n10\n70\n20\n35\n40\n2.2\n" +
+          "0\nCIRCLE\n8\nHoles\n10\n10\n20\n35\n40\n2.2\n" +
+          "0\nCIRCLE\n8\nBore\n10\n40\n20\n22.5\n40\n12\n" +
+          "0\nTEXT\n8\nNotes\n10\n14\n20\n41\n40\n2.5\n1\nM4 MOUNTING BRACKET (AL-6061)\n" +
+          "0\nENDSEC\n0\nEOF\n",
+      ),
+    },
+    {
+      id: "sample-gcode",
+      label: "CNC Toolpath",
+      name: "pocket-mill.gcode",
+      kindLabel: "G-Code · CNC 2.5D",
+      bytesBase64: utf8ToBase64(
+        "; Export2 G-Code - Aluminum Pocket Mill\n" +
+          "G21\nG90\nM3 S14000\n" +
+          ";LAYER:Roughing\n" +
+          "G0 Z5.0\nG0 X60.0 Y40.0\nG1 Z-1.5 F400\nG1 X10.0 Y40.0 F900\nG1 X10.0 Y10.0\nG1 X60.0 Y10.0\nG1 X60.0 Y40.0\n" +
+          ";LAYER:Boss\n" +
+          "G0 Z5.0\nG0 X45.0 Y25.0\nG1 Z-1.5 F400\nG3 X45.0 Y25.0 I-10.0 J0.0 F800\n" +
+          "G0 Z5.0\nG0 X15.0 Y15.0\nG1 Z-3.0 F300\nG0 Z5.0\nG0 X55.0 Y35.0\nG1 Z-3.0 F300\n" +
+          "G0 Z5.0\nM5\nM30\n",
+      ),
+    },
+    {
+      id: "sample-gerber",
+      label: "PCB Gerber",
+      name: "sensor-top.gbr",
+      kindLabel: "Gerber X2 · F.Cu",
+      bytesBase64: utf8ToBase64(
+        "G04 Export2 Demo PCB Top Copper*\n" +
+          "%TF.FileFunction,Copper,L1,Top*%\n" +
+          "%FSLAX46Y46*%\n%MOMM*%\n" +
+          "%ADD10C,0.2500*%\n%ADD11R,1.6000X1.2000*%\n%ADD12C,1.4000*%\n" +
+          "G36*\nX2000000Y2000000D02*\nX18000000Y2000000D01*\nX18000000Y10000000D01*\nX2000000Y10000000D01*\nX2000000Y2000000D01*\nG37*\n" +
+          "D11*\nX5000000Y14000000D03*\nX10000000Y14000000D03*\nX15000000Y14000000D03*\n" +
+          "D12*\nX5000000Y22000000D03*\nX15000000Y22000000D03*\n" +
+          "D10*\nG01*\nX5000000Y14000000D02*\nX5000000Y22000000D01*\nX15000000Y22000000D01*\nX15000000Y14000000D01*\n" +
+          "M02*\n",
+      ),
+    },
+    {
+      id: "sample-excellon",
+      label: "PCB Drill",
+      name: "sensor-board.drl",
+      kindLabel: "Excellon · 6 holes",
+      bytesBase64: utf8ToBase64(
+        "M48\n; Sensor Board NC Drill\nMETRIC,TZ\n" +
+          "T01C0.400\nT02C1.000\nT03C3.200\n%\nG90\nG05\n" +
+          "T01\nX8.000Y16.000\nX12.000Y16.000\n" +
+          "T02\nX5.000Y22.000\nX15.000Y22.000\n" +
+          "T03\nX2.500Y2.500\nX17.500Y22.500\n" +
+          "T0\nM30\n",
+      ),
+    },
+    {
+      id: "sample-kicad",
+      label: "KiCad PCB",
+      name: "esp-breakout.kicad_pcb",
+      kindLabel: "KiCad · PCB Layout",
+      bytesBase64: utf8ToBase64(
+        "(kicad_pcb (version 20240108) (generator \"export2\")\n" +
+          "  (title_block (title \"ESP32-S3 Sensor Breakout\"))\n" +
+          "  (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user))\n" +
+          "  (gr_rect (start 0 0) (end 42 26) (layer \"Edge.Cuts\") (width 0.15))\n" +
+          "  (segment (start 6 8) (end 18 8) (width 0.25) (layer \"F.Cu\") (net 1))\n" +
+          "  (segment (start 18 8) (end 24 14) (width 0.25) (layer \"F.Cu\") (net 1))\n" +
+          "  (segment (start 24 14) (end 36 14) (width 0.30) (layer \"B.Cu\") (net 1))\n" +
+          "  (via (at 24 14) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net 1))\n" +
+          "  (via (at 12 20) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net 2))\n" +
+          "  (footprint \"Header_1x4\" (layer \"F.Cu\") (at 6 8)\n" +
+          "    (pad \"1\" thru_hole circle (at 0 0) (size 1.7 1.7) (drill 1.0) (layers \"F.Cu\"))\n" +
+          "    (pad \"2\" thru_hole circle (at 0 2.54) (size 1.7 1.7) (drill 1.0) (layers \"F.Cu\"))\n" +
+          "    (pad \"3\" thru_hole circle (at 0 5.08) (size 1.7 1.7) (drill 1.0) (layers \"F.Cu\"))\n" +
+          "    (pad \"4\" thru_hole circle (at 0 7.62) (size 1.7 1.7) (drill 1.0) (layers \"F.Cu\"))\n" +
+          "  )\n" +
+          "  (footprint \"QFN_Sensor\" (layer \"F.Cu\") (at 36 14)\n" +
+          "    (pad \"1\" smd rect (at -1.5 -1.0) (size 0.9 0.5) (layers \"F.Cu\"))\n" +
+          "    (pad \"2\" smd rect (at 1.5 -1.0) (size 0.9 0.5) (layers \"F.Cu\"))\n" +
+          "    (pad \"3\" smd rect (at 1.5 1.0) (size 0.9 0.5) (layers \"F.Cu\"))\n" +
+          "    (pad \"4\" smd rect (at -1.5 1.0) (size 0.9 0.5) (layers \"F.Cu\"))\n" +
+          "  )\n" +
+          ")\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

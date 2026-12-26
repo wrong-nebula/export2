@@ -3,6 +3,7 @@ import {
   wasmAssembleGif,
   wasmBioMerge,
   wasmBundleZip,
+  wasmCadMerge,
   wasmCheckAssets,
   wasmCompileNl,
   wasmContactSheet,
@@ -95,7 +96,7 @@ export interface PickedFolderResult {
 }
 
 const SUPPORTED_EXT_RX =
-  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|xcstrings|strings|arb|po|pot|xliff|xlf|properties|ini|cfg|env|ics|vcf|vcard|geojson|geojsonl|geojsons|kml|kmz|gpx|topojson|wkt|ewkt|polyline|shp|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|nc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
+  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|xcstrings|strings|arb|po|pot|xliff|xlf|properties|ini|cfg|env|ics|vcf|vcard|geojson|geojsonl|geojsons|kml|kmz|gpx|topojson|wkt|ewkt|polyline|shp|fasta|fa|fna|faa|fastq|fq|gb|gbk|genbank|gff|gff3|gtf|bed|gvcf|pdb|ent|cif|mmcif|sdf|mol|gbr|gerber|gtl|gbl|gts|gbs|gto|gbo|gko|gm1|drl|xln|exc|excellon|kicad_pcb|step|stp|igs|iges|dst|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|hpg|plt|nc|ngc|tap|cnc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
 
 const FORMAT_MIME: Record<Format, string> = {
   png: "image/png",
@@ -262,6 +263,11 @@ const FORMAT_MIME: Record<Format, string> = {
   pdb: "chemical/x-pdb",
   mmcif: "chemical/x-mmcif",
   sdf: "chemical/x-mdl-sdfile",
+  gerber: "application/vnd.gerber",
+  excellon: "text/plain",
+  "kicad-pcb": "text/plain",
+  iges: "model/iges",
+  dst: "application/octet-stream",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -879,6 +885,12 @@ export async function previewPipeline(params: {
         "pdb",
         "mmcif",
         "sdf",
+        "dxf",
+        "gerber",
+        "excellon",
+        "kicad-pcb",
+        "step",
+        "iges",
       ]);
       const snippet = textFormats.has(w.outputFormat)
         ? new TextDecoder().decode(base64ToUint8Array(w.outputBase64)).slice(0, 1800)
@@ -1351,6 +1363,38 @@ export async function combineMergeBio(params: {
   };
 }
 
+export async function combineMergeCad(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  entityCount: number;
+  layerCount: number;
+  widthMm: number;
+  heightMm: number;
+  cutLengthMm: number;
+}> {
+  const res = await wasmCadMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    entityCount: res.entityCount,
+    layerCount: res.layerCount,
+    widthMm: res.widthMm,
+    heightMm: res.heightMm,
+    cutLengthMm: res.cutLengthMm,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1427,6 +1471,9 @@ export function buildCliCommand(
     genbank: "gbk",
     biovcf: "bio.vcf",
     mmcif: "cif",
+    gerber: "gbr",
+    excellon: "drl",
+    "kicad-pcb": "kicad_pcb",
   };
   const ext = extMap[targetFormat] ?? targetFormat;
   const hasVideoOp = ops.some((o) => o.op.startsWith("video-"));
@@ -1445,6 +1492,14 @@ export function buildCliCommand(
     !hasLocOp &&
     !hasGeoOp &&
     ops.some((o) => o.op.startsWith("bio-"));
+  const hasCadOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    ops.some((o) => o.op.startsWith("cad-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1452,6 +1507,7 @@ export function buildCliCommand(
     !hasLocOp &&
     !hasGeoOp &&
     !hasBioOp &&
+    !hasCadOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1472,12 +1528,47 @@ export function buildCliCommand(
             ? "geo"
             : hasBioOp
               ? "bio"
-              : hasPhotoOp
-                ? "photo"
-                : "convert";
+              : hasCadOp
+                ? "cad"
+                : hasPhotoOp
+                  ? "photo"
+                  : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
+    if (hasCadOp) {
+      switch (op.op) {
+        case "cad-scale":
+          parts.push(`--scale ${op.factor}`);
+          break;
+        case "cad-normalize-origin":
+          parts.push(`--normalize-origin ${op.margin_mm}`);
+          break;
+        case "cad-filter-layer":
+          parts.push(`${op.keep ? "--filter-layer" : "--strip-layer"} ${shellQuote(op.pattern)}`);
+          break;
+        case "cad-flatten-layers":
+          parts.push(`--flatten-layers ${shellQuote(op.layer_name)}`);
+          break;
+        case "cad-optimize-toolpath":
+          parts.push("--optimize-toolpath");
+          break;
+        case "cad-simplify":
+          parts.push(`--simplify-mm ${op.tolerance_mm}`);
+          break;
+        case "cad-offset":
+          parts.push(`--offset-mm ${op.distance_mm}`);
+          break;
+        case "cad-panelize":
+          parts.push(`--panelize ${op.cols}x${op.rows}`);
+          if (op.spacing_mm !== 2) parts.push(`--panel-spacing-mm ${op.spacing_mm}`);
+          break;
+        case "cad-extrude":
+          parts.push(`--extrude-mm ${op.depth_mm}`);
+          break;
+      }
+      continue;
+    }
     if (hasBioOp) {
       switch (op.op) {
         case "bio-reverse-complement":
@@ -2205,6 +2296,25 @@ export function buildYamlRecipe(
         lines.push(`        min_qual: ${op.min_qual}`);
       } else if (op.op === "bio-find-orfs") {
         lines.push(`        min_aa: ${op.min_aa}`);
+      } else if (op.op === "cad-scale") {
+        lines.push(`        factor: ${op.factor}`);
+      } else if (op.op === "cad-normalize-origin") {
+        lines.push(`        margin_mm: ${op.margin_mm}`);
+      } else if (op.op === "cad-filter-layer") {
+        lines.push(`        pattern: ${JSON.stringify(op.pattern)}`);
+        lines.push(`        keep: ${op.keep}`);
+      } else if (op.op === "cad-flatten-layers") {
+        lines.push(`        layer_name: ${JSON.stringify(op.layer_name)}`);
+      } else if (op.op === "cad-simplify") {
+        lines.push(`        tolerance_mm: ${op.tolerance_mm}`);
+      } else if (op.op === "cad-offset") {
+        lines.push(`        distance_mm: ${op.distance_mm}`);
+      } else if (op.op === "cad-panelize") {
+        lines.push(`        cols: ${op.cols}`);
+        lines.push(`        rows: ${op.rows}`);
+        lines.push(`        spacing_mm: ${op.spacing_mm}`);
+      } else if (op.op === "cad-extrude") {
+        lines.push(`        depth_mm: ${op.depth_mm}`);
       }
     }
   }

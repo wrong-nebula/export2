@@ -19,7 +19,7 @@ use crate::pipeline::{inspect_bytes, process_bytes};
 use crate::recipe::{LayerTarget, Operation, ResizeMode};
 
 /// Creative asset budget & hygiene constraints enforced by [`check_path`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[expect(clippy::struct_excessive_bools, reason = "declarative asset policy toggles map 1:1 to CLI/MCP flags")]
 pub struct AssetPolicy {
     /// Maximum allowed file size in bytes.
@@ -79,6 +79,15 @@ pub struct AssetPolicy {
     /// Flag `PDB`/`mmCIF` structures containing solvent water (`HOH`) or `HETATM` ligands.
     #[serde(default)]
     pub forbid_water_hetatm: bool,
+    /// Maximum allowed geometric entity count in 2D CAD, PCB, or CAM files.
+    #[serde(default)]
+    pub max_cad_entities: Option<usize>,
+    /// Maximum allowed workpiece width or height in millimeters (machine bed limit).
+    #[serde(default)]
+    pub max_cad_width_mm: Option<f64>,
+    /// Minimum allowed trace width, aperture, or drill diameter in millimeters (PCB/CNC DRC).
+    #[serde(default)]
+    pub min_cad_feature_mm: Option<f64>,
 }
 
 /// A single budget violation detected on an asset.
@@ -294,7 +303,8 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                     | Format::Pptx
                     | Format::Epub
             ) || info.format.is_geo()
-                || info.format.is_bio(),
+                || info.format.is_bio()
+                || info.format.is_cad(),
         });
     }
     if !matches!(
@@ -304,6 +314,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Localization
             | crate::format::MediaKind::Geo
             | crate::format::MediaKind::Bio
+            | crate::format::MediaKind::Cad
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -322,6 +333,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Localization
             | crate::format::MediaKind::Geo
             | crate::format::MediaKind::Bio
+            | crate::format::MediaKind::Cad
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -530,9 +542,49 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if let Some(max_e) = policy.max_cad_entities
+        && let Some(cad) = &info.cad
+        && cad.entity_count > max_e
+    {
+        out.push(PolicyViolation {
+            code: "max-cad-entities".to_owned(),
+            message: format!(
+                "CAD entity count ({}) exceeds budget ({max_e})",
+                cad.entity_count
+            ),
+            fixable: true,
+        });
+    }
+    if let Some(max_w) = policy.max_cad_width_mm
+        && let Some(cad) = &info.cad
+        && (cad.width_mm > max_w || cad.height_mm > max_w)
+    {
+        out.push(PolicyViolation {
+            code: "max-cad-width-mm".to_owned(),
+            message: format!(
+                "CAD workpiece ({:.2} x {:.2} mm) exceeds machine bed limit ({max_w:.2} mm)",
+                cad.width_mm, cad.height_mm
+            ),
+            fixable: true,
+        });
+    }
+    if let Some(min_f) = policy.min_cad_feature_mm
+        && let Some(cad) = &info.cad
+        && let Some(feat) = cad.min_feature_mm
+        && feat < min_f
+    {
+        out.push(PolicyViolation {
+            code: "min-cad-feature-mm".to_owned(),
+            message: format!(
+                "CAD minimum feature ({feat:.3} mm) is below DRC threshold ({min_f:.3} mm)"
+            ),
+            fixable: false,
+        });
+    }
     out
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_fix_ops(
     info: &AssetInspection,
     policy: &AssetPolicy,
@@ -608,6 +660,22 @@ fn build_fix_ops(
     if has("bio-water-hetatm") {
         ops.push(Operation::BioStripHetatm);
     }
+    if has("max-cad-entities") {
+        ops.push(Operation::CadSimplify { tolerance_mm: 0.25 });
+        ops.push(Operation::CadOptimizeToolpath);
+    }
+    if has("max-cad-width-mm")
+        && let Some(max_w) = policy.max_cad_width_mm
+        && let Some(cad) = &info.cad
+    {
+        let span = cad.width_mm.max(cad.height_mm);
+        if span > max_w && span > 0.0 {
+            ops.push(Operation::CadScale {
+                factor: (max_w / span) * 0.99,
+            });
+            ops.push(Operation::CadNormalizeOrigin { margin_mm: 0.0 });
+        }
+    }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {
             ops.push(Operation::StripMetadata);
@@ -619,6 +687,9 @@ fn build_fix_ops(
         } else if info.format.is_bio() {
             ops.push(Operation::BioStripMetadata);
             ops.push(Operation::Optimize);
+        } else if info.format.is_cad() {
+            ops.push(Operation::CadSimplify { tolerance_mm: 0.1 });
+            ops.push(Operation::CadOptimizeToolpath);
         } else if matches!(
             info.format,
             Format::Pdf | Format::Docx | Format::Pptx | Format::Epub
