@@ -326,6 +326,8 @@ pub(crate) fn process(
             | Operation::CadOffset { .. }
             | Operation::CadPanelize { .. }
             | Operation::CadExtrude { .. }
+            | Operation::CadMirror { .. }
+            | Operation::CadRotate { .. }
             | Operation::Exec { .. } => {}
         }
     }

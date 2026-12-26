@@ -1423,6 +1423,107 @@ export function getSampleAssets(): SampleAsset[] {
           ")\n",
       ),
     },
+    {
+      id: "sample-step",
+      label: "STEP Flange",
+      name: "flange.step",
+      kindLabel: "STEP AP214 · CAD",
+      bytesBase64: utf8ToBase64(
+        "ISO-10303-21;\nHEADER;\n" +
+          "FILE_DESCRIPTION(('Export2 Flange CAD Fixture'),'2;1');\n" +
+          "FILE_NAME('flange.step','2026-01-01T00:00:00',('Export2'),('Export2'),'export2-core','','');\n" +
+          "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n" +
+          "#1=DIRECTION('',(0.,0.,1.));\n#2=DIRECTION('',(1.,0.,0.));\n" +
+          "#3=CARTESIAN_POINT('',(0.,0.,0.));\n#4=AXIS2_PLACEMENT_3D('',#3,#1,#2);\n#5=CIRCLE('',#4,30.);\n" +
+          "#6=CIRCLE('',#4,12.);\n" +
+          "#7=CARTESIAN_POINT('',(21.,0.,0.));\n#8=AXIS2_PLACEMENT_3D('',#7,#1,#2);\n#9=CIRCLE('',#8,3.);\n" +
+          "#10=CARTESIAN_POINT('',(-21.,0.,0.));\n#11=AXIS2_PLACEMENT_3D('',#10,#1,#2);\n#12=CIRCLE('',#11,3.);\n" +
+          "#13=CARTESIAN_POINT('',(0.,21.,0.));\n#14=AXIS2_PLACEMENT_3D('',#13,#1,#2);\n#15=CIRCLE('',#14,3.);\n" +
+          "#16=CARTESIAN_POINT('',(0.,-21.,0.));\n#17=AXIS2_PLACEMENT_3D('',#16,#1,#2);\n#18=CIRCLE('',#17,3.);\n" +
+          "ENDSEC;\nEND-ISO-10303-21;\n",
+      ),
+    },
+    {
+      id: "sample-iges",
+      label: "IGES Plate",
+      name: "gear-plate.igs",
+      kindLabel: "IGES 5.3 · 80-col",
+      bytesBase64: utf8ToBase64(
+        [
+          `${"Export2 IGES 5.3 Mounting Plate".padEnd(72, " ")}S      1`,
+          `${"1H,,1H;,7HExport2,14Hgear-plate.igs,7HExport2,7HExport2,32,38,6,308,15,,".padEnd(72, " ")}G      1`,
+          `${"1.0,2,2HMM,1,0.0,15H20260101.000000,0.001,1000.0,,,11,0;".padEnd(72, " ")}G      2`,
+          `${"     110       1       0       0       0       0       0       000000000"}D      1`,
+          `${"     110       0       0       1       0                       0       0"}D      2`,
+          `${"     110       2       0       0       0       0       0       000000000"}D      3`,
+          `${"     110       0       0       1       0                       0       0"}D      4`,
+          `${"     100       3       0       0       0       0       0       000000000"}D      5`,
+          `${"     100       0       0       1       0                       0       0"}D      6`,
+          `${"110,0.0,0.0,0.0,50.0,0.0,0.0;".padEnd(64, " ")}       1P      1`,
+          `${"110,50.0,0.0,0.0,50.0,30.0,0.0;".padEnd(64, " ")}       3P      2`,
+          `${"100,0.0,25.0,15.0,35.0,15.0,35.0,15.0;".padEnd(64, " ")}       5P      3`,
+          `S      1G      2D      6P      3${"".padEnd(40, " ")}T      1`,
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-dst",
+      label: "Embroidery DST",
+      name: "emblem.dst",
+      kindLabel: "Tajima DST · 2 threads",
+      bytesBase64: buildSampleDstBase64(),
+    },
   ];
   return cachedSamples;
+}
+
+function encodeDstStep(dxIn: number, dyIn: number, flags = 0): [number, number, number] {
+  let dx = dxIn;
+  let dy = dyIn;
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = flags | 0x03;
+  if (dx >= 41) { b2 |= 0x04; dx -= 81; } else if (dx <= -41) { b2 |= 0x08; dx += 81; }
+  if (dx >= 14) { b1 |= 0x04; dx -= 27; } else if (dx <= -14) { b1 |= 0x08; dx += 27; }
+  if (dx >= 5) { b0 |= 0x04; dx -= 9; } else if (dx <= -5) { b0 |= 0x08; dx += 9; }
+  if (dx >= 2) { b1 |= 0x01; dx -= 3; } else if (dx <= -2) { b1 |= 0x02; dx += 3; }
+  if (dx >= 1) { b0 |= 0x01; } else if (dx <= -1) { b0 |= 0x02; }
+  if (dy >= 41) { b2 |= 0x20; dy -= 81; } else if (dy <= -41) { b2 |= 0x10; dy += 81; }
+  if (dy >= 14) { b1 |= 0x20; dy -= 27; } else if (dy <= -14) { b1 |= 0x10; dy += 27; }
+  if (dy >= 5) { b0 |= 0x20; dy -= 9; } else if (dy <= -5) { b0 |= 0x10; dy += 9; }
+  if (dy >= 2) { b1 |= 0x80; dy -= 3; } else if (dy <= -2) { b1 |= 0x40; dy += 3; }
+  if (dy >= 1) { b0 |= 0x80; } else if (dy <= -1) { b0 |= 0x40; }
+  return [b0, b1, b2];
+}
+
+function buildSampleDstBase64(): string {
+  const packets: [number, number, number][] = [
+    // Thread 1: 24x24mm diamond border (in 0.1mm units)
+    encodeDstStep(120, 0),
+    encodeDstStep(0, 120),
+    encodeDstStep(-120, 0),
+    encodeDstStep(0, -120),
+    // Color change to Thread 2
+    [0x00, 0x00, 0xc3],
+    // Jump inside + inner star stitch
+    encodeDstStep(30, 30, 0x80),
+    encodeDstStep(60, 60),
+    encodeDstStep(-60, 0),
+    encodeDstStep(60, -60),
+    [0x00, 0x00, 0xf3],
+  ];
+  const headerStr =
+    "LA:EXPORT2_EMBLEM  \rST:     10\rCO:  1\r+X:  120\r-X:    0\r+Y:  120\r-Y:    0\rAX:+00000\rAY:+00000\rMX:+00000\rMY:+00000\rPD:******\r\x1a";
+  const out = new Uint8Array(512 + packets.length * 3);
+  out.fill(0x20, 0, 512);
+  for (let i = 0; i < headerStr.length && i < 512; i++) {
+    out[i] = headerStr.charCodeAt(i);
+  }
+  let off = 512;
+  for (const [b0, b1, b2] of packets) {
+    out[off++] = b0;
+    out[off++] = b1;
+    out[off++] = b2;
+  }
+  return bytesToBase64(out);
 }

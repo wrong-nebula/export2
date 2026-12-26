@@ -3409,4 +3409,54 @@ fn wave14_cad_pcb_cam_dxf_gcode_hpgl_gerber_excellon_kicad_step_iges_dst() {
             .iter()
             .any(|o| matches!(o, Operation::CadPanelize { cols: 2, rows: 3, .. }))
     );
+
+    // 9. Wave 14 Polish: DXF BLOCKS/INSERT + ELLIPSE, G-Code R-radius arcs, Gerber %LPC*% polarity, CadMirror & CadRotate, SVG origin crosshair
+    let dxf_blocks = b"0\nSECTION\n2\nBLOCKS\n\
+0\nBLOCK\n2\nBOLT\n10\n0\n20\n0\n\
+0\nCIRCLE\n8\nHoles\n10\n0\n20\n0\n40\n2.0\n\
+0\nENDBLK\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nINSERT\n2\nBOLT\n8\nHoles\n10\n10\n20\n10\n41\n1.0\n42\n1.0\n50\n0\n\
+0\nINSERT\n2\nBOLT\n8\nHoles\n10\n50\n20\n30\n41\n1.5\n42\n1.5\n50\n0\n\
+0\nELLIPSE\n8\nOval\n10\n30\n20\n20\n11\n12\n21\n0\n40\n0.5\n41\n0\n42\n6.283185\n\
+0\nENDSEC\n0\nEOF\n";
+    let blk_info = inspect_bytes(dxf_blocks, Some(Path::new("blocks.dxf"))).expect("inspect dxf blocks");
+    let blk_cad = blk_info.cad.as_ref().expect("blk cad");
+    assert_eq!(blk_cad.entity_count, 3);
+
+    let gcode_r = b"G21\nG90\nG0 X0 Y0\nG1 X20 Y0 F600\nG3 X20 Y20 R10 F600\nG1 X0 Y20\nM30\n";
+    let arc_info = inspect_bytes(gcode_r, Some(Path::new("r_arc.gcode"))).expect("inspect gcode R arc");
+    assert!(arc_info.cad.as_ref().expect("r_arc").cut_length_mm > 65.0);
+
+    let gbr_pol = b"%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.5*%\n%LPD*%\nD10*\nX5000000Y5000000D03*\n%LPC*%\nX15000000Y15000000D03*\n%LPD*%\nM02*\n";
+    let polarity_info = inspect_bytes(gbr_pol, Some(Path::new("pol.gbr"))).expect("inspect gerber polarity");
+    assert_eq!(polarity_info.cad.as_ref().expect("pol").pad_count, 1);
+
+    // CadRotate 90 swaps 80x45 bracket to 45x80, CadMirror preserves dimensions, SVG draws id="cad-origin"
+    let rotated = process_bytes(
+        dxf,
+        Some(Path::new("bracket.dxf")),
+        &[
+            Operation::CadNormalizeOrigin { margin_mm: 0.0 },
+            Operation::CadRotate { angle_deg: 90.0 },
+            Operation::CadMirror {
+                axis: "x".to_owned(),
+            },
+        ],
+        Some(Format::Dxf),
+        None,
+    )
+    .expect("cad rotate + mirror");
+    let rcad = rotated.after.cad.as_ref().expect("rcad");
+    assert!((rcad.width_mm - 45.0).abs() < 0.25);
+    assert!((rcad.height_mm - 80.0).abs() < 0.25);
+    let origin_svg = process_bytes(
+        dxf,
+        Some(Path::new("bracket.dxf")),
+        &[Operation::CadNormalizeOrigin { margin_mm: 0.0 }],
+        Some(Format::Svg),
+        None,
+    )
+    .expect("origin svg");
+    assert!(String::from_utf8_lossy(&origin_svg.bytes).contains("id=\"cad-origin\""));
 }

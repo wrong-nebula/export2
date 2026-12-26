@@ -656,6 +656,8 @@ export type Operation =
   | { op: "cad-offset"; distance_mm: number }
   | { op: "cad-panelize"; cols: number; rows: number; spacing_mm: number }
   | { op: "cad-extrude"; depth_mm: number }
+  | { op: "cad-mirror"; axis: "x" | "y" }
+  | { op: "cad-rotate"; angle_deg: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {

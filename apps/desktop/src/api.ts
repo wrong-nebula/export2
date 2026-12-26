@@ -1566,6 +1566,12 @@ export function buildCliCommand(
         case "cad-extrude":
           parts.push(`--extrude-mm ${op.depth_mm}`);
           break;
+        case "cad-mirror":
+          parts.push(`--mirror ${op.axis}`);
+          break;
+        case "cad-rotate":
+          parts.push(`--rotate ${op.angle_deg}`);
+          break;
       }
       continue;
     }
@@ -2315,6 +2321,10 @@ export function buildYamlRecipe(
         lines.push(`        spacing_mm: ${op.spacing_mm}`);
       } else if (op.op === "cad-extrude") {
         lines.push(`        depth_mm: ${op.depth_mm}`);
+      } else if (op.op === "cad-mirror") {
+        lines.push(`        axis: ${JSON.stringify(op.axis)}`);
+      } else if (op.op === "cad-rotate") {
+        lines.push(`        angle_deg: ${op.angle_deg}`);
       }
     }
   }

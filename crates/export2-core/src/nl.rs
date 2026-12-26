@@ -673,6 +673,26 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             .map_or(1.6, |n| f64::from(n).clamp(0.2, 200.0));
         ops.push(Operation::CadExtrude { depth_mm });
     }
+    if lower.contains("mirror") && (lower.contains("cad") || lower.contains("dxf") || lower.contains("pcb") || lower.contains("gerber") || lower.contains("gcode") || lower.contains("dst")) {
+        let axis = if lower.contains("mirror y") || lower.contains("vertical") {
+            "y"
+        } else {
+            "x"
+        };
+        ops.push(Operation::CadMirror {
+            axis: axis.to_owned(),
+        });
+    }
+    if lower.contains("rotate") && (lower.contains("cad") || lower.contains("dxf") || lower.contains("pcb") || lower.contains("gerber") || lower.contains("gcode")) {
+        let angle_deg = if lower.contains("270") {
+            270.0
+        } else if lower.contains("180") {
+            180.0
+        } else {
+            90.0
+        };
+        ops.push(Operation::CadRotate { angle_deg });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),

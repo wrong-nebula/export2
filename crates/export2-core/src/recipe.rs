@@ -568,6 +568,18 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     ),
                 });
             }
+            Operation::CadMirror { axis }
+                if !matches!(axis.trim().to_ascii_lowercase().as_str(), "x" | "y") =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("cad-mirror axis must be 'x' or 'y', got '{axis}'"),
+                });
+            }
+            Operation::CadRotate { angle_deg } if !angle_deg.is_finite() => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("cad-rotate angle_deg must be finite, got {angle_deg}"),
+                });
+            }
             _ => {}
         }
     }
@@ -1798,6 +1810,18 @@ pub enum Operation {
         #[serde(default = "default_cad_extrude_mm")]
         depth_mm: f64,
     },
+    /// Mirror 2D CAD/PCB/CAM geometry horizontally (`"x"`) or vertically (`"y"`) around its bounding-box center.
+    CadMirror {
+        /// Mirror axis (`"x"` flips left-to-right, `"y"` flips top-to-bottom; defaults to `"x"`).
+        #[serde(default = "default_cad_mirror_axis")]
+        axis: String,
+    },
+    /// Rotate 2D CAD/PCB/CAM geometry around its bounding-box center by `angle_deg` degrees (CCW positive).
+    CadRotate {
+        /// Rotation angle in degrees (e.g. `90.0`, `180.0`, `-90.0`; defaults to `90.0`).
+        #[serde(default = "default_cad_rotate_deg")]
+        angle_deg: f64,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1904,6 +1928,14 @@ const fn default_cad_panel_spacing() -> f64 {
 
 const fn default_cad_extrude_mm() -> f64 {
     1.6
+}
+
+fn default_cad_mirror_axis() -> String {
+    "x".to_owned()
+}
+
+const fn default_cad_rotate_deg() -> f64 {
+    90.0
 }
 
 fn default_hdr_mode() -> String {
@@ -2186,6 +2218,8 @@ impl Operation {
             Self::CadOffset { .. } => "cad-offset",
             Self::CadPanelize { .. } => "cad-panelize",
             Self::CadExtrude { .. } => "cad-extrude",
+            Self::CadMirror { .. } => "cad-mirror",
+            Self::CadRotate { .. } => "cad-rotate",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }
