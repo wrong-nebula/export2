@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1127,6 +1127,67 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "music-arpeggiate", step_divisions: 16, direction: "up" }),
   },
   {
+    key: "archive-filter",
+    label: "Filter Archive & Strip Junk",
+    desc: "Filter entries by include/exclude globs and strip .DS_Store, __MACOSX/, Thumbs.db",
+    group: "Archives",
+    create: () => ({ op: "archive-filter", include: [], exclude: [], strip_junk: true }),
+  },
+  {
+    key: "archive-strip-prefix",
+    label: "Strip Archive Prefix",
+    desc: "Remove a leading folder prefix or N path levels (like tar --strip-components)",
+    group: "Archives",
+    create: () => ({ op: "archive-strip-prefix", prefix: null, levels: 1 }),
+  },
+  {
+    key: "archive-add-prefix",
+    label: "Add Archive Prefix",
+    desc: "Wrap all entries inside a clean top-level folder prefix",
+    group: "Archives",
+    create: () => ({ op: "archive-add-prefix", prefix: "release" }),
+  },
+  {
+    key: "archive-dedupe",
+    label: "Dedupe Archive Entries",
+    desc: "Remove duplicate paths or byte-identical SHA-256 files",
+    group: "Archives",
+    create: () => ({ op: "archive-dedupe", by_content: true }),
+  },
+  {
+    key: "archive-normalize",
+    label: "Reproducible Normalize",
+    desc: "Sanitize unsafe paths, sort entries, zero timestamps, normalize POSIX modes",
+    group: "Archives",
+    create: () => ({
+      op: "archive-normalize",
+      sort_entries: true,
+      zero_timestamps: true,
+      sanitize_paths: true,
+    }),
+  },
+  {
+    key: "archive-recompress",
+    label: "Recompress Level",
+    desc: "Repack ZIP/TAR.GZ/GZIP with compression level 0 (store) to 9 (max)",
+    group: "Archives",
+    create: () => ({ op: "archive-recompress", level: 9 }),
+  },
+  {
+    key: "archive-flatten",
+    label: "Flatten Archive Paths",
+    desc: "Flatten nested directories into a single top-level directory",
+    group: "Archives",
+    create: () => ({ op: "archive-flatten", separator: null }),
+  },
+  {
+    key: "archive-manifest",
+    label: "Inject SHA-256 Manifest",
+    desc: "Embed deterministic export2-manifest.json with per-file SHA-256 digests",
+    group: "Archives",
+    create: () => ({ op: "archive-manifest", include_sha256: true }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1485,6 +1546,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   bio: ["bio-reverse-complement", "bio-trim-quality", "bio-strip-hetatm", "bio-center-molecule"],
   cad: ["cad-normalize-origin", "cad-optimize-toolpath", "cad-panelize", "cad-offset"],
   music: ["music-transpose", "music-tempo", "music-quantize", "music-humanize"],
+  archive: ["archive-filter", "archive-normalize", "archive-dedupe", "archive-manifest"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -2838,6 +2900,7 @@ export function App() {
       bio: ["svg", "fasta", "mmcif", "stl", "xlsx"],
       cad: ["svg", "dxf", "gcode", "gerber", "stl"],
       music: ["svg", "wav", "midi", "musicxml", "abc"],
+      archive: ["zip", "tar.gz", "tar", "svg", "jsondata"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -4482,6 +4545,75 @@ export function App() {
                             }
                           >
                             + Arp Up 1/16
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.inspection.archive && (
+                      <div className="dock-row">
+                        <span className="dock-label">
+                          Archive ({selected.inspection.archive.entry_count} files ·{" "}
+                          {selected.inspection.archive.container_format.toUpperCase()}
+                          {selected.inspection.archive.package_name
+                            ? ` · ${selected.inspection.archive.package_name}`
+                            : ""}
+                          )
+                        </span>
+                        <div className="pill-list">
+                          <Pill
+                            title="Strip .DS_Store, __MACOSX/, Thumbs.db, and ._ files"
+                            onClick={() =>
+                              addOp({
+                                op: "archive-filter",
+                                include: [],
+                                exclude: [],
+                                strip_junk: true,
+                              })
+                            }
+                          >
+                            + Strip OS Junk
+                          </Pill>
+                          <Pill
+                            title="Sanitize unsafe paths, sort entries, zero timestamps for reproducible builds"
+                            onClick={() =>
+                              addOp({
+                                op: "archive-normalize",
+                                sort_entries: true,
+                                zero_timestamps: true,
+                                sanitize_paths: true,
+                              })
+                            }
+                          >
+                            + Normalize
+                          </Pill>
+                          <Pill
+                            title="Remove byte-identical duplicate files by SHA-256"
+                            onClick={() => addOp({ op: "archive-dedupe", by_content: true })}
+                          >
+                            + Dedupe SHA-256
+                          </Pill>
+                          <Pill
+                            title="Strip 1 leading directory level"
+                            onClick={() =>
+                              addOp({ op: "archive-strip-prefix", prefix: null, levels: 1 })
+                            }
+                          >
+                            + Strip 1 Level
+                          </Pill>
+                          <Pill
+                            title="Embed deterministic export2-manifest.json with SHA-256 hashes"
+                            onClick={() =>
+                              addOp({ op: "archive-manifest", include_sha256: true })
+                            }
+                          >
+                            + SHA-256 Manifest
+                          </Pill>
+                          <Pill
+                            title="Recompress at maximum level 9"
+                            onClick={() => addOp({ op: "archive-recompress", level: 9 })}
+                          >
+                            + Max L9
                           </Pill>
                         </div>
                       </div>
@@ -8683,6 +8815,209 @@ function OperationEditor({
                 { value: "32", label: "1/32" },
               ]}
               onChange={(next) => onChange({ ...op, step_divisions: Number(next) || 16 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-filter" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Include globs</span>
+            <Input
+              type="text"
+              placeholder="*.json, src/*"
+              value={op.include.join(", ")}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  include: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Exclude globs</span>
+            <Input
+              type="text"
+              placeholder="*.log, *.tmp"
+              value={op.exclude.join(", ")}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  exclude: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Strip OS Junk</span>
+            <Select
+              ariaLabel="Strip OS junk"
+              value={op.strip_junk ? "true" : "false"}
+              options={[
+                { value: "true", label: "Yes" },
+                { value: "false", label: "No" },
+              ]}
+              onChange={(next) => onChange({ ...op, strip_junk: next === "true" })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-strip-prefix" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Prefix (optional)</span>
+            <Input
+              type="text"
+              placeholder="release-v1.4"
+              value={op.prefix ?? ""}
+              onChange={(e) =>
+                onChange({ ...op, prefix: e.target.value.trim() || null })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Levels</span>
+            <Input
+              type="number"
+              min={1}
+              max={8}
+              numeric
+              value={op.levels}
+              onChange={(e) =>
+                onChange({ ...op, levels: Math.max(1, Math.min(8, Number(e.target.value) || 1)) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-add-prefix" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Root Prefix</span>
+            <Input
+              type="text"
+              placeholder="release-v1.0"
+              value={op.prefix}
+              onChange={(e) => onChange({ ...op, prefix: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-dedupe" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Mode</span>
+            <Select
+              ariaLabel="Archive dedupe mode"
+              value={op.by_content ? "content" : "path"}
+              options={[
+                { value: "content", label: "By SHA-256 Content" },
+                { value: "path", label: "By Path Only" },
+              ]}
+              onChange={(next) => onChange({ ...op, by_content: next === "content" })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-normalize" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort</span>
+            <Select
+              ariaLabel="Sort entries"
+              value={op.sort_entries ? "true" : "false"}
+              options={[
+                { value: "true", label: "Yes" },
+                { value: "false", label: "No" },
+              ]}
+              onChange={(next) => onChange({ ...op, sort_entries: next === "true" })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Zero Timestamps</span>
+            <Select
+              ariaLabel="Zero timestamps"
+              value={op.zero_timestamps ? "true" : "false"}
+              options={[
+                { value: "true", label: "Yes" },
+                { value: "false", label: "No" },
+              ]}
+              onChange={(next) => onChange({ ...op, zero_timestamps: next === "true" })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Sanitize Paths</span>
+            <Select
+              ariaLabel="Sanitize paths"
+              value={op.sanitize_paths ? "true" : "false"}
+              options={[
+                { value: "true", label: "Yes" },
+                { value: "false", label: "No" },
+              ]}
+              onChange={(next) => onChange({ ...op, sanitize_paths: next === "true" })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-recompress" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Level (0..9)</span>
+            <Input
+              type="number"
+              min={0}
+              max={9}
+              numeric
+              value={op.level}
+              onChange={(e) =>
+                onChange({ ...op, level: Math.max(0, Math.min(9, Number(e.target.value) || 0)) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-flatten" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Separator (optional)</span>
+            <Input
+              type="text"
+              placeholder="__"
+              value={op.separator ?? ""}
+              onChange={(e) =>
+                onChange({ ...op, separator: e.target.value || null })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-manifest" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Include SHA-256</span>
+            <Select
+              ariaLabel="Include SHA-256"
+              value={op.include_sha256 ? "true" : "false"}
+              options={[
+                { value: "true", label: "Yes" },
+                { value: "false", label: "No" },
+              ]}
+              onChange={(next) => onChange({ ...op, include_sha256: next === "true" })}
             />
           </label>
         </div>

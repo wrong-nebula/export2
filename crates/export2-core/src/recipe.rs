@@ -674,6 +674,24 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     ),
                 });
             }
+            Operation::ArchiveRecompress { level } if *level > 9 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("archive-recompress requires level in 0..=9, got {level}"),
+                });
+            }
+            Operation::ArchiveStripPrefix { prefix, levels }
+                if prefix.as_deref().is_none_or(|p| p.trim().is_empty()) && *levels == 0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "archive-strip-prefix requires non-empty prefix or levels >= 1"
+                        .to_owned(),
+                });
+            }
+            Operation::ArchiveAddPrefix { prefix } if prefix.trim().is_empty() => {
+                return Err(Error::InvalidRecipe {
+                    detail: "archive-add-prefix requires a non-empty prefix".to_owned(),
+                });
+            }
             _ => {}
         }
     }
@@ -2001,6 +2019,68 @@ pub enum Operation {
         #[serde(default = "default_music_arp_dir")]
         direction: String,
     },
+    /// Filter archive entries by include/exclude glob patterns and optionally strip OS junk (`.DS_Store`, `__MACOSX/`).
+    ArchiveFilter {
+        /// Keep only paths matching at least one pattern (empty keeps all).
+        #[serde(default)]
+        include: Vec<String>,
+        /// Drop any path matching one of these patterns.
+        #[serde(default)]
+        exclude: Vec<String>,
+        /// Strip `.DS_Store`, `__MACOSX/`, `Thumbs.db`, and `AppleDouble` `._*` junk files.
+        #[serde(default = "default_true")]
+        strip_junk: bool,
+    },
+    /// Strip a leading directory prefix or `levels` leading path components (like `tar --strip-components=N`).
+    ArchiveStripPrefix {
+        /// Explicit leading directory prefix to remove when set.
+        #[serde(default)]
+        prefix: Option<String>,
+        /// Number of leading path segments to strip when `prefix` is omitted (defaults to `1`).
+        #[serde(default = "default_archive_strip_levels")]
+        levels: u8,
+    },
+    /// Prepend a root directory prefix to all entries inside an archive.
+    ArchiveAddPrefix {
+        /// Root directory prefix to add (e.g. `"release-v1.0"`).
+        prefix: String,
+    },
+    /// Deduplicate archive entries by normalized path and optionally by identical SHA-256 content.
+    ArchiveDedupe {
+        /// When `true`, also drop later files with identical SHA-256 payload bytes.
+        #[serde(default)]
+        by_content: bool,
+    },
+    /// Reproducible archive normalization: sanitize traversal paths, zero timestamps, normalize permissions, and sort entries.
+    ArchiveNormalize {
+        /// Lexicographically sort entries for deterministic archives.
+        #[serde(default = "default_true")]
+        sort_entries: bool,
+        /// Reset timestamps to Unix epoch 0 and normalize POSIX modes (`0644`/`0755`).
+        #[serde(default = "default_true")]
+        zero_timestamps: bool,
+        /// Sanitize `../`, absolute paths, drive letters, backslashes, and drop symlinks.
+        #[serde(default = "default_true")]
+        sanitize_paths: bool,
+    },
+    /// Re-pack archive with explicit DEFLATE/Gzip compression level (`0` = store, `9` = max compression).
+    ArchiveRecompress {
+        /// Compression level (`0..=9`, defaults to `9`).
+        #[serde(default = "default_archive_comp_level")]
+        level: u8,
+    },
+    /// Flatten nested archive directories into a single top-level directory.
+    ArchiveFlatten {
+        /// Optional separator used to join directory segments (e.g. `"__"`), or `None` to keep basenames.
+        #[serde(default)]
+        separator: Option<String>,
+    },
+    /// Inject or refresh a deterministic `export2-manifest.json` inventory inside the archive.
+    ArchiveManifest {
+        /// Include lowercase hex SHA-256 digests for every file entry.
+        #[serde(default = "default_true")]
+        include_sha256: bool,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2047,6 +2127,14 @@ const fn default_music_humanize_vel() -> u8 {
 
 const fn default_music_swing_amount() -> f64 {
     0.33
+}
+
+const fn default_archive_strip_levels() -> u8 {
+    1
+}
+
+const fn default_archive_comp_level() -> u8 {
+    9
 }
 
 const fn default_music_swing_grid() -> u16 {
@@ -2453,6 +2541,14 @@ impl Operation {
             Self::MusicMerge => "music-merge",
             Self::MusicSwing { .. } => "music-swing",
             Self::MusicArpeggiate { .. } => "music-arpeggiate",
+            Self::ArchiveFilter { .. } => "archive-filter",
+            Self::ArchiveStripPrefix { .. } => "archive-strip-prefix",
+            Self::ArchiveAddPrefix { .. } => "archive-add-prefix",
+            Self::ArchiveDedupe { .. } => "archive-dedupe",
+            Self::ArchiveNormalize { .. } => "archive-normalize",
+            Self::ArchiveRecompress { .. } => "archive-recompress",
+            Self::ArchiveFlatten { .. } => "archive-flatten",
+            Self::ArchiveManifest { .. } => "archive-manifest",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

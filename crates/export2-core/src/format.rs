@@ -48,6 +48,8 @@ pub enum MediaKind {
     Cad,
     /// Music, MIDI sequences, sheet notation, lead sheets, chiptune MML, and ringtones (`MIDI`, `MusicXML`, `MXL`, `ABC`, `LilyPond`, `ChordPro`, `RTTTL`, `MML`, `Midicsv`).
     Music,
+    /// Archives, tarballs, and software package containers (`ZIP`, `TAR`, `TAR.GZ`, `GZIP`, `CPIO`, `AR`, `DEB`, `WHL`, `JAR`).
+    Archive,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -406,10 +408,29 @@ pub enum Format {
     Mml,
     /// Structured tabular `Midicsv` MIDI event stream (`.midcsv`).
     MidCsv,
+    /// Universal PKZIP compressed archive (`.zip`).
+    Zip,
+    /// POSIX USTAR / PAX tape archive (`.tar`).
+    Tar,
+    /// Gzip-compressed POSIX TAR archive (`.tar.gz`, `.tgz`).
+    #[serde(rename = "tar.gz", alias = "tgz", alias = "targz")]
+    TarGz,
+    /// RFC 1952 single-stream Gzip file (`.gz`).
+    Gzip,
+    /// SVR4 `newc` / `crc` / POSIX `odc` CPIO archive (`.cpio`).
+    Cpio,
+    /// Unix static archive container (`.ar`, `.a`).
+    Ar,
+    /// Debian binary software package (`.deb`).
+    Deb,
+    /// Python Wheel PEP 427 binary package (`.whl`).
+    Whl,
+    /// Java Archive with `META-INF/MANIFEST.MF` (`.jar`).
+    Jar,
 }
 
 impl Format {
-    /// Returns a slice of all 172 core media formats supported by `export2-core`.
+    /// Returns a slice of all 181 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -438,7 +459,8 @@ impl Format {
             Self::Genbank, Self::Gff3, Self::Bed, Self::BioVcf, Self::Pdb, Self::Mmcif, Self::Sdf,
             Self::Dxf, Self::Gerber, Self::Excellon, Self::KicadPcb, Self::Step, Self::Iges,
             Self::Dst, Self::MusicXml, Self::Mxl, Self::Abc, Self::LilyPond, Self::ChordPro,
-            Self::Rtttl, Self::Mml, Self::MidCsv,
+            Self::Rtttl, Self::Mml, Self::MidCsv, Self::Zip, Self::Tar, Self::TarGz, Self::Gzip,
+            Self::Cpio, Self::Ar, Self::Deb, Self::Whl, Self::Jar,
         ]
     }
 }
@@ -992,6 +1014,24 @@ const MUSIC_EXPORT_TARGETS: &[Format] = &[
     Format::DataUri,
 ];
 
+const ARCHIVE_EXPORT_TARGETS: &[Format] = &[
+    Format::Zip,
+    Format::Tar,
+    Format::TarGz,
+    Format::Gzip,
+    Format::Cpio,
+    Format::Ar,
+    Format::Deb,
+    Format::Whl,
+    Format::Jar,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1168,6 +1208,15 @@ impl Format {
             Self::Rtttl => "rtttl",
             Self::Mml => "mml",
             Self::MidCsv => "midcsv",
+            Self::Zip => "zip",
+            Self::Tar => "tar",
+            Self::TarGz => "tar.gz",
+            Self::Gzip => "gz",
+            Self::Cpio => "cpio",
+            Self::Ar => "ar",
+            Self::Deb => "deb",
+            Self::Whl => "whl",
+            Self::Jar => "jar",
         }
     }
 
@@ -1338,6 +1387,15 @@ impl Format {
             | Self::Rtttl
             | Self::Mml
             | Self::MidCsv => MediaKind::Music,
+            Self::Zip
+            | Self::Tar
+            | Self::TarGz
+            | Self::Gzip
+            | Self::Cpio
+            | Self::Ar
+            | Self::Deb
+            | Self::Whl
+            | Self::Jar => MediaKind::Archive,
         }
     }
 
@@ -1413,6 +1471,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Music)
     }
 
+    /// Returns `true` when this format is an archive, tarball, or software package container.
+    #[must_use]
+    pub const fn is_archive(self) -> bool {
+        matches!(self.kind(), MediaKind::Archive)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -1460,7 +1524,7 @@ impl Format {
             | Self::Xcstrings
             | Self::Arb => "application/json",
             Self::Css => "text/css",
-            Self::DotLottie => "application/zip",
+            Self::DotLottie | Self::Zip => "application/zip",
             Self::Glb => "model/gltf-binary",
             Self::Gltf => "model/gltf+json",
             Self::Obj
@@ -1583,6 +1647,13 @@ impl Format {
             Self::Kml => "application/vnd.google-earth.kml+xml",
             Self::Kmz => "application/vnd.google-earth.kmz",
             Self::Gpx => "application/gpx+xml",
+            Self::Tar => "application/x-tar",
+            Self::TarGz | Self::Gzip => "application/gzip",
+            Self::Cpio => "application/x-cpio",
+            Self::Ar => "application/x-archive",
+            Self::Deb => "application/vnd.debian.binary-package",
+            Self::Whl => "application/x-wheel+zip",
+            Self::Jar => "application/java-archive",
         }
     }
 
@@ -1786,6 +1857,15 @@ impl Format {
             | Self::Bed
             | Self::BioVcf => BIO_SEQ_EXPORT_TARGETS,
             Self::Pdb | Self::Mmcif | Self::Sdf => BIO_MOL_EXPORT_TARGETS,
+            Self::Zip
+            | Self::Tar
+            | Self::TarGz
+            | Self::Gzip
+            | Self::Cpio
+            | Self::Ar
+            | Self::Deb
+            | Self::Whl
+            | Self::Jar => ARCHIVE_EXPORT_TARGETS,
         }
     }
 
@@ -1794,6 +1874,7 @@ impl Format {
     /// # Errors
     ///
     /// Returns [`Error::UnsupportedFormat`] when neither bytes nor filename match a supported format.
+    #[expect(clippy::too_many_lines, reason = "dispatches extension and magic-byte detection across all 181 core formats")]
     pub fn detect(path: Option<&Path>, bytes: &[u8]) -> Result<Self> {
         // Motion JPEG streams begin with a standard JPEG SOI (`FFD8FF`), so honour explicit `.mjpeg`/`.mjpg` hints first.
         if let Some(p) = path {
@@ -1804,6 +1885,13 @@ impl Format {
                 }
                 if lower_name == "strings.xml" || lower_name.ends_with(".android.xml") {
                     return Ok(Self::AndroidXml);
+                }
+                if lower_name.ends_with(".tar.gz")
+                    || Path::new(&lower_name)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("tgz"))
+                {
+                    return Ok(Self::TarGz);
                 }
             }
             if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
@@ -1865,6 +1953,20 @@ impl Format {
                     "rtttl" | "rtx" => return Ok(Self::Rtttl),
                     "mml" => return Ok(Self::Mml),
                     "midcsv" => return Ok(Self::MidCsv),
+                    "zip" => return Ok(Self::Zip),
+                    "tar" => return Ok(Self::Tar),
+                    "tgz" => return Ok(Self::TarGz),
+                    "gz" | "gzip" => {
+                        if crate::engines::archive::is_gzip_tar(bytes) {
+                            return Ok(Self::TarGz);
+                        }
+                        return Ok(Self::Gzip);
+                    }
+                    "cpio" => return Ok(Self::Cpio),
+                    "ar" | "a" => return Ok(Self::Ar),
+                    "deb" => return Ok(Self::Deb),
+                    "whl" => return Ok(Self::Whl),
+                    "jar" => return Ok(Self::Jar),
                     _ => {}
                 }
             }
@@ -2199,6 +2301,43 @@ impl Format {
             {
                 return Some(Self::DotLottie);
             }
+            if entries
+                .iter()
+                .any(|(n, _)| n.ends_with(".dist-info/WHEEL") || n.ends_with(".dist-info/METADATA"))
+            {
+                return Some(Self::Whl);
+            }
+            if entries
+                .iter()
+                .any(|(n, _)| n.eq_ignore_ascii_case("META-INF/MANIFEST.MF"))
+            {
+                return Some(Self::Jar);
+            }
+            return Some(Self::Zip);
+        }
+        if bytes.starts_with(b"PK\x05\x06") && bytes.len() >= 22 {
+            return Some(Self::Zip);
+        }
+        if bytes.len() >= 10 && bytes[0] == 0x1f && bytes[1] == 0x8b {
+            if crate::engines::archive::is_gzip_tar(bytes) {
+                return Some(Self::TarGz);
+            }
+            return Some(Self::Gzip);
+        }
+        if bytes.starts_with(b"!<arch>\n") {
+            if crate::engines::archive::is_deb_ar(bytes) {
+                return Some(Self::Deb);
+            }
+            return Some(Self::Ar);
+        }
+        if bytes.starts_with(b"070701")
+            || bytes.starts_with(b"070702")
+            || bytes.starts_with(b"070707")
+        {
+            return Some(Self::Cpio);
+        }
+        if crate::engines::archive::is_tar_header(bytes) {
+            return Some(Self::Tar);
         }
         // Binary STL: 80-byte header + u32 triangle count + 50 * tri_count bytes
         if bytes.len() >= 84 {
@@ -3087,6 +3226,15 @@ impl fmt::Display for Format {
             Self::Rtttl => "rtttl",
             Self::Mml => "mml",
             Self::MidCsv => "midcsv",
+            Self::Zip => "zip",
+            Self::Tar => "tar",
+            Self::TarGz => "tar.gz",
+            Self::Gzip => "gzip",
+            Self::Cpio => "cpio",
+            Self::Ar => "ar",
+            Self::Deb => "deb",
+            Self::Whl => "whl",
+            Self::Jar => "jar",
         })
     }
 }
@@ -3276,6 +3424,15 @@ impl FromStr for Format {
             "rtttl" | "rtx" => Ok(Self::Rtttl),
             "mml" => Ok(Self::Mml),
             "midcsv" | "mid.csv" | "midicsv" => Ok(Self::MidCsv),
+            "zip" => Ok(Self::Zip),
+            "tar" => Ok(Self::Tar),
+            "tar.gz" | "tgz" | "targz" => Ok(Self::TarGz),
+            "gz" | "gzip" => Ok(Self::Gzip),
+            "cpio" => Ok(Self::Cpio),
+            "ar" | "a" => Ok(Self::Ar),
+            "deb" => Ok(Self::Deb),
+            "whl" | "wheel" => Ok(Self::Whl),
+            "jar" => Ok(Self::Jar),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

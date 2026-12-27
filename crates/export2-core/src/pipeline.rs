@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    audio, bio, cad, codegen, data, document, font, formats_ext, geo, glb, localization, lottie,
-    mesh_pro, music, palette, photo, psd, raster, subtitle, svg, video,
+    archive, audio, bio, cad, codegen, data, document, font, formats_ext, geo, glb, localization,
+    lottie, mesh_pro, music, palette, photo, psd, raster, subtitle, svg, video,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -235,6 +235,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Rtttl
         | Format::Mml
         | Format::MidCsv => music::inspect(format, bytes),
+        Format::Zip
+        | Format::Tar
+        | Format::TarGz
+        | Format::Gzip
+        | Format::Cpio
+        | Format::Ar
+        | Format::Deb
+        | Format::Whl
+        | Format::Jar => archive::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -713,6 +722,15 @@ pub fn process_bytes_with_options(
         | Format::Rtttl
         | Format::Mml
         | Format::MidCsv => music::process(source_format, bytes, output_format, ops, quality)?,
+        Format::Zip
+        | Format::Tar
+        | Format::TarGz
+        | Format::Gzip
+        | Format::Cpio
+        | Format::Ar
+        | Format::Deb
+        | Format::Whl
+        | Format::Jar => archive::process(source_format, bytes, output_format, ops, quality)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

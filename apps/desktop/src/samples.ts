@@ -1612,6 +1612,69 @@ export function getSampleAssets(): SampleAsset[] {
           "0, 0, End_of_file\n",
       ),
     },
+    {
+      id: "sample-zip",
+      label: "Release ZIP",
+      name: "release-bundle.zip",
+      kindLabel: "ZIP · App + OS Junk",
+      bytesBase64: buildSampleZipBase64(),
+    },
+    {
+      id: "sample-tar",
+      label: "POSIX TAR",
+      name: "deploy-bundle.tar",
+      kindLabel: "TAR · USTAR Archive",
+      bytesBase64: buildSampleTarBase64(),
+    },
+    {
+      id: "sample-targz",
+      label: "Tarball TGZ",
+      name: "service-release.tar.gz",
+      kindLabel: "TAR.GZ · Compressed Tarball",
+      bytesBase64: buildSampleTarGzBase64(),
+    },
+    {
+      id: "sample-gzip",
+      label: "Gzip Stream",
+      name: "metrics-log.json.gz",
+      kindLabel: "GZIP · RFC 1952 Single File",
+      bytesBase64: buildSampleGzipBase64(),
+    },
+    {
+      id: "sample-cpio",
+      label: "Initramfs CPIO",
+      name: "initramfs-mini.cpio",
+      kindLabel: "CPIO · SVR4 newc",
+      bytesBase64: buildSampleCpioBase64(),
+    },
+    {
+      id: "sample-ar",
+      label: "Unix AR",
+      name: "libcore.ar",
+      kindLabel: "AR · Static Archive",
+      bytesBase64: buildSampleArBase64(),
+    },
+    {
+      id: "sample-deb",
+      label: "Debian Package",
+      name: "export2-cli_1.0.0_all.deb",
+      kindLabel: "DEB · Control + Data",
+      bytesBase64: buildSampleDebBase64(),
+    },
+    {
+      id: "sample-whl",
+      label: "Python Wheel",
+      name: "export2_sdk-1.2.0-py3-none-any.whl",
+      kindLabel: "WHL · PEP 427 Package",
+      bytesBase64: buildSampleWhlBase64(),
+    },
+    {
+      id: "sample-jar",
+      label: "Java JAR",
+      name: "export2-runner-1.0.jar",
+      kindLabel: "JAR · JVM Manifest Bundle",
+      bytesBase64: buildSampleJarBase64(),
+    },
   ];
   return cachedSamples;
 }
@@ -1752,4 +1815,269 @@ function buildStoredZip(files: { path: string; data: Uint8Array }[]): Uint8Array
   for (const c of centrals) { out.set(c, pos); pos += c.length; }
   out.set(eocd, pos);
   return out;
+}
+
+function buildUstarTar(files: { path: string; data: Uint8Array; mode?: number }[]): Uint8Array {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  for (const f of files) {
+    const hdr = new Uint8Array(512);
+    const nb = enc.encode(f.path);
+    hdr.set(nb.subarray(0, 100), 0);
+    const writeOct = (off: number, width: number, val: number) => {
+      const s = val.toString(8).padStart(width - 1, "0");
+      for (let i = 0; i < width - 1; i++) hdr[off + i] = s.charCodeAt(i);
+      hdr[off + width - 1] = 0;
+    };
+    writeOct(100, 8, f.mode ?? 0o644);
+    writeOct(108, 8, 0);
+    writeOct(116, 8, 0);
+    writeOct(124, 12, f.data.length);
+    writeOct(136, 12, 1700000000);
+    hdr.fill(0x20, 148, 156);
+    hdr[156] = 0x30; // '0' regular file
+    hdr.set(enc.encode("ustar\0"), 257);
+    hdr.set(enc.encode("00"), 263);
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += hdr[i];
+    const cksum = `${sum.toString(8).padStart(6, "0")}\0 `;
+    hdr.set(enc.encode(cksum), 148);
+    chunks.push(hdr);
+
+    const pad = (512 - (f.data.length % 512)) % 512;
+    const body = new Uint8Array(f.data.length + pad);
+    body.set(f.data, 0);
+    chunks.push(body);
+  }
+  chunks.push(new Uint8Array(1024));
+  const total = chunks.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const c of chunks) { out.set(c, pos); pos += c.length; }
+  return out;
+}
+
+function buildStoredGzip(data: Uint8Array, fname?: string): Uint8Array {
+  const enc = new TextEncoder();
+  const fnameBytes = fname ? enc.encode(fname) : null;
+  const flg = fnameBytes ? 0x08 : 0x00;
+  const headerLen = 10 + (fnameBytes ? fnameBytes.length + 1 : 0);
+  // Raw DEFLATE stored blocks (max 65535 bytes per block)
+  const blocks: Uint8Array[] = [];
+  let offset = 0;
+  do {
+    const chunkLen = Math.min(65535, data.length - offset);
+    const isFinal = offset + chunkLen >= data.length ? 1 : 0;
+    const blk = new Uint8Array(5 + chunkLen);
+    blk[0] = isFinal;
+    blk[1] = chunkLen & 0xff;
+    blk[2] = (chunkLen >>> 8) & 0xff;
+    const nlen = (~chunkLen) & 0xffff;
+    blk[3] = nlen & 0xff;
+    blk[4] = (nlen >>> 8) & 0xff;
+    blk.set(data.subarray(offset, offset + chunkLen), 5);
+    blocks.push(blk);
+    offset += chunkLen;
+  } while (offset < data.length);
+
+  const deflateLen = blocks.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(headerLen + deflateLen + 8);
+  out[0] = 0x1f;
+  out[1] = 0x8b;
+  out[2] = 0x08;
+  out[3] = flg;
+  out[9] = 0x03; // Unix OS
+  let pos = 10;
+  if (fnameBytes) {
+    out.set(fnameBytes, pos);
+    pos += fnameBytes.length;
+    out[pos++] = 0;
+  }
+  for (const b of blocks) { out.set(b, pos); pos += b.length; }
+  const dv = new DataView(out.buffer);
+  dv.setUint32(pos, crc32Bytes(data), true);
+  dv.setUint32(pos + 4, data.length >>> 0, true);
+  return out;
+}
+
+function buildCpioNewc(files: { path: string; data: Uint8Array; mode?: number }[]): Uint8Array {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const pushRec = (ino: number, modeFull: number, name: string, data: Uint8Array) => {
+    const nb = enc.encode(name);
+    const hex = (v: number) => (v >>> 0).toString(16).toUpperCase().padStart(8, "0");
+    const hdrStr =
+      `070701${hex(ino)}${hex(modeFull)}${hex(0)}${hex(0)}${hex(1)}${hex(0)}${hex(data.length)}` +
+      `${hex(0)}${hex(0)}${hex(0)}${hex(0)}${hex(nb.length + 1)}${hex(0)}`;
+    const hdr = enc.encode(hdrStr);
+    const namePad = (4 - ((110 + nb.length + 1) % 4)) % 4;
+    const dataPad = (4 - (data.length % 4)) % 4;
+    const rec = new Uint8Array(110 + nb.length + 1 + namePad + data.length + dataPad);
+    rec.set(hdr, 0);
+    rec.set(nb, 110);
+    rec.set(data, 110 + nb.length + 1 + namePad);
+    chunks.push(rec);
+  };
+  files.forEach((f, idx) => pushRec(idx + 1, 0o100000 | (f.mode ?? 0o644), f.path, f.data));
+  pushRec(0, 0, "TRAILER!!!", new Uint8Array(0));
+  const total = chunks.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const c of chunks) { out.set(c, pos); pos += c.length; }
+  return out;
+}
+
+function buildUnixAr(files: { name: string; data: Uint8Array }[]): Uint8Array {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [enc.encode("!<arch>\n")];
+  for (const f of files) {
+    const hdrStr =
+      `${f.name.slice(0, 16).padEnd(16, " ")}` +
+      `${"0".padEnd(12, " ")}${"0".padEnd(6, " ")}${"0".padEnd(6, " ")}` +
+      `${"100644".padEnd(8, " ")}${String(f.data.length).padEnd(10, " ")}\`\n`;
+    chunks.push(enc.encode(hdrStr));
+    chunks.push(f.data);
+    if (f.data.length % 2 === 1) chunks.push(new Uint8Array([0x0a]));
+  }
+  const total = chunks.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const c of chunks) { out.set(c, pos); pos += c.length; }
+  return out;
+}
+
+function buildSampleZipBase64(): string {
+  const enc = new TextEncoder();
+  const readme = enc.encode("# Release Bundle v1.4\nPackaged with Export2 pure-Rust archive engine.\n");
+  const config = enc.encode('{"service":"export2-api","version":"1.4.0","workers":8}\n');
+  const script = enc.encode("#!/bin/sh\necho 'Deploying release v1.4'\n");
+  return bytesToBase64(
+    buildStoredZip([
+      { path: "release-v1.4/README.md", data: readme },
+      { path: "release-v1.4/config/app.json", data: config },
+      { path: "release-v1.4/bin/deploy.sh", data: script },
+      { path: "release-v1.4/config/app-copy.json", data: config },
+      { path: "__MACOSX/release-v1.4/._README.md", data: enc.encode("junk") },
+      { path: "release-v1.4/.DS_Store", data: enc.encode("dsstore") },
+    ]),
+  );
+}
+
+function buildSampleTarBase64(): string {
+  const enc = new TextEncoder();
+  return bytesToBase64(
+    buildUstarTar([
+      { path: "app/index.html", data: enc.encode("<!doctype html><h1>Export2 Deploy</h1>\n") },
+      { path: "app/styles.css", data: enc.encode("body { background: #0b1120; color: #f8fafc; }\n") },
+      { path: "app/run.sh", data: enc.encode("#!/bin/sh\nexec ./server\n"), mode: 0o755 },
+    ]),
+  );
+}
+
+function buildSampleTarGzBase64(): string {
+  const enc = new TextEncoder();
+  const tar = buildUstarTar([
+    { path: "service-2.0/server.rs", data: enc.encode("fn main() { println!(\"Export2 service ready\"); }\n") },
+    { path: "service-2.0/Cargo.toml", data: enc.encode("[package]\nname = \"service\"\nversion = \"2.0.0\"\n") },
+    { path: "service-2.0/README.md", data: enc.encode("# Service 2.0\nZero-dependency tarball.\n") },
+  ]);
+  return bytesToBase64(buildStoredGzip(tar));
+}
+
+function buildSampleGzipBase64(): string {
+  const enc = new TextEncoder();
+  const payload = enc.encode(
+    '{"ts":"2026-12-27T00:00:00Z","requests":14820,"p99_ms":4.2,"status":"ok"}\n',
+  );
+  return bytesToBase64(buildStoredGzip(payload, "metrics-log.json"));
+}
+
+function buildSampleCpioBase64(): string {
+  const enc = new TextEncoder();
+  return bytesToBase64(
+    buildCpioNewc([
+      { path: "init", data: enc.encode("#!/bin/sh\nmount -t proc proc /proc\n"), mode: 0o755 },
+      { path: "etc/hostname", data: enc.encode("export2-node\n") },
+      { path: "etc/os-release", data: enc.encode("NAME=Export2OS\nVERSION=1.0\n") },
+    ]),
+  );
+}
+
+function buildSampleArBase64(): string {
+  const enc = new TextEncoder();
+  return bytesToBase64(
+    buildUnixAr([
+      { name: "hash.o/", data: enc.encode("ELF-OBJECT-HASH-STUB-0123456789ABCDEF") },
+      { name: "codec.o/", data: enc.encode("ELF-OBJECT-CODEC-STUB-FEDCBA9876543210") },
+      { name: "README.txt/", data: enc.encode("Static library archive fixture.\n") },
+    ]),
+  );
+}
+
+function buildSampleDebBase64(): string {
+  const enc = new TextEncoder();
+  const controlText =
+    "Package: export2-cli\nVersion: 1.0.0\nArchitecture: all\nMaintainer: Export2 Team <pkg@example.com>\nInstalled-Size: 16\nDescription: Pure-Rust universal file pipeline\n";
+  const ctrlTar = buildUstarTar([{ path: "./control", data: enc.encode(controlText) }]);
+  const ctrlGz = buildStoredGzip(ctrlTar);
+  const dataTar = buildUstarTar([
+    { path: "./usr/bin/export2", data: enc.encode("#!/bin/sh\necho export2 1.0.0\n"), mode: 0o755 },
+    { path: "./usr/share/doc/export2-cli/README.md", data: enc.encode("# export2-cli\n") },
+  ]);
+  const dataGz = buildStoredGzip(dataTar);
+  return bytesToBase64(
+    buildUnixAr([
+      { name: "debian-binary", data: enc.encode("2.0\n") },
+      { name: "control.tar.gz", data: ctrlGz },
+      { name: "data.tar.gz", data: dataGz },
+    ]),
+  );
+}
+
+function buildSampleWhlBase64(): string {
+  const enc = new TextEncoder();
+  return bytesToBase64(
+    buildStoredZip([
+      {
+        path: "export2_sdk/__init__.py",
+        data: enc.encode('__version__ = "1.2.0"\ndef inspect(data: bytes) -> dict:\n    return {"size": len(data)}\n'),
+      },
+      {
+        path: "export2_sdk-1.2.0.dist-info/METADATA",
+        data: enc.encode(
+          "Metadata-Version: 2.1\nName: export2-sdk\nVersion: 1.2.0\nSummary: Pure-Rust Export2 Python SDK\nRequires-Python: >=3.10\n",
+        ),
+      },
+      {
+        path: "export2_sdk-1.2.0.dist-info/WHEEL",
+        data: enc.encode("Wheel-Version: 1.0\nGenerator: export2\nRoot-Is-Purelib: true\nTag: py3-none-any\n"),
+      },
+      {
+        path: "export2_sdk-1.2.0.dist-info/RECORD",
+        data: enc.encode("export2_sdk/__init__.py,,\nexport2_sdk-1.2.0.dist-info/RECORD,,\n"),
+      },
+    ]),
+  );
+}
+
+function buildSampleJarBase64(): string {
+  const enc = new TextEncoder();
+  return bytesToBase64(
+    buildStoredZip([
+      {
+        path: "META-INF/MANIFEST.MF",
+        data: enc.encode(
+          "Manifest-Version: 1.0\nCreated-By: Export2\nImplementation-Title: export2-runner\nImplementation-Version: 1.0.0\nMain-Class: com.export2.Runner\n\n",
+        ),
+      },
+      {
+        path: "com/export2/Runner.class",
+        data: new Uint8Array([0xca, 0xfe, 0xba, 0xbe, 0x00, 0x00, 0x00, 0x41, 0x00, 0x01]),
+      },
+      {
+        path: "application.properties",
+        data: enc.encode("app.name=export2-runner\napp.port=8080\n"),
+      },
+    ]),
+  );
 }

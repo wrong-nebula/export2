@@ -175,7 +175,16 @@ export type Format =
   | "chordpro"
   | "rtttl"
   | "mml"
-  | "midcsv";
+  | "midcsv"
+  | "zip"
+  | "tar"
+  | "tar.gz"
+  | "gzip"
+  | "cpio"
+  | "ar"
+  | "deb"
+  | "whl"
+  | "jar";
 
 export type MediaKind =
   | "raster"
@@ -194,7 +203,8 @@ export type MediaKind =
   | "geo"
   | "bio"
   | "cad"
-  | "music";
+  | "music"
+  | "archive";
 
 export interface LayerInfo {
   name: string;
@@ -436,6 +446,32 @@ export interface MusicInfo {
   preview_tracks: MusicTrackPreview[];
 }
 
+export interface ArchiveEntryPreview {
+  path: string;
+  size: number;
+  sha256: string;
+  mode: string;
+  is_dir: boolean;
+  ext: string;
+}
+
+export interface ArchiveInfo {
+  container_format: string;
+  entry_count: number;
+  dir_count: number;
+  uncompressed_bytes: number;
+  compressed_bytes: number;
+  compression_ratio: number;
+  duplicate_count: number;
+  unsafe_paths: string[];
+  junk_files: string[];
+  package_name?: string | null;
+  package_version?: string | null;
+  package_meta: [string, string][];
+  root_sha256: string;
+  entries: ArchiveEntryPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -456,6 +492,7 @@ export interface AssetInspection {
   bio?: BioInfo | null;
   cad?: CadInfo | null;
   music?: MusicInfo | null;
+  archive?: ArchiveInfo | null;
   export_targets: Format[];
 }
 
@@ -714,6 +751,19 @@ export type Operation =
   | { op: "music-merge" }
   | { op: "music-swing"; amount: number; grid_divisions: number }
   | { op: "music-arpeggiate"; step_divisions: number; direction: "up" | "down" | "up-down" }
+  | { op: "archive-filter"; include: string[]; exclude: string[]; strip_junk: boolean }
+  | { op: "archive-strip-prefix"; prefix?: string | null; levels: number }
+  | { op: "archive-add-prefix"; prefix: string }
+  | { op: "archive-dedupe"; by_content: boolean }
+  | {
+      op: "archive-normalize";
+      sort_entries: boolean;
+      zero_timestamps: boolean;
+      sanitize_paths: boolean;
+    }
+  | { op: "archive-recompress"; level: number }
+  | { op: "archive-flatten"; separator?: string | null }
+  | { op: "archive-manifest"; include_sha256: boolean }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {

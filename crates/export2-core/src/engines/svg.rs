@@ -89,6 +89,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         bio: None,
         cad: None,
         music: None,
+        archive: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -509,6 +510,14 @@ fn apply_single_svg_op(
         | Operation::MusicMerge
         | Operation::MusicSwing { .. }
         | Operation::MusicArpeggiate { .. }
+        | Operation::ArchiveFilter { .. }
+        | Operation::ArchiveStripPrefix { .. }
+        | Operation::ArchiveAddPrefix { .. }
+        | Operation::ArchiveDedupe { .. }
+        | Operation::ArchiveNormalize { .. }
+        | Operation::ArchiveRecompress { .. }
+        | Operation::ArchiveFlatten { .. }
+        | Operation::ArchiveManifest { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

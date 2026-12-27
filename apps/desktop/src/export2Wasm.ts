@@ -48,6 +48,7 @@ interface Export2WasmExports extends WebAssembly.Exports {
   export2_bio_merge(ptr: number, len: number): void;
   export2_cad_merge(ptr: number, len: number): void;
   export2_music_merge(ptr: number, len: number): void;
+  export2_archive_merge(ptr: number, len: number): void;
 }
 
 type JsonFnName =
@@ -68,7 +69,8 @@ type JsonFnName =
   | "export2_geo_merge"
   | "export2_bio_merge"
   | "export2_cad_merge"
-  | "export2_music_merge";
+  | "export2_music_merge"
+  | "export2_archive_merge";
 
 interface WorkerResponse {
   id: number;
@@ -645,4 +647,22 @@ export function wasmMusicMerge(params: {
   targetFormat?: Format;
 }): Promise<WasmMusicMergeResult> {
   return callWasmJson<WasmMusicMergeResult>("export2_music_merge", params);
+}
+
+export interface WasmArchiveMergeResult {
+  format: Format;
+  outputBase64: string;
+  previewPngBase64: string | null;
+  byteSize: number;
+  inputCount: number;
+  entryCount: number;
+  uncompressedBytes: number;
+  rootSha256: string;
+}
+
+export function wasmArchiveMerge(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<WasmArchiveMergeResult> {
+  return callWasmJson<WasmArchiveMergeResult>("export2_archive_merge", params);
 }

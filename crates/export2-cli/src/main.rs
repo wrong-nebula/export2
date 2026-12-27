@@ -14,8 +14,8 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo,
-    merge_localizations, merge_music, pack_atlas, probe_video_accel, process_bytes_with_options,
+    inspect_file, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf,
+    merge_geo, merge_localizations, merge_music, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -492,6 +492,77 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Archive & software package pipeline (`zip`, `tar`, `tar.gz`, `gz`, `cpio`, `ar`, `deb`, `whl`, `jar`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Archive(Box<ArchiveArgs>),
+
+    /// Merge multiple archives or packages into one unified archive container.
+    ArchiveMerge {
+        /// Ordered input archive or package files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged archive path (`.zip`, `.tar`, `.tar.gz`, `.cpio`, `.ar`, `.deb`, `.whl`, `.jar`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to archive pipeline switches")]
+struct ArchiveArgs {
+    /// Input archive or package (`zip`, `tar`, `tar.gz`, `tgz`, `gz`, `cpio`, `ar`, `deb`, `whl`, `jar`).
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Keep only entries matching these glob or substring patterns.
+    #[arg(long)]
+    include: Vec<String>,
+    /// Drop entries matching these glob or substring patterns.
+    #[arg(long)]
+    exclude: Vec<String>,
+    /// Strip OS metadata junk (`.DS_Store`, `__MACOSX/`, `Thumbs.db`, `._*`).
+    #[arg(long)]
+    strip_junk: bool,
+    /// Strip a leading directory prefix from all entries.
+    #[arg(long)]
+    strip_prefix: Option<String>,
+    /// Strip N leading path components (like `tar --strip-components=N`).
+    #[arg(long)]
+    strip_components: Option<u8>,
+    /// Prepend a root directory prefix to all entries.
+    #[arg(long)]
+    add_prefix: Option<String>,
+    /// Deduplicate entries by normalized path.
+    #[arg(long)]
+    dedupe: bool,
+    /// Deduplicate entries by identical SHA-256 content.
+    #[arg(long)]
+    dedupe_content: bool,
+    /// Reproducible normalization: sanitize unsafe paths, sort entries, zero timestamps, normalize modes.
+    #[arg(long)]
+    normalize: bool,
+    /// Compression level (`0` = store, `1..=9` = DEFLATE/Gzip level).
+    #[arg(long)]
+    level: Option<u8>,
+    /// Flatten nested folders into a single top-level directory.
+    #[arg(long)]
+    flatten: bool,
+    /// Optional separator when flattening directory paths (e.g. `"__"`).
+    #[arg(long)]
+    flatten_sep: Option<String>,
+    /// Inject deterministic `export2-manifest.json` with per-file SHA-256 checksums.
+    #[arg(long)]
+    manifest: bool,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1397,6 +1468,9 @@ fn main() -> Result<()> {
                 min_cad_feature_mm,
                 max_music_polyphony: None,
                 max_music_notes: None,
+                forbid_unsafe_archive_paths: false,
+                forbid_archive_junk: false,
+                max_archive_entries: None,
             },
             fix,
             json,
@@ -1610,6 +1684,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_music_merge(&inputs, &output, format),
+        Command::Archive(args) => cmd_archive(&args),
+        Command::ArchiveMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_archive_merge(&inputs, &output, format),
     }
 }
 
@@ -2067,6 +2147,141 @@ fn cmd_cad(args: &CadArgs) -> Result<()> {
     } else {
         println!(
             "Export² cad: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn infer_format_from_output_path(output: &Path) -> Option<Format> {
+    if let Some(fname) = output.file_name().and_then(|n| n.to_str()) {
+        let lower = fname.to_ascii_lowercase();
+        if lower.ends_with(".tar.gz")
+            || Path::new(&lower)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("tgz"))
+        {
+            return Some(Format::TarGz);
+        }
+    }
+    output
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(|e| e.parse::<Format>().ok())
+}
+
+fn cmd_archive_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("archive.zip")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::Zip);
+    let merged = merge_archives(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² archive-merge: {} archives -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_archive(args: &ArchiveArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if !args.include.is_empty() || !args.exclude.is_empty() || args.strip_junk {
+        ops.push(Operation::ArchiveFilter {
+            include: args.include.clone(),
+            exclude: args.exclude.clone(),
+            strip_junk: args.strip_junk,
+        });
+    }
+    if args.strip_prefix.is_some() || args.strip_components.is_some() {
+        ops.push(Operation::ArchiveStripPrefix {
+            prefix: args.strip_prefix.clone(),
+            levels: args.strip_components.unwrap_or(1),
+        });
+    }
+    if let Some(prefix) = &args.add_prefix {
+        ops.push(Operation::ArchiveAddPrefix {
+            prefix: prefix.clone(),
+        });
+    }
+    if args.dedupe || args.dedupe_content {
+        ops.push(Operation::ArchiveDedupe {
+            by_content: args.dedupe_content,
+        });
+    }
+    if args.normalize {
+        ops.push(Operation::ArchiveNormalize {
+            sort_entries: true,
+            zero_timestamps: true,
+            sanitize_paths: true,
+        });
+    }
+    if args.flatten || args.flatten_sep.is_some() {
+        ops.push(Operation::ArchiveFlatten {
+            separator: args.flatten_sep.clone(),
+        });
+    }
+    if args.manifest {
+        ops.push(Operation::ArchiveManifest {
+            include_sha256: true,
+        });
+    }
+    if let Some(level) = args.level {
+        ops.push(Operation::ArchiveRecompress { level });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "archive_after": res.after.archive,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² archive: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),

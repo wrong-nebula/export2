@@ -55,6 +55,9 @@ pub struct AssetInspection {
     /// Symbolic music, MIDI, sheet notation, lead sheet, chiptune, and ringtone metadata (`MIDI`, `MusicXML`, `MXL`, `ABC`, `LilyPond`, `ChordPro`, `RTTTL`, `MML`, `Midicsv`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<MusicInfo>,
+    /// Archive, tarball, and software package inspection metadata (`ZIP`, `TAR`, `TAR.GZ`, `GZIP`, `CPIO`, `AR`, `DEB`, `WHL`, `JAR`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ArchiveInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -83,6 +86,7 @@ impl AssetInspection {
             bio: None,
             cad: None,
             music: None,
+            archive: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -607,4 +611,60 @@ pub struct MusicInfo {
     /// Up to 16 leading tracks for instant inspection and UI preview.
     #[serde(default)]
     pub preview_tracks: Vec<MusicTrackPreview>,
+}
+
+/// Preview metadata for a single file entry inside an archive or software package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveEntryPreview {
+    /// Entry path inside the container.
+    pub path: String,
+    /// Uncompressed file size in bytes.
+    pub size: u64,
+    /// Short lowercase hex SHA-256 prefix (16 hex characters).
+    pub sha256: String,
+    /// Octal POSIX permission string (e.g. `"0644"`, `"0755"`).
+    pub mode: String,
+    /// Whether this entry is a directory.
+    pub is_dir: bool,
+    /// Lowercase file extension or `"file"` when absent.
+    pub ext: String,
+}
+
+/// Structural, security, and package summary for archives and software package containers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArchiveInfo {
+    /// Container extension label (`"zip"`, `"tar"`, `"tar.gz"`, `"gz"`, `"cpio"`, `"ar"`, `"deb"`, `"whl"`, `"jar"`).
+    pub container_format: String,
+    /// Number of file entries inside the archive.
+    pub entry_count: usize,
+    /// Number of directory entries inside the archive.
+    pub dir_count: usize,
+    /// Total uncompressed bytes across all file entries.
+    pub uncompressed_bytes: u64,
+    /// Input container size in bytes.
+    pub compressed_bytes: u64,
+    /// Compression ratio (`compressed_bytes / uncompressed_bytes`, or `1.0` if empty).
+    pub compression_ratio: f64,
+    /// Count of files sharing byte-identical SHA-256 content with an earlier entry.
+    pub duplicate_count: usize,
+    /// Paths containing traversal (`..`), absolute roots, drive letters, backslashes, or symlinks.
+    #[serde(default)]
+    pub unsafe_paths: Vec<String>,
+    /// OS metadata junk entries (`.DS_Store`, `__MACOSX/`, `Thumbs.db`, `._*`).
+    #[serde(default)]
+    pub junk_files: Vec<String>,
+    /// Software package name when present (DEB `Package`, WHL `Name`, JAR `Implementation-Title`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_name: Option<String>,
+    /// Software package version when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_version: Option<String>,
+    /// Additional package metadata key-value attributes.
+    #[serde(default)]
+    pub package_meta: Vec<(String, String)>,
+    /// Deterministic Merkle-style SHA-256 over sorted `(normalized_path, size, sha256)` entries.
+    pub root_sha256: String,
+    /// Up to 64 leading file entries for instant inspection and UI preview.
+    #[serde(default)]
+    pub entries: Vec<ArchiveEntryPreview>,
 }

@@ -786,6 +786,56 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             direction: direction.to_owned(),
         });
     }
+    if lower.contains("strip junk")
+        || lower.contains("ds_store")
+        || lower.contains("__macosx")
+        || lower.contains("clean archive")
+    {
+        ops.push(Operation::ArchiveFilter {
+            include: Vec::new(),
+            exclude: Vec::new(),
+            strip_junk: true,
+        });
+    }
+    if lower.contains("reproducible")
+        || lower.contains("normalize archive")
+        || lower.contains("sanitize path")
+        || lower.contains("zero timestamp")
+    {
+        ops.push(Operation::ArchiveNormalize {
+            sort_entries: true,
+            zero_timestamps: true,
+            sanitize_paths: true,
+        });
+    }
+    if lower.contains("dedupe archive")
+        || lower.contains("deduplicate files")
+        || (lower.contains("dedupe") && (lower.contains("zip") || lower.contains("tar") || lower.contains("archive")))
+    {
+        ops.push(Operation::ArchiveDedupe { by_content: true });
+    }
+    if lower.contains("strip prefix") || lower.contains("strip components") {
+        ops.push(Operation::ArchiveStripPrefix {
+            prefix: None,
+            levels: 1,
+        });
+    }
+    if lower.contains("flatten archive") || lower.contains("flatten folder") {
+        ops.push(Operation::ArchiveFlatten { separator: None });
+    }
+    if lower.contains("archive manifest") || lower.contains("sha256 manifest") || lower.contains("inject manifest") {
+        ops.push(Operation::ArchiveManifest {
+            include_sha256: true,
+        });
+    }
+    if lower.contains("recompress") || lower.contains("max compression") {
+        let level = if lower.contains("store") || lower.contains("uncompressed") {
+            0
+        } else {
+            9
+        };
+        ops.push(Operation::ArchiveRecompress { level });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1051,6 +1101,18 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("chiptune", Format::Mml),
         ("midcsv", Format::MidCsv),
         ("midicsv", Format::MidCsv),
+        ("tar.gz", Format::TarGz),
+        ("tgz", Format::TarGz),
+        ("tarball", Format::TarGz),
+        ("zip", Format::Zip),
+        ("tar", Format::Tar),
+        ("gzip", Format::Gzip),
+        ("cpio", Format::Cpio),
+        ("deb", Format::Deb),
+        ("debian", Format::Deb),
+        ("whl", Format::Whl),
+        ("wheel", Format::Whl),
+        ("jar", Format::Jar),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

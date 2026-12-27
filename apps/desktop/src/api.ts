@@ -1,4 +1,5 @@
 import {
+  wasmArchiveMerge,
   wasmAssembleApng,
   wasmAssembleGif,
   wasmBioMerge,
@@ -277,6 +278,15 @@ const FORMAT_MIME: Record<Format, string> = {
   rtttl: "text/plain",
   mml: "text/plain",
   midcsv: "text/csv",
+  zip: "application/zip",
+  tar: "application/x-tar",
+  "tar.gz": "application/gzip",
+  gzip: "application/gzip",
+  cpio: "application/x-cpio",
+  ar: "application/x-archive",
+  deb: "application/vnd.debian.binary-package",
+  whl: "application/x-wheel+zip",
+  jar: "application/java-archive",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1434,6 +1444,34 @@ export async function combineMergeMusic(params: {
   };
 }
 
+export async function combineMergeArchives(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  entryCount: number;
+  uncompressedBytes: number;
+  rootSha256: string;
+}> {
+  const res = await wasmArchiveMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    entryCount: res.entryCount,
+    uncompressedBytes: res.uncompressedBytes,
+    rootSha256: res.rootSha256,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1515,6 +1553,7 @@ export function buildCliCommand(
     "kicad-pcb": "kicad_pcb",
     lilypond: "ly",
     chordpro: "cho",
+    gzip: "gz",
   };
   const ext = extMap[targetFormat] ?? targetFormat;
   const hasVideoOp = ops.some((o) => o.op.startsWith("video-"));
@@ -1550,6 +1589,16 @@ export function buildCliCommand(
     !hasBioOp &&
     !hasCadOp &&
     ops.some((o) => o.op.startsWith("music-"));
+  const hasArchiveOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    ops.some((o) => o.op.startsWith("archive-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1559,6 +1608,7 @@ export function buildCliCommand(
     !hasBioOp &&
     !hasCadOp &&
     !hasMusicOp &&
+    !hasArchiveOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1583,9 +1633,11 @@ export function buildCliCommand(
                 ? "cad"
                 : hasMusicOp
                   ? "music"
-                  : hasPhotoOp
-                    ? "photo"
-                    : "convert";
+                  : hasArchiveOp
+                    ? "archive"
+                    : hasPhotoOp
+                      ? "photo"
+                      : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -1628,6 +1680,39 @@ export function buildCliCommand(
         case "music-arpeggiate":
           parts.push(`--arpeggiate ${op.direction}`);
           if (op.step_divisions !== 16) parts.push(`--arp-grid ${op.step_divisions}`);
+          break;
+      }
+      continue;
+    }
+    if (hasArchiveOp) {
+      switch (op.op) {
+        case "archive-filter":
+          for (const inc of op.include) parts.push(`--include ${shellQuote(inc)}`);
+          for (const exc of op.exclude) parts.push(`--exclude ${shellQuote(exc)}`);
+          if (op.strip_junk) parts.push("--strip-junk");
+          break;
+        case "archive-strip-prefix":
+          if (op.prefix) parts.push(`--strip-prefix ${shellQuote(op.prefix)}`);
+          else parts.push(`--strip-components ${op.levels}`);
+          break;
+        case "archive-add-prefix":
+          parts.push(`--add-prefix ${shellQuote(op.prefix)}`);
+          break;
+        case "archive-dedupe":
+          parts.push(op.by_content ? "--dedupe-content" : "--dedupe");
+          break;
+        case "archive-normalize":
+          parts.push("--normalize");
+          break;
+        case "archive-recompress":
+          parts.push(`--level ${op.level}`);
+          break;
+        case "archive-flatten":
+          parts.push("--flatten");
+          if (op.separator) parts.push(`--flatten-sep ${shellQuote(op.separator)}`);
+          break;
+        case "archive-manifest":
+          parts.push("--manifest");
           break;
       }
       continue;
@@ -2453,6 +2538,27 @@ export function buildYamlRecipe(
       } else if (op.op === "music-arpeggiate") {
         lines.push(`        step_divisions: ${op.step_divisions}`);
         lines.push(`        direction: ${JSON.stringify(op.direction)}`);
+      } else if (op.op === "archive-filter") {
+        if (op.include.length > 0) lines.push(`        include: ${JSON.stringify(op.include)}`);
+        if (op.exclude.length > 0) lines.push(`        exclude: ${JSON.stringify(op.exclude)}`);
+        lines.push(`        strip_junk: ${op.strip_junk}`);
+      } else if (op.op === "archive-strip-prefix") {
+        if (op.prefix) lines.push(`        prefix: ${JSON.stringify(op.prefix)}`);
+        lines.push(`        levels: ${op.levels}`);
+      } else if (op.op === "archive-add-prefix") {
+        lines.push(`        prefix: ${JSON.stringify(op.prefix)}`);
+      } else if (op.op === "archive-dedupe") {
+        lines.push(`        by_content: ${op.by_content}`);
+      } else if (op.op === "archive-normalize") {
+        lines.push(`        sort_entries: ${op.sort_entries}`);
+        lines.push(`        zero_timestamps: ${op.zero_timestamps}`);
+        lines.push(`        sanitize_paths: ${op.sanitize_paths}`);
+      } else if (op.op === "archive-recompress") {
+        lines.push(`        level: ${op.level}`);
+      } else if (op.op === "archive-flatten") {
+        if (op.separator) lines.push(`        separator: ${JSON.stringify(op.separator)}`);
+      } else if (op.op === "archive-manifest") {
+        lines.push(`        include_sha256: ${op.include_sha256}`);
       }
     }
   }

@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Archives & Packages"
     | "Music & Notation"
     | "CAD, PCB & CAM"
     | "Scientific & Bio"
@@ -41,6 +42,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Archives, Packages & Container Bundles (9)
+  { format: "zip", ext: ".zip", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "PKZIP archive (Store/DEFLATE): strip OS junk, reproducible normalize, SHA-256 dedupe, treemap SVG/PNG & cross-pack", sampleId: "sample-zip" },
+  { format: "tar", ext: ".tar", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "POSIX USTAR / PAX tape archive: strip/add prefix, reproducible zero-mtime sort, manifest injection <-> ZIP/TGZ/CPIO", sampleId: "sample-tar" },
+  { format: "tar.gz", ext: ".tar.gz", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "Gzip-compressed POSIX tarball (.tar.gz / .tgz): bounded inflate, audit unsafe paths, recompress L0-L9 & treemap PNG", sampleId: "sample-targz" },
+  { format: "gzip", ext: ".gz", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "RFC 1952 single-stream Gzip with FNAME/MTIME header preservation <-> ZIP, TAR, JSON manifest & CSV inventory", sampleId: "sample-gzip" },
+  { format: "cpio", ext: ".cpio", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "SVR4 newc (070701) / crc / odc CPIO archive for Linux initramfs & RPM payloads <-> TAR, TAR.GZ & ZIP", sampleId: "sample-cpio" },
+  { format: "ar", ext: ".ar", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "Unix static archive (!<arch>) with GNU // and BSD #1/ long filenames <-> TAR, ZIP, CPIO & DEB", sampleId: "sample-ar" },
+  { format: "deb", ext: ".deb", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "Debian binary package (debian-binary + control.tar.gz + data.tar.gz): inspects Package/Version/Arch & payload", sampleId: "sample-deb" },
+  { format: "whl", ext: ".whl", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "Python Wheel PEP 427 binary package (*.dist-info/METADATA, WHEEL, SHA-256 RECORD) <-> ZIP, TAR.GZ & JSON", sampleId: "sample-whl" },
+  { format: "jar", ext: ".jar", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "Java Archive (META-INF/MANIFEST.MF Main-Class, Implementation-Title/Version) <-> ZIP, TAR.GZ & inventory", sampleId: "sample-jar" },
+
   // Music, MIDI & Symbolic Notation (9)
   { format: "midi", ext: ".mid", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "Standard MIDI File (Type 0/1/2, tempo map, multi-track, lyrics): transpose, quantize, piano-roll SVG/PNG & polyphonic WAV synth", sampleId: "sample-midi" },
   { format: "musicxml", ext: ".musicxml", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "W3C MusicXML 4.0 partwise sheet music (parts, measures, key/meter, harmonies, lyrics) <-> MIDI, ABC, LilyPond, MXL & WAV", sampleId: "sample-musicxml" },
@@ -261,6 +273,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Archives & Packages",
   "Music & Notation",
   "CAD, PCB & CAM",
   "Scientific & Bio",

@@ -92,6 +92,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         bio: None,
         cad: None,
         music: None,
+        archive: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -502,6 +503,14 @@ fn apply_3d_op(
         | Operation::MusicMerge
         | Operation::MusicSwing { .. }
         | Operation::MusicArpeggiate { .. }
+        | Operation::ArchiveFilter { .. }
+        | Operation::ArchiveStripPrefix { .. }
+        | Operation::ArchiveAddPrefix { .. }
+        | Operation::ArchiveDedupe { .. }
+        | Operation::ArchiveNormalize { .. }
+        | Operation::ArchiveRecompress { .. }
+        | Operation::ArchiveFlatten { .. }
+        | Operation::ArchiveManifest { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1172,6 +1181,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         bio: None,
         cad: None,
         music: None,
+        archive: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1208,6 +1218,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         bio: None,
         cad: None,
         music: None,
+        archive: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

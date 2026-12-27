@@ -282,6 +282,22 @@ function summarizeOp(op: Operation): string {
       return `swing ${Math.round(op.amount * 100)}% (1/${op.grid_divisions})`;
     case "music-arpeggiate":
       return `arp ${op.direction} 1/${op.step_divisions}`;
+    case "archive-filter":
+      return op.strip_junk ? "filter + strip junk" : "filter archive";
+    case "archive-strip-prefix":
+      return op.prefix ? `strip ${op.prefix}` : `strip ${op.levels} lvl`;
+    case "archive-add-prefix":
+      return `prefix ${op.prefix}`;
+    case "archive-dedupe":
+      return op.by_content ? "dedupe SHA-256" : "dedupe paths";
+    case "archive-normalize":
+      return "reproducible normalize";
+    case "archive-recompress":
+      return `recompress L${op.level}`;
+    case "archive-flatten":
+      return op.separator ? `flatten (${op.separator})` : "flatten paths";
+    case "archive-manifest":
+      return op.include_sha256 ? "inject SHA-256 manifest" : "inject manifest";
     case "optimize":
       return "compact output";
   }

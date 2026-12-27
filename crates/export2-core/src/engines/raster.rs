@@ -565,6 +565,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         bio: None,
         cad: None,
         music: None,
+        archive: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1239,6 +1240,14 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::MusicMerge
             | Operation::MusicSwing { .. }
             | Operation::MusicArpeggiate { .. }
+            | Operation::ArchiveFilter { .. }
+            | Operation::ArchiveStripPrefix { .. }
+            | Operation::ArchiveAddPrefix { .. }
+            | Operation::ArchiveDedupe { .. }
+            | Operation::ArchiveNormalize { .. }
+            | Operation::ArchiveRecompress { .. }
+            | Operation::ArchiveFlatten { .. }
+            | Operation::ArchiveManifest { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

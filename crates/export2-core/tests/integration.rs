@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 172);
+    assert_eq!(Format::all().len(), 181);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -3653,4 +3653,223 @@ fn wave15_music_midi_musicxml_mxl_abc_lilypond_chordpro_rtttl_mml_midcsv() {
 
     // Regression: stray '>' in LilyPond tokenizer must never infinite-loop or trap WASM
     let _ = inspect_bytes(&[0, b'>', 31], Some(Path::new("stray_gt.ly")));
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "end-to-end Wave 16 archive and package verification")]
+fn wave16_archives_packages_roundtrip_ops_audit_merge_and_explode() {
+    use std::path::Path;
+    use export2_core::{
+        AssetPolicy, BundleEntry, MediaKind, check_bytes, compile_natural_language_recipe,
+        create_zip_bundle, explode_bytes, merge_archives,
+    };
+
+    // 1. Seed a ZIP archive with nested files, duplicates, OS junk, and an unsafe traversal path
+    let (seed_zip, _) = create_zip_bundle(&[
+        BundleEntry {
+            path: "release/README.md".to_owned(),
+            bytes: b"# Export2 Release\nPure-Rust archive engine.\n".to_vec(),
+            input_bytes: 42,
+            format: "md".to_owned(),
+        },
+        BundleEntry {
+            path: "release/config/app.json".to_owned(),
+            bytes: b"{\"env\":\"prod\",\"workers\":8}\n".to_vec(),
+            input_bytes: 28,
+            format: "json".to_owned(),
+        },
+        BundleEntry {
+            path: "release/config/app-dup.json".to_owned(),
+            bytes: b"{\"env\":\"prod\",\"workers\":8}\n".to_vec(),
+            input_bytes: 28,
+            format: "json".to_owned(),
+        },
+        BundleEntry {
+            path: "release/.DS_Store".to_owned(),
+            bytes: b"junk-ds-store".to_vec(),
+            input_bytes: 13,
+            format: "bin".to_owned(),
+        },
+        BundleEntry {
+            path: "__MACOSX/release/._README.md".to_owned(),
+            bytes: b"appledouble".to_vec(),
+            input_bytes: 11,
+            format: "bin".to_owned(),
+        },
+    ]);
+
+    let info = inspect_bytes(&seed_zip, Some(Path::new("release.zip"))).expect("inspect zip");
+    assert_eq!(info.format, Format::Zip);
+    assert_eq!(info.kind, MediaKind::Archive);
+    let arch = info.archive.as_ref().expect("archive info");
+    assert_eq!(arch.entry_count, 6); // 5 entries + export2-receipt.json
+    assert_eq!(arch.duplicate_count, 1);
+    assert_eq!(arch.junk_files.len(), 2);
+
+    // 2. Cross-convert across all 9 archive/package formats (ZIP, TAR, TAR.GZ, GZIP, CPIO, AR, DEB, WHL, JAR)
+    let clean_ops = [
+        Operation::ArchiveFilter {
+            include: Vec::new(),
+            exclude: vec!["export2-receipt.json".to_owned()],
+            strip_junk: true,
+        },
+        Operation::ArchiveDedupe { by_content: true },
+        Operation::ArchiveNormalize {
+            sort_entries: true,
+            zero_timestamps: true,
+            sanitize_paths: true,
+        },
+    ];
+    let clean_zip = process_bytes(&seed_zip, Some(Path::new("release.zip")), &clean_ops, Some(Format::Zip), None)
+        .expect("clean zip");
+    let clean_root = clean_zip
+        .after
+        .archive
+        .as_ref()
+        .expect("clean arch")
+        .root_sha256
+        .clone();
+    assert_eq!(clean_zip.after.archive.as_ref().expect("a").entry_count, 2);
+    assert_eq!(clean_zip.after.archive.as_ref().expect("a").junk_files.len(), 0);
+
+    for target in [
+        Format::Tar,
+        Format::TarGz,
+        Format::Cpio,
+        Format::Ar,
+        Format::Deb,
+        Format::Whl,
+        Format::Jar,
+        Format::Gzip,
+    ] {
+        let conv = process_bytes(&clean_zip.bytes, Some(Path::new("clean.zip")), &[], Some(target), None)
+            .expect("archive cross-convert");
+        assert_eq!(conv.output_format, target);
+        let reinsp = inspect_bytes(&conv.bytes, None).expect("magic sniff converted archive");
+        assert_eq!(reinsp.format, target);
+        assert_eq!(reinsp.kind, MediaKind::Archive);
+        let ra = reinsp.archive.as_ref().expect("reinspected archive");
+        assert!(ra.entry_count >= 1);
+        // Lossless Merkle content parity across pure multi-file containers
+        if matches!(target, Format::Tar | Format::TarGz | Format::Cpio | Format::Ar | Format::Deb) {
+            assert_eq!(ra.root_sha256, clean_root, "root_sha256 parity failed for {target}");
+        }
+    }
+
+    // 3. Reproducible determinism + strip-prefix, add-prefix, flatten, manifest, recompress
+    let norm_a = process_bytes(
+        &clean_zip.bytes,
+        None,
+        &[
+            Operation::ArchiveStripPrefix {
+                prefix: Some("release".to_owned()),
+                levels: 1,
+            },
+            Operation::ArchiveAddPrefix {
+                prefix: "dist".to_owned(),
+            },
+            Operation::ArchiveManifest {
+                include_sha256: true,
+            },
+            Operation::ArchiveNormalize {
+                sort_entries: true,
+                zero_timestamps: true,
+                sanitize_paths: true,
+            },
+            Operation::ArchiveRecompress { level: 9 },
+        ],
+        Some(Format::TarGz),
+        None,
+    )
+    .expect("reproducible targz A");
+    let norm_b = process_bytes(
+        &clean_zip.bytes,
+        None,
+        &[
+            Operation::ArchiveStripPrefix {
+                prefix: Some("release".to_owned()),
+                levels: 1,
+            },
+            Operation::ArchiveAddPrefix {
+                prefix: "dist".to_owned(),
+            },
+            Operation::ArchiveManifest {
+                include_sha256: true,
+            },
+            Operation::ArchiveNormalize {
+                sort_entries: true,
+                zero_timestamps: true,
+                sanitize_paths: true,
+            },
+            Operation::ArchiveRecompress { level: 9 },
+        ],
+        Some(Format::TarGz),
+        None,
+    )
+    .expect("reproducible targz B");
+    assert_eq!(norm_a.bytes, norm_b.bytes, "normalized TAR.GZ must be byte-identical");
+    assert_eq!(norm_a.after.archive.as_ref().expect("a").entry_count, 3); // 2 files + export2-manifest.json
+
+    let flat = process_bytes(
+        &clean_zip.bytes,
+        None,
+        &[Operation::ArchiveFlatten {
+            separator: Some("__".to_owned()),
+        }],
+        Some(Format::Zip),
+        None,
+    )
+    .expect("flatten zip");
+    assert!(
+        flat.after
+            .archive
+            .as_ref()
+            .expect("flat")
+            .entries
+            .iter()
+            .all(|e| !e.path.contains('/'))
+    );
+
+    // 4. Visual treemap SVG, PNG, JSON, CSV, Markdown, HTML exports + explode + merge
+    let svg = process_bytes(&clean_zip.bytes, None, &[], Some(Format::Svg), None).expect("zip -> svg");
+    let svg_str = String::from_utf8_lossy(&svg.bytes);
+    assert!(svg_str.contains("id=\"archive-treemap\""));
+    assert!(svg_str.contains("id=\"archive-tree\""));
+
+    let png = process_bytes(&clean_zip.bytes, None, &[], Some(Format::Png), None).expect("zip -> png");
+    assert!(png.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let json = process_bytes(&clean_zip.bytes, None, &[], Some(Format::JsonData), None).expect("zip -> json");
+    assert!(String::from_utf8_lossy(&json.bytes).contains(&clean_root));
+
+    let exploded = explode_bytes(&clean_zip.bytes, Some(Path::new("clean.zip"))).expect("explode zip");
+    assert!(exploded.receipt.file_count >= 3); // 2 files + archive-manifest.json
+
+    let tar_conv = process_bytes(&clean_zip.bytes, None, &[Operation::ArchiveAddPrefix { prefix: "pkg2".to_owned() }], Some(Format::Tar), None)
+        .expect("second archive");
+    let merged = merge_archives(
+        &[("one.zip", &clean_zip.bytes), ("two.tar", &tar_conv.bytes)],
+        Format::TarGz,
+    )
+    .expect("merge archives");
+    let merged_info = inspect_bytes(&merged, None).expect("inspect merged");
+    assert_eq!(merged_info.format, Format::TarGz);
+    assert_eq!(merged_info.archive.as_ref().expect("merged").entry_count, 4);
+
+    // 5. Policy check auto-fix for archive-os-junk + NL compiler
+    let pol = AssetPolicy {
+        forbid_archive_junk: true,
+        forbid_unsafe_archive_paths: true,
+        ..Default::default()
+    };
+    let chk = check_bytes("release.zip", &seed_zip, &pol, true).expect("check + fix archive");
+    assert!(chk.fixed);
+    assert_eq!(chk.violations.len(), 0);
+
+    let nl = compile_natural_language_recipe("strip junk normalize archive dedupe archive inject manifest to tar.gz");
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::TarGz));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::ArchiveFilter { strip_junk: true, .. })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::ArchiveNormalize { .. })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::ArchiveDedupe { by_content: true })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::ArchiveManifest { include_sha256: true })));
 }

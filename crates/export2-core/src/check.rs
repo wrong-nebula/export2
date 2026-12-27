@@ -94,6 +94,15 @@ pub struct AssetPolicy {
     /// Maximum allowed total note count in music/MIDI files.
     #[serde(default)]
     pub max_music_notes: Option<usize>,
+    /// Flag archive/package files containing path traversal (`..`), absolute roots, backslashes, or symlinks.
+    #[serde(default)]
+    pub forbid_unsafe_archive_paths: bool,
+    /// Flag archive/package files containing OS junk (`.DS_Store`, `__MACOSX/`, `Thumbs.db`, `._*`).
+    #[serde(default)]
+    pub forbid_archive_junk: bool,
+    /// Maximum allowed entry count inside an archive or package.
+    #[serde(default)]
+    pub max_archive_entries: Option<usize>,
 }
 
 /// A single budget violation detected on an asset.
@@ -311,7 +320,8 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             ) || info.format.is_geo()
                 || info.format.is_bio()
                 || info.format.is_cad()
-                || info.format.is_music(),
+                || info.format.is_music()
+                || info.format.is_archive(),
         });
     }
     if !matches!(
@@ -323,6 +333,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Bio
             | crate::format::MediaKind::Cad
             | crate::format::MediaKind::Music
+            | crate::format::MediaKind::Archive
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -343,6 +354,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Bio
             | crate::format::MediaKind::Cad
             | crate::format::MediaKind::Music
+            | crate::format::MediaKind::Archive
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -616,6 +628,45 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if policy.forbid_unsafe_archive_paths
+        && let Some(arch) = &info.archive
+        && !arch.unsafe_paths.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "archive-unsafe-path".to_owned(),
+            message: format!(
+                "archive contains {} unsafe path(s) or symlink(s)",
+                arch.unsafe_paths.len()
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_archive_junk
+        && let Some(arch) = &info.archive
+        && !arch.junk_files.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "archive-os-junk".to_owned(),
+            message: format!(
+                "archive contains {} OS metadata junk file(s)",
+                arch.junk_files.len()
+            ),
+            fixable: true,
+        });
+    }
+    if let Some(max_entries) = policy.max_archive_entries
+        && let Some(arch) = &info.archive
+        && arch.entry_count > max_entries
+    {
+        out.push(PolicyViolation {
+            code: "max-archive-entries".to_owned(),
+            message: format!(
+                "archive entry count ({}) exceeds budget ({max_entries})",
+                arch.entry_count
+            ),
+            fixable: false,
+        });
+    }
     out
 }
 
@@ -711,10 +762,32 @@ fn build_fix_ops(
             ops.push(Operation::CadNormalizeOrigin { margin_mm: 0.0 });
         }
     }
+    if has("archive-os-junk") {
+        ops.push(Operation::ArchiveFilter {
+            include: Vec::new(),
+            exclude: Vec::new(),
+            strip_junk: true,
+        });
+    }
+    if has("archive-unsafe-path") {
+        ops.push(Operation::ArchiveNormalize {
+            sort_entries: true,
+            zero_timestamps: true,
+            sanitize_paths: true,
+        });
+    }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {
             ops.push(Operation::StripMetadata);
             ops.push(Operation::Optimize);
+        } else if info.format.is_archive() {
+            ops.push(Operation::ArchiveFilter {
+                include: Vec::new(),
+                exclude: Vec::new(),
+                strip_junk: true,
+            });
+            ops.push(Operation::ArchiveDedupe { by_content: true });
+            ops.push(Operation::ArchiveRecompress { level: 9 });
         } else if info.format.is_geo() {
             ops.push(Operation::GeoSimplify { tolerance_m: 15.0 });
             ops.push(Operation::GeoRoundPrecision { decimals: 5 });

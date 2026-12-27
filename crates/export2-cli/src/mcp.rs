@@ -11,8 +11,9 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf,
-    merge_geo, merge_localizations, merge_music, pack_atlas, probe_video_accel,
+    measure_video_quality, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
+    merge_documents_to_pdf, merge_geo, merge_localizations, merge_music, pack_atlas,
+    probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
 };
@@ -199,6 +200,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "cad_merge" => tool_cad_merge(args),
         "music_convert" => tool_music_convert(args),
         "music_merge" => tool_music_merge(args),
+        "archive_convert" => tool_archive_convert(args),
+        "archive_merge" => tool_archive_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -361,6 +364,7 @@ fn parse_process_options(args: &Value) -> ProcessOptions {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "maps all declarative AssetPolicy fields from JSON arguments")]
 fn tool_check_assets(args: &Value) -> Result<Value, String> {
     let input = PathBuf::from(require_str(args, "input")?);
     let fix = args.get("fix").and_then(Value::as_bool).unwrap_or(false);
@@ -453,6 +457,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .and_then(|n| usize::try_from(n).ok()),
         max_music_notes: args
             .get("max_music_notes")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok()),
+        forbid_unsafe_archive_paths: args
+            .get("forbid_unsafe_archive_paths")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_archive_junk: args
+            .get("forbid_archive_junk")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_archive_entries: args
+            .get("max_archive_entries")
             .and_then(Value::as_u64)
             .and_then(|n| usize::try_from(n).ok()),
     };
@@ -1485,7 +1501,201 @@ fn tool_music_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 172 formats and 127 operations in one JSON object")]
+fn infer_archive_output_format(output: &Path) -> Option<Format> {
+    if let Some(fname) = output.file_name().and_then(|n| n.to_str()) {
+        let lower = fname.to_ascii_lowercase();
+        if lower.ends_with(".tar.gz")
+            || Path::new(&lower)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("tgz"))
+        {
+            return Some(Format::TarGz);
+        }
+    }
+    output
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(|e| e.parse::<Format>().ok())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps all 8 symbolic archive operation arguments onto export2-core"
+)]
+fn tool_archive_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| infer_archive_output_format(&output));
+
+    let mut ops = Vec::new();
+    let include: Vec<String> = args
+        .get("include")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let exclude: Vec<String> = args
+        .get("exclude")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let strip_junk = args
+        .get("strip_junk")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !include.is_empty() || !exclude.is_empty() || strip_junk {
+        ops.push(Operation::ArchiveFilter {
+            include,
+            exclude,
+            strip_junk,
+        });
+    }
+    let strip_prefix = args
+        .get("strip_prefix")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let strip_components = args
+        .get("strip_components")
+        .and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok());
+    if strip_prefix.is_some() || strip_components.is_some() {
+        ops.push(Operation::ArchiveStripPrefix {
+            prefix: strip_prefix,
+            levels: strip_components.unwrap_or(1),
+        });
+    }
+    if let Some(prefix) = args.get("add_prefix").and_then(Value::as_str) {
+        ops.push(Operation::ArchiveAddPrefix {
+            prefix: prefix.to_owned(),
+        });
+    }
+    let dedupe = args.get("dedupe").and_then(Value::as_bool).unwrap_or(false);
+    let dedupe_content = args
+        .get("dedupe_content")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if dedupe || dedupe_content {
+        ops.push(Operation::ArchiveDedupe {
+            by_content: dedupe_content,
+        });
+    }
+    if args
+        .get("normalize")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::ArchiveNormalize {
+            sort_entries: true,
+            zero_timestamps: true,
+            sanitize_paths: true,
+        });
+    }
+    let flatten = args
+        .get("flatten")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let flatten_sep = args
+        .get("flatten_sep")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if flatten || flatten_sep.is_some() {
+        ops.push(Operation::ArchiveFlatten {
+            separator: flatten_sep,
+        });
+    }
+    if args
+        .get("manifest")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::ArchiveManifest {
+            include_sha256: true,
+        });
+    }
+    if let Some(level) = args
+        .get("level")
+        .and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
+    {
+        ops.push(Operation::ArchiveRecompress { level: level.min(9) });
+    }
+
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "archive_after": res.after.archive,
+    }))
+}
+
+fn tool_archive_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| infer_archive_output_format(&output))
+        .unwrap_or(Format::Zip);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("archive.zip")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_archives(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 181 formats and 135 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -1613,6 +1823,14 @@ fn tool_list_formats() -> Value {
             "music-merge",
             "music-swing",
             "music-arpeggiate",
+            "archive-filter",
+            "archive-strip-prefix",
+            "archive-add-prefix",
+            "archive-dedupe",
+            "archive-normalize",
+            "archive-recompress",
+            "archive-flatten",
+            "archive-manifest",
             "optimize",
             "exec",
     ];
@@ -2165,6 +2383,45 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input music/MIDI paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default inferred from output or midi)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "archive_convert",
+            "description": "Inspect, audit, transform (filter, strip OS junk, strip/add prefix, dedupe by path or SHA-256 content, reproducible normalize, recompress, flatten, inject SHA-256 manifest), render visual treemap SVG/PNG or JSON/CSV/Markdown/HTML inventory, and cross-convert 9 pure-Rust archive & package formats (zip, tar, tar.gz, gzip, cpio, ar, deb, whl, jar).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input archive or software package." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "include": { "type": "array", "items": { "type": "string" }, "description": "Glob or substring patterns to keep." },
+                    "exclude": { "type": "array", "items": { "type": "string" }, "description": "Glob or substring patterns to exclude." },
+                    "strip_junk": { "type": "boolean", "description": "Strip .DS_Store, __MACOSX/, Thumbs.db, and ._ files." },
+                    "strip_prefix": { "type": "string", "description": "Leading directory prefix to strip." },
+                    "strip_components": { "type": "integer", "description": "Number of leading path components to strip." },
+                    "add_prefix": { "type": "string", "description": "Root directory prefix to prepend." },
+                    "dedupe": { "type": "boolean", "description": "Deduplicate entries by normalized path." },
+                    "dedupe_content": { "type": "boolean", "description": "Deduplicate entries by identical SHA-256 content." },
+                    "normalize": { "type": "boolean", "description": "Sanitize unsafe paths, sort entries, zero timestamps, normalize modes." },
+                    "level": { "type": "integer", "description": "Compression level (0 = store, 1..=9 = DEFLATE/Gzip)." },
+                    "flatten": { "type": "boolean", "description": "Flatten nested directories into top level." },
+                    "flatten_sep": { "type": "string", "description": "Separator for flattened path segments." },
+                    "manifest": { "type": "boolean", "description": "Inject deterministic export2-manifest.json with SHA-256 checksums." }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "archive_merge",
+            "description": "Merge multiple archives or software packages (zip, tar, tar.gz, gzip, cpio, ar, deb, whl, jar) into one unified container.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input archive or package paths." },
+                    "output": { "type": "string", "description": "Destination merged archive path." },
+                    "format": { "type": "string", "description": "Optional target format (default inferred from output or zip)." }
                 },
                 "required": ["inputs", "output"]
             }

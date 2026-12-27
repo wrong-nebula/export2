@@ -77,6 +77,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         bio: None,
         cad: None,
         music: None,
+        archive: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -339,6 +340,14 @@ pub(crate) fn process(
             | Operation::MusicMerge
             | Operation::MusicSwing { .. }
             | Operation::MusicArpeggiate { .. }
+            | Operation::ArchiveFilter { .. }
+            | Operation::ArchiveStripPrefix { .. }
+            | Operation::ArchiveAddPrefix { .. }
+            | Operation::ArchiveDedupe { .. }
+            | Operation::ArchiveNormalize { .. }
+            | Operation::ArchiveRecompress { .. }
+            | Operation::ArchiveFlatten { .. }
+            | Operation::ArchiveManifest { .. }
             | Operation::Exec { .. } => {}
         }
     }
