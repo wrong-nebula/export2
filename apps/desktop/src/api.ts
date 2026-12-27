@@ -1912,6 +1912,15 @@ export function buildCliCommand(
         case "log-limit":
           parts.push(`--limit ${op.limit}`);
           break;
+        case "log-anonymize-ip":
+          parts.push(`--anonymize-ip ${op.ipv4_prefix_bits}`);
+          break;
+        case "log-correlate-trace":
+          parts.push(`--correlate-trace ${shellQuote(op.trace_id || "all")}`);
+          break;
+        case "log-cluster-patterns":
+          parts.push(`--cluster-patterns ${op.min_count}`);
+          break;
       }
       continue;
     }
@@ -2811,6 +2820,12 @@ export function buildYamlRecipe(
         lines.push(`        keep_errors: ${op.keep_errors}`);
       } else if (op.op === "log-limit") {
         lines.push(`        limit: ${op.limit}`);
+      } else if (op.op === "log-anonymize-ip") {
+        lines.push(`        ipv4_prefix_bits: ${op.ipv4_prefix_bits}`);
+      } else if (op.op === "log-correlate-trace") {
+        if (op.trace_id) lines.push(`        trace_id: ${JSON.stringify(op.trace_id)}`);
+      } else if (op.op === "log-cluster-patterns") {
+        lines.push(`        min_count: ${op.min_count}`);
       }
     }
   }

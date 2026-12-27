@@ -544,6 +544,10 @@ export interface LogInfo {
   p99_ms?: number | null;
   services: string[];
   severities: [string, number][];
+  trace_count?: number;
+  critical_path_ms?: number | null;
+  pattern_clusters?: [string, number][];
+  metric_types?: [string, number][];
   preview_entries: LogEntryPreview[];
 }
 
@@ -884,6 +888,9 @@ export type Operation =
   | { op: "log-extract-fields"; keep_fields: string[] }
   | { op: "log-sample"; every_n: number; keep_errors: boolean }
   | { op: "log-limit"; limit: number }
+  | { op: "log-anonymize-ip"; ipv4_prefix_bits: number }
+  | { op: "log-correlate-trace"; trace_id?: string | null }
+  | { op: "log-cluster-patterns"; min_count: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -988,6 +995,8 @@ export interface AssetDiff {
     p95_ms_before?: number | null;
     p95_ms_after?: number | null;
     p95_delta_ms?: number | null;
+    new_patterns?: string[];
+    resolved_patterns?: string[];
   } | null;
   log_diff?: {
     entry_count_before: number;
@@ -1000,6 +1009,8 @@ export interface AssetDiff {
     p95_ms_before?: number | null;
     p95_ms_after?: number | null;
     p95_delta_ms?: number | null;
+    new_patterns?: string[];
+    resolved_patterns?: string[];
   } | null;
 }
 

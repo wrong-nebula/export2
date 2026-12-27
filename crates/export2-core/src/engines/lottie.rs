@@ -370,6 +370,9 @@ pub(crate) fn process(
             | Operation::LogExtractFields { .. }
             | Operation::LogSample { .. }
             | Operation::LogLimit { .. }
+            | Operation::LogAnonymizeIp { .. }
+            | Operation::LogCorrelateTrace { .. }
+            | Operation::LogClusterPatterns { .. }
             | Operation::Exec { .. } => {}
         }
     }

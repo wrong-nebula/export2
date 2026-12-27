@@ -729,6 +729,18 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: "log-sample requires every_n >= 1".to_owned(),
                 });
             }
+            Operation::LogAnonymizeIp { ipv4_prefix_bits }
+                if !matches!(ipv4_prefix_bits, 8 | 16 | 24) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "log-anonymize-ip requires ipv4_prefix_bits of 8, 16, or 24".to_owned(),
+                });
+            }
+            Operation::LogClusterPatterns { min_count } if *min_count == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "log-cluster-patterns requires min_count >= 1".to_owned(),
+                });
+            }
             Operation::LogSort { by, .. }
                 if !matches!(
                     by.trim().to_ascii_lowercase().as_str(),
@@ -2290,6 +2302,24 @@ pub enum Operation {
         /// Maximum entries to retain (`>= 1`).
         limit: usize,
     },
+    /// Subnet-preserving IPv4 anonymization (zeroes host octets to `.x` for `/8`, `/16`, or `/24` while preserving subnet grouping).
+    LogAnonymizeIp {
+        /// Network prefix length in bits (`8`, `16`, or `24`; defaults to `24`).
+        #[serde(default = "default_ipv4_prefix_bits")]
+        ipv4_prefix_bits: u8,
+    },
+    /// Correlate distributed trace spans and logs by `trace_id` into parent-child span hierarchy order.
+    LogCorrelateTrace {
+        /// Optional specific `trace_id` to isolate (`None` orders all traces by parent-child tree).
+        #[serde(default)]
+        trace_id: Option<String>,
+    },
+    /// Collapse noisy log entries into deduplicated normalized pattern templates sorted by frequency.
+    LogClusterPatterns {
+        /// Minimum occurrence count required to keep a template (`>= 1`, defaults to `1`).
+        #[serde(default = "default_log_cluster_min")]
+        min_count: usize,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2356,6 +2386,14 @@ fn default_web_sort_by() -> String {
 
 fn default_log_sort_by() -> String {
     "timestamp".to_owned()
+}
+
+const fn default_ipv4_prefix_bits() -> u8 {
+    24
+}
+
+const fn default_log_cluster_min() -> usize {
+    1
 }
 
 const fn default_music_swing_grid() -> u16 {
@@ -2790,6 +2828,9 @@ impl Operation {
             Self::LogExtractFields { .. } => "log-extract-fields",
             Self::LogSample { .. } => "log-sample",
             Self::LogLimit { .. } => "log-limit",
+            Self::LogAnonymizeIp { .. } => "log-anonymize-ip",
+            Self::LogCorrelateTrace { .. } => "log-correlate-trace",
+            Self::LogClusterPatterns { .. } => "log-cluster-patterns",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

@@ -2120,6 +2120,54 @@ fn tool_log_convert(args: &Value) -> Result<Value, String> {
     {
         ops.push(Operation::LogLimit { limit });
     }
+    if let Some(bits) = args
+        .get("anonymize_ip")
+        .and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
+    {
+        ops.push(Operation::LogAnonymizeIp {
+            ipv4_prefix_bits: bits,
+        });
+    } else if args
+        .get("anonymize_ip")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::LogAnonymizeIp {
+            ipv4_prefix_bits: 24,
+        });
+    }
+    if let Some(tid) = args.get("correlate_trace").and_then(Value::as_str) {
+        let trimmed = tid.trim();
+        ops.push(Operation::LogCorrelateTrace {
+            trace_id: if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            },
+        });
+    } else if args
+        .get("correlate_trace")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::LogCorrelateTrace { trace_id: None });
+    }
+    if let Some(min_count) = args
+        .get("cluster_patterns")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+    {
+        ops.push(Operation::LogClusterPatterns {
+            min_count: min_count.max(1),
+        });
+    } else if args
+        .get("cluster_patterns")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::LogClusterPatterns { min_count: 1 });
+    }
 
     let res = process_file_with_options_and_progress(
         &input,
@@ -2186,7 +2234,7 @@ fn tool_log_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 199 formats and 155 operations in one JSON object")]
+#[expect(clippy::too_many_lines, reason = "lists all 199 formats and 158 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -2342,6 +2390,9 @@ fn tool_list_formats() -> Value {
             "log-extract-fields",
             "log-sample",
             "log-limit",
+            "log-anonymize-ip",
+            "log-correlate-trace",
+            "log-cluster-patterns",
             "optimize",
             "exec",
     ];
@@ -3009,7 +3060,10 @@ fn tool_definitions() -> Value {
                     "keep_fields": { "type": "array", "items": { "type": "string" }, "description": "Optional field keys to keep." },
                     "sample": { "type": "integer", "description": "Keep 1 in every N entries." },
                     "keep_errors": { "type": "boolean", "description": "Always retain ERROR/FATAL entries when sampling (default true)." },
-                    "limit": { "type": "integer", "description": "Maximum number of entries to keep." }
+                    "limit": { "type": "integer", "description": "Maximum number of entries to keep." },
+                    "anonymize_ip": { "type": "integer", "description": "Subnet-preserving IPv4 anonymization prefix bits (8, 16, or 24)." },
+                    "correlate_trace": { "type": "string", "description": "Order trace spans into parent-child DFS tree (pass 'all' or a specific trace_id)." },
+                    "cluster_patterns": { "type": "integer", "description": "Collapse noisy logs into Drain-style pattern templates with count >= N." }
                 },
                 "required": ["input", "output"]
             }

@@ -801,6 +801,18 @@ pub struct LogInfo {
     /// Severity frequency histogram (`(level, count)` pairs).
     #[serde(default)]
     pub severities: Vec<(String, usize)>,
+    /// Distinct distributed trace IDs discovered (`OTLP`, `Logfmt`, spans).
+    #[serde(default)]
+    pub trace_count: usize,
+    /// Critical path or trace wall-clock span duration in milliseconds when trace timing is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_path_ms: Option<f64>,
+    /// Top recurring normalized log message templates (`(template, count)` pairs).
+    #[serde(default)]
+    pub pattern_clusters: Vec<(String, usize)>,
+    /// Prometheus / `OpenMetrics` metric type breakdown (`(type, count)` pairs).
+    #[serde(default)]
+    pub metric_types: Vec<(String, usize)>,
     /// Up to 24 leading entries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_entries: Vec<LogEntryPreview>,

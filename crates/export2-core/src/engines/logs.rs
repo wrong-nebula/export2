@@ -37,6 +37,7 @@ pub(crate) struct LogEntry {
     pub(crate) value: Option<f64>,
     pub(crate) trace_id: Option<String>,
     pub(crate) span_id: Option<String>,
+    pub(crate) parent_span_id: Option<String>,
     pub(crate) fields: Vec<(String, String)>,
 }
 
@@ -81,6 +82,7 @@ pub(crate) fn inspect(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
     })
 }
 
+#[expect(clippy::too_many_lines, reason = "dispatches all 11 symbolic log, trace, flamegraph, and metric ops")]
 pub(crate) fn process(
     format: Format,
     bytes: &[u8],
@@ -164,6 +166,31 @@ pub(crate) fn process(
                     doc.entries.len()
                 ));
             }
+            Operation::LogAnonymizeIp { ipv4_prefix_bits } => {
+                let prefix = match ipv4_prefix_bits {
+                    8 => 8,
+                    16 => 16,
+                    _ => 24,
+                };
+                let masked = apply_anonymize_ip(&mut doc, prefix);
+                applied.push(format!("log-anonymize-ip (/{prefix}, {masked} IPs masked)"));
+            }
+            Operation::LogCorrelateTrace { trace_id } => {
+                let before = doc.entries.len();
+                apply_correlate_trace(&mut doc, trace_id.as_deref());
+                applied.push(format!(
+                    "log-correlate-trace ({before} -> {} entries)",
+                    doc.entries.len()
+                ));
+            }
+            Operation::LogClusterPatterns { min_count } => {
+                let before = doc.entries.len();
+                apply_cluster_patterns(&mut doc, (*min_count).max(1));
+                applied.push(format!(
+                    "log-cluster-patterns ({before} -> {} templates)",
+                    doc.entries.len()
+                ));
+            }
             _ => {}
         }
     }
@@ -222,6 +249,18 @@ pub(crate) fn diff_logs(
         (Some(a), Some(b)) => Some(((b - a) * 100.0).round() / 100.0),
         _ => None,
     };
+    let pat_a: BTreeSet<String> = info_a
+        .pattern_clusters
+        .iter()
+        .map(|(p, _)| p.clone())
+        .collect();
+    let pat_b: BTreeSet<String> = info_b
+        .pattern_clusters
+        .iter()
+        .map(|(p, _)| p.clone())
+        .collect();
+    let new_patterns: Vec<String> = pat_b.difference(&pat_a).take(8).cloned().collect();
+    let resolved_patterns: Vec<String> = pat_a.difference(&pat_b).take(8).cloned().collect();
 
     Some(LogDiff {
         entry_count_before: info_a.entry_count,
@@ -234,6 +273,8 @@ pub(crate) fn diff_logs(
         p95_ms_before: info_a.p95_ms,
         p95_ms_after: info_b.p95_ms,
         p95_delta_ms,
+        new_patterns,
+        resolved_patterns,
     })
 }
 
@@ -692,6 +733,10 @@ fn parse_logfmt(text: &str) -> Result<LogDoc> {
         let span_id = find_field(&pairs, "span_id")
             .or_else(|| find_field(&pairs, "spanId"))
             .map(str::to_owned);
+        let parent_span_id = find_field(&pairs, "parent_span_id")
+            .or_else(|| find_field(&pairs, "parentSpanId"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
 
         entries.push(LogEntry {
             timestamp_ms: ts_ms,
@@ -704,6 +749,7 @@ fn parse_logfmt(text: &str) -> Result<LogDoc> {
             duration_ms,
             trace_id,
             span_id,
+            parent_span_id,
             fields: pairs,
             ..LogEntry::default()
         });
@@ -775,6 +821,12 @@ fn parse_otlp(text: &str) -> Result<LogDoc> {
                                 span_id: sp
                                     .get("spanId")
                                     .and_then(serde_json::Value::as_str)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_owned),
+                                parent_span_id: sp
+                                    .get("parentSpanId")
+                                    .and_then(serde_json::Value::as_str)
+                                    .filter(|s| !s.is_empty())
                                     .map(str::to_owned),
                                 fields,
                                 ..LogEntry::default()
@@ -841,10 +893,18 @@ fn parse_otlp(text: &str) -> Result<LogDoc> {
         }
     }
 
+    // resourceMetrics
+    if let Some(rm_arr) = val.get("resourceMetrics").and_then(serde_json::Value::as_array) {
+        if entries.is_empty() {
+            kind = "metrics";
+        }
+        parse_otlp_resource_metrics(rm_arr, &mut entries);
+    }
+
     if entries.is_empty() {
         return Err(Error::codec(
             "otlp",
-            "missing resourceSpans or resourceLogs records in OTLP JSON",
+            "missing resourceSpans, resourceLogs, or resourceMetrics records in OTLP JSON",
         ));
     }
     Ok(LogDoc {
@@ -852,6 +912,100 @@ fn parse_otlp(text: &str) -> Result<LogDoc> {
         title: Some("OpenTelemetry OTLP".to_owned()),
         entries,
     })
+}
+
+fn parse_otlp_resource_metrics(rm_arr: &[serde_json::Value], entries: &mut Vec<LogEntry>) {
+    for rm in rm_arr {
+        let svc = extract_otlp_service(rm);
+        let Some(sm_arr) = rm.get("scopeMetrics").and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        for sm in sm_arr {
+            let Some(metrics) = sm.get("metrics").and_then(serde_json::Value::as_array) else {
+                continue;
+            };
+            for metric in metrics {
+                let name = metric
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("metric");
+                let (kind_lbl, dps) = if let Some(arr) = metric
+                    .get("gauge")
+                    .and_then(|g| g.get("dataPoints"))
+                    .and_then(serde_json::Value::as_array)
+                {
+                    ("gauge", arr)
+                } else if let Some(arr) = metric
+                    .get("sum")
+                    .and_then(|s| s.get("dataPoints"))
+                    .and_then(serde_json::Value::as_array)
+                {
+                    ("counter", arr)
+                } else if let Some(arr) = metric
+                    .get("histogram")
+                    .and_then(|h| h.get("dataPoints"))
+                    .and_then(serde_json::Value::as_array)
+                {
+                    ("histogram", arr)
+                } else {
+                    continue;
+                };
+                for dp in dps {
+                    if entries.len() >= MAX_LOG_ENTRIES {
+                        return;
+                    }
+                    let time_nanos = parse_json_u64(dp.get("timeUnixNano")).unwrap_or(0);
+                    let epoch_ms = if time_nanos > 0 {
+                        Some((time_nanos / 1_000_000) as i64)
+                    } else {
+                        None
+                    };
+                    let val = dp
+                        .get("asDouble")
+                        .and_then(serde_json::Value::as_f64)
+                        .or_else(|| {
+                            dp.get("asInt")
+                                .and_then(|n| {
+                                    n.as_f64()
+                                        .or_else(|| n.as_str().and_then(|s| s.parse::<f64>().ok()))
+                                })
+                        })
+                        .or_else(|| dp.get("sum").and_then(serde_json::Value::as_f64))
+                        .or_else(|| {
+                            dp.get("count")
+                                .and_then(|n| {
+                                    n.as_f64()
+                                        .or_else(|| n.as_str().and_then(|s| s.parse::<f64>().ok()))
+                                })
+                        })
+                        .unwrap_or(0.0);
+                    let mut fields = extract_otlp_attrs(dp.get("attributes"));
+                    fields.push(("metric_type".to_owned(), kind_lbl.to_owned()));
+                    fields.push(("metric_name".to_owned(), name.to_owned()));
+                    let dur_ms = if name.contains("duration") || name.contains("latency") {
+                        Some(if name.contains("seconds") {
+                            (val * 1000.0 * 100.0).round() / 100.0
+                        } else {
+                            (val * 100.0).round() / 100.0
+                        })
+                    } else {
+                        None
+                    };
+                    entries.push(LogEntry {
+                        timestamp_ms: epoch_ms,
+                        timestamp_str: epoch_ms.map(format_epoch_ms_iso),
+                        severity: "INFO".to_owned(),
+                        service: svc.clone(),
+                        message: format!("{name}={val}"),
+                        duration_ms: dur_ms,
+                        value: Some(val),
+                        fields,
+                        ..LogEntry::default()
+                    });
+                }
+            }
+        }
+    }
 }
 
 fn extract_otlp_service(resource_wrapper: &serde_json::Value) -> String {
@@ -1082,9 +1236,15 @@ fn parse_prom(text: &str) -> Result<LogDoc> {
                 fields.push(pair);
             }
         }
-        if let Some(tp) = type_map.get(metric_name) {
+        let base_metric = metric_name
+            .strip_suffix("_bucket")
+            .or_else(|| metric_name.strip_suffix("_sum"))
+            .or_else(|| metric_name.strip_suffix("_count"))
+            .unwrap_or(metric_name);
+        if let Some(tp) = type_map.get(metric_name).or_else(|| type_map.get(base_metric)) {
             fields.push(("metric_type".to_owned(), tp.clone()));
         }
+        fields.push(("metric_name".to_owned(), metric_name.to_owned()));
         let service = find_field(&fields, "service")
             .or_else(|| find_field(&fields, "job"))
             .or_else(|| find_field(&fields, "instance"))
@@ -1098,7 +1258,9 @@ fn parse_prom(text: &str) -> Result<LogDoc> {
             Some(s) if s >= 400 => "WARN",
             _ => "INFO",
         };
-        let dur_ms = if metric_name.contains("duration_seconds") || metric_name.contains("latency_seconds") {
+        let dur_ms = if metric_name.ends_with("_bucket") || metric_name.ends_with("_count") {
+            None
+        } else if metric_name.contains("duration_seconds") || metric_name.contains("latency_seconds") {
             Some((num * 1000.0 * 100.0).round() / 100.0)
         } else if metric_name.contains("_ms") {
             Some((num * 100.0).round() / 100.0)
@@ -1107,6 +1269,7 @@ fn parse_prom(text: &str) -> Result<LogDoc> {
         };
         let desc_suffix = help_map
             .get(metric_name)
+            .or_else(|| help_map.get(base_metric))
             .map_or_else(String::new, |h| format!(" ({h})"));
         entries.push(LogEntry {
             timestamp_ms: ts_ms,
@@ -1358,6 +1521,386 @@ fn apply_sample(doc: &mut LogDoc, every_n: usize, keep_errors: bool) {
     });
 }
 
+fn apply_anonymize_ip(doc: &mut LogDoc, prefix_bits: u8) -> usize {
+    let mut masked = 0usize;
+    for entry in &mut doc.entries {
+        let (next_msg, h1) = anonymize_ipv4_in_str(&entry.message, prefix_bits);
+        entry.message = next_msg;
+        masked += h1;
+        if let Some(host) = entry.host.as_mut() {
+            let (next_host, h2) = anonymize_ipv4_in_str(host, prefix_bits);
+            *host = next_host;
+            masked += h2;
+        }
+        for (_, v) in &mut entry.fields {
+            let (next_v, h3) = anonymize_ipv4_in_str(v, prefix_bits);
+            *v = next_v;
+            masked += h3;
+        }
+    }
+    masked
+}
+
+fn apply_correlate_trace(doc: &mut LogDoc, trace_filter: Option<&str>) {
+    if let Some(tid) = trace_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        let needle = tid.to_ascii_lowercase();
+        let matched: Vec<LogEntry> = doc
+            .entries
+            .iter()
+            .filter(|e| {
+                e.trace_id
+                    .as_deref()
+                    .is_some_and(|t| t.to_ascii_lowercase().contains(&needle))
+            })
+            .cloned()
+            .collect();
+        if !matched.is_empty() {
+            doc.entries = matched;
+        }
+    }
+
+    let ordered = order_trace_tree(&doc.entries);
+    doc.entries = ordered
+        .into_iter()
+        .map(|(idx, depth)| {
+            let mut e = doc.entries[idx].clone();
+            if let Some((_, val)) = e
+                .fields
+                .iter_mut()
+                .find(|(k, _)| k.eq_ignore_ascii_case("span_depth"))
+            {
+                *val = depth.to_string();
+            } else if e.fields.len() < MAX_FIELDS_PER_ENTRY {
+                e.fields.push(("span_depth".to_owned(), depth.to_string()));
+            }
+            e
+        })
+        .collect();
+}
+
+fn order_trace_tree(entries: &[LogEntry]) -> Vec<(usize, usize)> {
+    let n = entries.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut span_index: BTreeMap<String, usize> = BTreeMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        if let Some(sid) = e.span_id.as_deref().filter(|s| !s.is_empty()) {
+            span_index.entry(sid.to_owned()).or_insert(i);
+        }
+    }
+
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut roots: Vec<usize> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        if let Some(pid) = e.parent_span_id.as_deref().filter(|s| !s.is_empty())
+            && let Some(&parent_idx) = span_index.get(pid)
+            && parent_idx != i
+        {
+            children[parent_idx].push(i);
+            continue;
+        }
+        roots.push(i);
+    }
+
+    let cmp_entry = |a: &usize, b: &usize| {
+        let ea = &entries[*a];
+        let eb = &entries[*b];
+        ea.trace_id
+            .as_deref()
+            .unwrap_or("")
+            .cmp(eb.trace_id.as_deref().unwrap_or(""))
+            .then_with(|| {
+                ea.timestamp_ms
+                    .unwrap_or(0)
+                    .cmp(&eb.timestamp_ms.unwrap_or(0))
+            })
+            .then_with(|| a.cmp(b))
+    };
+    roots.sort_by(cmp_entry);
+    for ch in &mut children {
+        ch.sort_by(cmp_entry);
+    }
+
+    let mut visited = vec![false; n];
+    let mut result = Vec::with_capacity(n);
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for &r in roots.iter().rev() {
+        stack.push((r, 0));
+    }
+    while let Some((idx, depth)) = stack.pop() {
+        if visited[idx] {
+            continue;
+        }
+        visited[idx] = true;
+        result.push((idx, depth));
+        for &ch in children[idx].iter().rev() {
+            if !visited[ch] {
+                stack.push((ch, depth + 1));
+            }
+        }
+    }
+    for (idx, was_seen) in visited.iter().enumerate() {
+        if !was_seen {
+            result.push((idx, 0));
+        }
+    }
+    result
+}
+
+fn apply_cluster_patterns(doc: &mut LogDoc, min_count: usize) {
+    struct ClusterAcc {
+        service: String,
+        template: String,
+        severity: String,
+        count: usize,
+        dur_sum: f64,
+        dur_count: usize,
+        first_ts: Option<i64>,
+        first_ts_str: Option<String>,
+        status: Option<u16>,
+    }
+
+    let mut groups: BTreeMap<(String, String), ClusterAcc> = BTreeMap::new();
+    for e in &doc.entries {
+        let tmpl = normalize_log_template(&e.message);
+        let key = (e.service.to_ascii_lowercase(), tmpl.clone());
+        let acc = groups.entry(key).or_insert_with(|| ClusterAcc {
+            service: e.service.clone(),
+            template: tmpl,
+            severity: normalize_severity(&e.severity),
+            count: 0,
+            dur_sum: 0.0,
+            dur_count: 0,
+            first_ts: e.timestamp_ms,
+            first_ts_str: e.timestamp_str.clone(),
+            status: e.status,
+        });
+        acc.count += 1;
+        let sev_n = normalize_severity(&e.severity);
+        if severity_rank(&sev_n) > severity_rank(&acc.severity) {
+            acc.severity = sev_n;
+        }
+        if let Some(d) = e.duration_ms
+            && d.is_finite()
+        {
+            acc.dur_sum += d;
+            acc.dur_count += 1;
+        }
+    }
+
+    let mut list: Vec<ClusterAcc> = groups.into_values().collect();
+    list.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.template.cmp(&b.template))
+    });
+    let filtered: Vec<ClusterAcc> = list
+        .iter()
+        .filter(|c| c.count >= min_count)
+        .map(|c| ClusterAcc {
+            service: c.service.clone(),
+            template: c.template.clone(),
+            severity: c.severity.clone(),
+            count: c.count,
+            dur_sum: c.dur_sum,
+            dur_count: c.dur_count,
+            first_ts: c.first_ts,
+            first_ts_str: c.first_ts_str.clone(),
+            status: c.status,
+        })
+        .collect();
+    let chosen = if filtered.is_empty() {
+        list.into_iter().take(1).collect()
+    } else {
+        filtered
+    };
+
+    doc.entries = chosen
+        .into_iter()
+        .map(|c| {
+            let avg_dur = if c.dur_count > 0 {
+                Some(((c.dur_sum / (c.dur_count as f64)) * 100.0).round() / 100.0)
+            } else {
+                None
+            };
+            LogEntry {
+                timestamp_ms: c.first_ts,
+                timestamp_str: c.first_ts_str,
+                severity: c.severity,
+                service: c.service,
+                message: format!("[{}x] {}", c.count, c.template),
+                status: c.status,
+                duration_ms: avg_dur,
+                value: Some(c.count as f64),
+                fields: vec![
+                    ("pattern_count".to_owned(), c.count.to_string()),
+                    ("template".to_owned(), c.template),
+                ],
+                ..LogEntry::default()
+            }
+        })
+        .collect();
+}
+
+/// Normalizes a log message into a Drain-style template by replacing variable tokens
+/// (emails, `IPv4s`, UUIDs, long hex IDs, and standalone numbers) with typed placeholders.
+fn normalize_log_template(msg: &str) -> String {
+    let (s1, _) = redact_emails_in_str(msg);
+    let (s2, _) = redact_ipv4_in_str(&s1);
+    let mut out = Vec::new();
+    for raw_tok in s2.split_whitespace().take(40) {
+        if raw_tok == "[REDACTED_EMAIL]" {
+            out.push("<EMAIL>".to_owned());
+        } else if raw_tok == "[REDACTED_IP]" {
+            out.push("<IP>".to_owned());
+        } else if is_uuid_token(raw_tok) {
+            out.push("<UUID>".to_owned());
+        } else if is_long_hex_token(raw_tok) {
+            out.push("<HEX>".to_owned());
+        } else if is_numeric_token(raw_tok) {
+            out.push("<NUM>".to_owned());
+        } else if let Some((k, v)) = raw_tok.split_once('=')
+            && !k.is_empty()
+            && (is_numeric_token(v) || is_long_hex_token(v) || is_uuid_token(v))
+        {
+            out.push(format!("{k}=<VAL>"));
+        } else {
+            out.push(raw_tok.to_owned());
+        }
+    }
+    truncate_str(&out.join(" "), 96)
+}
+
+fn is_uuid_token(tok: &str) -> bool {
+    let t = tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '(' | ')'));
+    let b = t.as_bytes();
+    b.len() == 36
+        && b[8] == b'-'
+        && b[13] == b'-'
+        && b[18] == b'-'
+        && b[23] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit())
+}
+
+fn is_long_hex_token(tok: &str) -> bool {
+    let t = tok
+        .trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '(' | ')'))
+        .strip_prefix("0x")
+        .unwrap_or(tok);
+    t.len() >= 8 && t.bytes().all(|b| b.is_ascii_hexdigit()) && t.bytes().any(|b| b.is_ascii_digit())
+}
+
+fn is_numeric_token(tok: &str) -> bool {
+    let t = tok
+        .trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '(' | ')' | '[' | ']'))
+        .trim_end_matches("ms")
+        .trim_end_matches('%');
+    !t.is_empty() && t.parse::<f64>().is_ok()
+}
+
+fn estimate_prom_histogram_quantiles(entries: &[LogEntry]) -> Option<(f64, f64, f64)> {
+    let mut by_metric: BTreeMap<String, BTreeMap<String, (f64, f64)>> = BTreeMap::new();
+    for e in entries {
+        let Some(mname) = find_field(&e.fields, "metric_name") else {
+            continue;
+        };
+        if !mname.ends_with("_bucket") {
+            continue;
+        }
+        let Some(le_str) = find_field(&e.fields, "le") else {
+            continue;
+        };
+        let Some(count) = e.value.filter(|v| v.is_finite() && *v >= 0.0) else {
+            continue;
+        };
+        let bound = if le_str == "+Inf" || le_str.eq_ignore_ascii_case("inf") {
+            f64::INFINITY
+        } else if let Ok(v) = le_str.parse::<f64>() {
+            v
+        } else {
+            continue;
+        };
+        by_metric
+            .entry(mname.to_owned())
+            .or_default()
+            .entry(le_str.to_owned())
+            .and_modify(|(_, c)| *c += count)
+            .or_insert((bound, count));
+    }
+    let (mname, bucket_map) = by_metric.into_iter().next()?;
+    let mut buckets: Vec<(f64, f64)> = bucket_map.into_values().collect();
+    buckets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let total = buckets.last().map_or(0.0, |(_, c)| *c);
+    if total <= 0.0 || buckets.len() < 2 {
+        return None;
+    }
+    let mult = if mname.contains("_seconds") { 1000.0 } else { 1.0 };
+    let interp = |q: f64| -> f64 {
+        let rank = q * total;
+        let mut prev_bound = 0.0f64;
+        let mut prev_count = 0.0f64;
+        for &(bound, count) in &buckets {
+            if count >= rank {
+                if !bound.is_finite() {
+                    return (prev_bound * mult * 100.0).round() / 100.0;
+                }
+                let span = (count - prev_count).max(1e-9);
+                let frac = ((rank - prev_count) / span).clamp(0.0, 1.0);
+                let val = prev_bound + frac * (bound - prev_bound);
+                return (val * mult * 100.0).round() / 100.0;
+            }
+            if bound.is_finite() {
+                prev_bound = bound;
+            }
+            prev_count = count;
+        }
+        (prev_bound * mult * 100.0).round() / 100.0
+    };
+    Some((interp(0.50), interp(0.95), interp(0.99)))
+}
+
+fn compute_critical_path_ms(doc: &LogDoc, total_duration_ms: f64) -> Option<f64> {
+    if doc.log_kind == "flamegraph" {
+        return (total_duration_ms > 0.0).then_some((total_duration_ms * 100.0).round() / 100.0);
+    }
+    if doc.log_kind != "trace" {
+        return None;
+    }
+    let mut by_trace: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
+    let mut max_dur = 0.0f64;
+    for e in &doc.entries {
+        let dur = e.duration_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+        if dur > max_dur {
+            max_dur = dur;
+        }
+        if let Some(ts) = e.timestamp_ms {
+            let start = ts as f64;
+            let end = start + dur;
+            let tid = e.trace_id.as_deref().unwrap_or("default");
+            by_trace
+                .entry(tid)
+                .and_modify(|(lo, hi)| {
+                    if start < *lo {
+                        *lo = start;
+                    }
+                    if end > *hi {
+                        *hi = end;
+                    }
+                })
+                .or_insert((start, end));
+        }
+    }
+    let span_wall = by_trace
+        .values()
+        .map(|(lo, hi)| (hi - lo).max(0.0))
+        .fold(0.0f64, f64::max);
+    let best = span_wall.max(max_dur);
+    (best > 0.0).then_some((best * 100.0).round() / 100.0)
+}
+
 // ---------------------------------------------------------------------------
 // Inspection builder
 // ---------------------------------------------------------------------------
@@ -1369,7 +1912,10 @@ pub(crate) fn build_log_info(doc: &LogDoc) -> LogInfo {
     let mut total_duration_ms = 0.0f64;
     let mut durations = Vec::new();
     let mut services = BTreeSet::new();
+    let mut trace_ids = BTreeSet::new();
     let mut sev_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut pattern_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut metric_type_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut preview_entries = Vec::new();
 
     for entry in &doc.entries {
@@ -1382,6 +1928,17 @@ pub(crate) fn build_log_info(doc: &LogDoc) -> LogInfo {
         }
         if !entry.service.is_empty() {
             services.insert(entry.service.clone());
+        }
+        if let Some(tid) = entry.trace_id.as_deref().filter(|s| !s.is_empty()) {
+            trace_ids.insert(tid.to_owned());
+        }
+        if !entry.message.trim().is_empty() {
+            *pattern_counts
+                .entry(normalize_log_template(&entry.message))
+                .or_insert(0) += 1;
+        }
+        if let Some(mtype) = find_field(&entry.fields, "metric_type") {
+            *metric_type_counts.entry(mtype.to_owned()).or_insert(0) += 1;
         }
         if let Some(ms) = entry.duration_ms
             && ms.is_finite()
@@ -1424,9 +1981,16 @@ pub(crate) fn build_log_info(doc: &LogDoc) -> LogInfo {
     }
 
     durations.sort_by(f64::total_cmp);
-    let p50_ms = compute_percentile(&durations, 0.50);
-    let p95_ms = compute_percentile(&durations, 0.95);
-    let p99_ms = compute_percentile(&durations, 0.99);
+    let hist_q = estimate_prom_histogram_quantiles(&doc.entries);
+    let p50_ms = compute_percentile(&durations, 0.50).or_else(|| hist_q.map(|q| q.0));
+    let p95_ms = compute_percentile(&durations, 0.95).or_else(|| hist_q.map(|q| q.1));
+    let p99_ms = compute_percentile(&durations, 0.99).or_else(|| hist_q.map(|q| q.2));
+
+    let mut pattern_clusters: Vec<(String, usize)> = pattern_counts.into_iter().collect();
+    pattern_clusters.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    pattern_clusters.truncate(8);
+
+    let critical_path_ms = compute_critical_path_ms(doc, total_duration_ms);
 
     LogInfo {
         log_kind: doc.log_kind.clone(),
@@ -1440,6 +2004,10 @@ pub(crate) fn build_log_info(doc: &LogDoc) -> LogInfo {
         p99_ms,
         services: services.into_iter().take(16).collect(),
         severities: sev_counts.into_iter().collect(),
+        trace_count: trace_ids.len(),
+        critical_path_ms,
+        pattern_clusters,
+        metric_types: metric_type_counts.into_iter().collect(),
         preview_entries,
     }
 }
@@ -1657,7 +2225,7 @@ fn encode_otlp(doc: &LogDoc) -> Vec<u8> {
                     if let Some(st) = e.status {
                         attrs.push(serde_json::json!({ "key": "http.status_code", "value": { "intValue": st.to_string() } }));
                     }
-                    serde_json::json!({
+                    let mut span_obj = serde_json::json!({
                         "traceId": e.trace_id.clone().unwrap_or_else(|| format!("{:032x}", i + 1)),
                         "spanId": e.span_id.clone().unwrap_or_else(|| format!("{:016x}", i + 1)),
                         "name": e.message,
@@ -1665,7 +2233,13 @@ fn encode_otlp(doc: &LogDoc) -> Vec<u8> {
                         "endTimeUnixNano": end_ns.to_string(),
                         "status": { "code": code },
                         "attributes": attrs
-                    })
+                    });
+                    if let Some(pid) = &e.parent_span_id
+                        && let Some(map) = span_obj.as_object_mut()
+                    {
+                        map.insert("parentSpanId".to_owned(), serde_json::json!(pid));
+                    }
+                    span_obj
                 })
                 .collect();
             serde_json::json!({
@@ -1779,6 +2353,7 @@ fn encode_json_report(doc: &LogDoc, info: &LogInfo) -> String {
                 "value": e.value,
                 "trace_id": e.trace_id,
                 "span_id": e.span_id,
+                "parent_span_id": e.parent_span_id,
                 "fields": e.fields,
             })
         })
@@ -1793,6 +2368,10 @@ fn encode_json_report(doc: &LogDoc, info: &LogInfo) -> String {
         "p50_ms": info.p50_ms,
         "p95_ms": info.p95_ms,
         "p99_ms": info.p99_ms,
+        "trace_count": info.trace_count,
+        "critical_path_ms": info.critical_path_ms,
+        "pattern_clusters": info.pattern_clusters,
+        "metric_types": info.metric_types,
         "services": info.services,
         "entries": items,
     });
@@ -1829,6 +2408,17 @@ fn encode_markdown_report(doc: &LogDoc, info: &LogInfo) -> String {
     );
     if let (Some(p50), Some(p95), Some(p99)) = (info.p50_ms, info.p95_ms, info.p99_ms) {
         let _ = writeln!(out, "- **Latency:** P50 `{p50:.1} ms` | P95 `{p95:.1} ms` | P99 `{p99:.1} ms`");
+    }
+    if info.trace_count > 0 || info.critical_path_ms.is_some() {
+        let cp = info
+            .critical_path_ms
+            .map_or_else(|| "-".to_owned(), |v| format!("{v:.1} ms"));
+        let _ = writeln!(
+            out,
+            "- **Traces:** {} | **Critical Path:** `{cp}` | **Unique Patterns:** {}",
+            info.trace_count,
+            info.pattern_clusters.len()
+        );
     }
     out.push_str("\n| Severity | Service | Duration / Value | Message |\n| :--- | :--- | ---: | :--- |\n");
     for e in doc.entries.iter().take(128) {
@@ -1878,7 +2468,6 @@ code{{color:#38bdf8}}</style></head><body>{svg}<table><thead><tr><th>Severity</t
 // Dark-Slate Telemetry Timeline / Flamegraph / Metrics SVG Renderer
 // ---------------------------------------------------------------------------
 
-#[expect(clippy::too_many_lines, reason = "renders self-contained 960x560 telemetry timeline SVG")]
 pub(crate) fn render_log_svg(doc: &LogDoc, info: &LogInfo) -> String {
     let mut svg = String::with_capacity(8192);
     svg.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 560\" width=\"960\" height=\"560\">");
@@ -1909,6 +2498,14 @@ pub(crate) fn render_log_svg(doc: &LogDoc, info: &LogInfo) -> String {
     if let (Some(p50), Some(p95), Some(p99)) = (info.p50_ms, info.p95_ms, info.p99_ms) {
         let _ = write!(sub, " | P50 {p50:.0}ms P95 {p95:.0}ms P99 {p99:.0}ms");
     }
+    if info.trace_count > 0 {
+        let _ = write!(sub, " | {} traces", info.trace_count);
+    }
+    if let Some(cp) = info.critical_path_ms
+        && info.log_kind == "trace"
+    {
+        let _ = write!(sub, " (crit {cp:.0}ms)");
+    }
     let _ = writeln!(
         svg,
         "<text id=\"log-metrics-badge\" x=\"24\" y=\"64\" font-family=\"ui-monospace,monospace\" font-size=\"11.5\" fill=\"#94a3b8\">{}</text>",
@@ -1934,9 +2531,9 @@ pub(crate) fn render_log_svg(doc: &LogDoc, info: &LogInfo) -> String {
     svg.push_str("<g id=\"log-timeline\">");
     svg.push_str("<rect x=\"24\" y=\"82\" width=\"912\" height=\"424\" rx=\"10\" fill=\"#0f172a\" stroke=\"#1e293b\" stroke-width=\"1\"/>");
     let panel_hdr = match info.log_kind.as_str() {
-        "flamegraph" => "COLLAPSED STACK FLAMEGRAPH BARS",
-        "trace" => "DISTRIBUTED TRACE SPAN WATERFALL",
-        "metrics" => "PROMETHEUS / OPENMETRICS SAMPLES",
+        "flamegraph" => "CPU FLAMEGRAPH CALL-STACK ICICLE CHART",
+        "trace" => "DISTRIBUTED TRACE PARENT-CHILD WATERFALL",
+        "metrics" => "PROMETHEUS / OPENMETRICS SAMPLES & HISTOGRAMS",
         "access" => "HTTP ACCESS LOG TIMELINE",
         _ => "STRUCTURED LOG STREAM & SEVERITY",
     };
@@ -1946,6 +2543,205 @@ pub(crate) fn render_log_svg(doc: &LogDoc, info: &LogInfo) -> String {
         xml_escape(panel_hdr)
     );
 
+    if info.log_kind == "flamegraph" {
+        render_flamegraph_svg_body(&mut svg, doc);
+    } else if info.log_kind == "trace" {
+        render_trace_waterfall_svg_body(&mut svg, doc);
+    } else {
+        render_generic_log_bars_svg_body(&mut svg, doc, info);
+    }
+    svg.push_str("</g>");
+
+    // Footer bar (`id="log-privacy-bar"`)
+    svg.push_str("<g id=\"log-privacy-bar\">");
+    let _ = writeln!(
+        svg,
+        "<text x=\"24\" y=\"536\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#64748b\">SERVICES: {}</text>",
+        xml_escape(&truncate_str(&info.services.join(", "), 64))
+    );
+    let _ = writeln!(
+        svg,
+        "<text x=\"936\" y=\"536\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">PII {} | ERR {} | WARN {}</text>",
+        info.pii_findings, info.error_count, info.warn_count
+    );
+    svg.push_str("</g></svg>\n");
+    svg
+}
+
+fn render_flamegraph_svg_body(svg: &mut String, doc: &LogDoc) {
+    svg.push_str("<g id=\"log-flamegraph\">");
+    let mut stacks: Vec<(Vec<&str>, f64)> = doc
+        .entries
+        .iter()
+        .map(|e| {
+            let frames: Vec<&str> = e
+                .message
+                .split(';')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            let weight = e.value.or(e.duration_ms).unwrap_or(1.0).max(1.0);
+            (frames, weight)
+        })
+        .collect();
+    stacks.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let total_weight: f64 = stacks.iter().map(|(_, w)| *w).sum::<f64>().max(1.0);
+    let max_depth = stacks
+        .iter()
+        .map(|(f, _)| f.len())
+        .max()
+        .unwrap_or(1)
+        .clamp(1, 10);
+
+    let plot_x = 40.0f64;
+    let plot_w = 880.0f64;
+    let base_y = 468.0f64;
+    let row_h = ((340.0 / (max_depth as f64)).clamp(20.0, 32.0)).floor();
+    let palette = ["#ea580c", "#f97316", "#fb923c", "#f59e0b", "#eab308", "#ef4444"];
+
+    for depth in 0..max_depth {
+        let y = base_y - ((depth + 1) as f64) * (row_h + 3.0);
+        let mut cursor_w = 0.0f64;
+        let mut run_label: Option<&str> = None;
+        let mut run_start = 0.0f64;
+        let mut run_weight = 0.0f64;
+
+        let flush_run = |svg_out: &mut String, label: &str, start_w: f64, weight: f64| {
+            let x = plot_x + (start_w / total_weight) * plot_w;
+            let w = ((weight / total_weight) * plot_w - 1.5).max(3.0);
+            let hash = label
+                .bytes()
+                .fold(depth, |acc, b| acc.wrapping_mul(31).wrapping_add(usize::from(b)));
+            let fill = palette[hash % palette.len()];
+            let pct = (weight / total_weight) * 100.0;
+            let _ = writeln!(
+                svg_out,
+                "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{row_h:.1}\" rx=\"3\" fill=\"{fill}\" fill-opacity=\"0.86\" stroke=\"#0f172a\" stroke-width=\"1\"/>"
+            );
+            if w >= 54.0 {
+                let max_ch = ((w - 10.0) / 6.5).floor().max(4.0) as usize;
+                let txt = truncate_str(&format!("{label} ({pct:.0}%)"), max_ch);
+                let _ = writeln!(
+                    svg_out,
+                    "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" font-weight=\"600\" fill=\"#0b1120\">{}</text>",
+                    x + 5.0,
+                    y + row_h * 0.66,
+                    xml_escape(&txt)
+                );
+            }
+        };
+
+        for (frames, weight) in &stacks {
+            let lbl = frames.get(depth).copied();
+            match (run_label, lbl) {
+                (Some(cur), Some(next)) if cur == next => {
+                    run_weight += *weight;
+                }
+                (Some(cur), next_opt) => {
+                    flush_run(svg, cur, run_start, run_weight);
+                    run_label = next_opt;
+                    run_start = cursor_w;
+                    run_weight = *weight;
+                }
+                (None, Some(next)) => {
+                    run_label = Some(next);
+                    run_start = cursor_w;
+                    run_weight = *weight;
+                }
+                (None, None) => {}
+            }
+            cursor_w += *weight;
+        }
+        if let Some(cur) = run_label {
+            flush_run(svg, cur, run_start, run_weight);
+        }
+    }
+    let _ = writeln!(
+        svg,
+        "<text x=\"40\" y=\"492\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">TOTAL SAMPLES: {:.0} | STACKS: {} | MAX DEPTH: {}</text>",
+        total_weight,
+        stacks.len(),
+        max_depth
+    );
+    svg.push_str("</g>");
+}
+
+fn render_trace_waterfall_svg_body(svg: &mut String, doc: &LogDoc) {
+    svg.push_str("<g id=\"log-trace-waterfall\">");
+    let ordered = order_trace_tree(&doc.entries);
+    let rows: Vec<(&LogEntry, usize)> = ordered
+        .into_iter()
+        .take(12)
+        .map(|(idx, depth)| (&doc.entries[idx], depth))
+        .collect();
+
+    let min_ts = rows
+        .iter()
+        .filter_map(|(e, _)| e.timestamp_ms.map(|t| t as f64))
+        .fold(f64::INFINITY, f64::min);
+    let has_ts = min_ts.is_finite();
+    let max_end = if has_ts {
+        rows.iter()
+            .map(|(e, _)| {
+                let start = e.timestamp_ms.map_or(min_ts, |t| t as f64);
+                let dur = e.duration_ms.unwrap_or(1.0).max(0.5);
+                start + dur
+            })
+            .fold(min_ts + 1.0, f64::max)
+    } else {
+        rows.iter()
+            .map(|(e, _)| e.duration_ms.unwrap_or(1.0).max(0.5))
+            .fold(1.0f64, f64::max)
+    };
+    let total_span = if has_ts {
+        (max_end - min_ts).max(1.0)
+    } else {
+        max_end.max(1.0)
+    };
+
+    for (row_idx, (entry, depth)) in rows.iter().enumerate() {
+        let y = 122.0 + (row_idx as f64) * 31.0;
+        let indent = if *depth > 0 {
+            format!("{}|- ", "  ".repeat((*depth).min(4) - 1))
+        } else {
+            String::new()
+        };
+        let label = truncate_str(
+            &format!("{indent}{}: {}", entry.service, entry.message),
+            44,
+        );
+        let dur = entry.duration_ms.unwrap_or(1.0).max(0.5);
+        let offset_px = if has_ts {
+            let start = entry.timestamp_ms.map_or(min_ts, |t| t as f64);
+            (((start - min_ts) / total_span) * 370.0).clamp(0.0, 360.0)
+        } else {
+            0.0
+        };
+        let bar_w = ((dur / total_span) * 370.0).clamp(8.0, 370.0 - offset_px);
+        let col = match entry.severity.as_str() {
+            "ERROR" | "FATAL" => "#f87171",
+            "WARN" => "#fbbf24",
+            _ => if *depth == 0 { "#38bdf8" } else { "#a78bfa" },
+        };
+        let right_txt = format!("{dur:.1} ms");
+        let _ = writeln!(
+            svg,
+            "<text x=\"40\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"11\" fill=\"#f1f5f9\">{}</text>\
+<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{bar_w:.1}\" height=\"14\" rx=\"4\" fill=\"{col}\" fill-opacity=\"0.85\"/>\
+<text x=\"920\" y=\"{:.1}\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">{}</text>",
+            y + 11.0,
+            xml_escape(&label),
+            430.0 + offset_px,
+            y,
+            y + 11.0,
+            xml_escape(&right_txt)
+        );
+    }
+    svg.push_str("</g>");
+}
+
+fn render_generic_log_bars_svg_body(svg: &mut String, doc: &LogDoc, info: &LogInfo) {
     let max_metric = doc
         .entries
         .iter()
@@ -1970,15 +2766,14 @@ pub(crate) fn render_log_svg(doc: &LogDoc, info: &LogInfo) -> String {
             "ERROR" | "FATAL" => "#f87171",
             "WARN" => "#fbbf24",
             "DEBUG" | "TRACE" => "#a78bfa",
-            _ => if info.log_kind == "flamegraph" { "#fb923c" } else { "#38bdf8" },
+            _ => if info.log_kind == "metrics" { "#34d399" } else { "#38bdf8" },
         };
-        let label = truncate_str(&format!("[{}] {}: {}", entry.severity, entry.service, entry.message), 44);
+        let label = truncate_str(
+            &format!("[{}] {}: {}", entry.severity, entry.service, entry.message),
+            44,
+        );
         let right_txt = if let Some(dur) = entry.duration_ms {
-            if info.log_kind == "flamegraph" {
-                format!("{dur:.0} samples")
-            } else {
-                format!("{dur:.1} ms")
-            }
+            format!("{dur:.1} ms")
         } else if let Some(st) = entry.status {
             format!("HTTP {st}")
         } else if let Some(val) = entry.value {
@@ -1998,22 +2793,6 @@ pub(crate) fn render_log_svg(doc: &LogDoc, info: &LogInfo) -> String {
             xml_escape(&right_txt)
         );
     }
-    svg.push_str("</g>");
-
-    // Footer bar (`id="log-privacy-bar"`)
-    svg.push_str("<g id=\"log-privacy-bar\">");
-    let _ = writeln!(
-        svg,
-        "<text x=\"24\" y=\"536\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#64748b\">SERVICES: {}</text>",
-        xml_escape(&truncate_str(&info.services.join(", "), 64))
-    );
-    let _ = writeln!(
-        svg,
-        "<text x=\"936\" y=\"536\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">PII {} | ERR {} | WARN {}</text>",
-        info.pii_findings, info.error_count, info.warn_count
-    );
-    svg.push_str("</g></svg>\n");
-    svg
 }
 
 // ---------------------------------------------------------------------------
@@ -2198,6 +2977,41 @@ fn match_email_at(bytes: &[u8], start: usize) -> Option<usize> {
     Some(i)
 }
 
+fn anonymize_ipv4_in_str(s: &str, prefix_bits: u8) -> (String, usize) {
+    let mut out = String::with_capacity(s.len());
+    let mut hits = 0usize;
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(end) = match_ipv4_at(bytes, i) {
+            let ip_str = &s[i..end];
+            let octs: Vec<&str> = ip_str.split('.').collect();
+            if octs.len() == 4 {
+                match prefix_bits {
+                    8 => {
+                        let _ = write!(out, "{}.x.x.x", octs[0]);
+                    }
+                    16 => {
+                        let _ = write!(out, "{}.{}.x.x", octs[0], octs[1]);
+                    }
+                    _ => {
+                        let _ = write!(out, "{}.{}.{}.x", octs[0], octs[1], octs[2]);
+                    }
+                }
+            } else {
+                out.push_str("[REDACTED_IP]");
+            }
+            hits += 1;
+            i = end;
+        } else {
+            let ch = s[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    (out, hits)
+}
+
 fn redact_ipv4_in_str(s: &str) -> (String, usize) {
     let mut out = String::with_capacity(s.len());
     let mut hits = 0usize;
@@ -2285,9 +3099,13 @@ fn compute_percentile(sorted: &[f64], pct: f64) -> Option<f64> {
     Some((val * 100.0).round() / 100.0)
 }
 
-/// Parses ISO-8601 UTC timestamps (`YYYY-MM-DDTHH:MM:SS[.fff]Z`) into epoch milliseconds.
+/// Parses ISO-8601 (`YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]`) and Apache/Nginx CLF
+/// (`DD/Mon/YYYY:HH:MM:SS ±HHMM`) timestamps into UTC epoch milliseconds.
 fn parse_iso_timestamp_ms(s: &str) -> Option<i64> {
     let trimmed = s.trim();
+    if let Some(clf_ms) = parse_clf_timestamp_ms(trimmed) {
+        return Some(clf_ms);
+    }
     if trimmed.len() < 19 {
         return None;
     }
@@ -2311,12 +3129,13 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<i64> {
         return None;
     }
     let mut ms = 0i64;
+    let mut tail_idx = 19usize;
     if trimmed.len() > 20 && b[19] == b'.' && trimmed.is_char_boundary(20) {
-        let frac: String = trimmed[20..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .take(3)
-            .collect();
+        let mut digit_end = 20usize;
+        while digit_end < b.len() && b[digit_end].is_ascii_digit() {
+            digit_end += 1;
+        }
+        let frac = &trimmed[20..digit_end.min(23)];
         if !frac.is_empty() {
             let mut val: i64 = frac.parse().unwrap_or(0);
             if frac.len() == 1 {
@@ -2326,9 +3145,83 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<i64> {
             }
             ms = val;
         }
+        tail_idx = digit_end;
     }
+    let tz_offset_ms = trimmed
+        .get(tail_idx..)
+        .and_then(parse_tz_offset_ms)
+        .unwrap_or(0);
     let days = days_from_civil(year, month, day);
-    Some((days * 86_400 + hour * 3600 + min * 60 + sec) * 1000 + ms)
+    Some((days * 86_400 + hour * 3600 + min * 60 + sec) * 1000 + ms - tz_offset_ms)
+}
+
+fn parse_clf_timestamp_ms(trimmed: &str) -> Option<i64> {
+    // e.g. `27/Dec/2026:12:00:01 +0000`
+    let b = trimmed.as_bytes();
+    if b.len() < 20
+        || !b[..20].iter().all(u8::is_ascii)
+        || b[2] != b'/'
+        || b[6] != b'/'
+        || b[11] != b':'
+        || b[14] != b':'
+        || b[17] != b':'
+    {
+        return None;
+    }
+    let day: i64 = trimmed[0..2].parse().ok()?;
+    let month: i64 = match trimmed[3..6].to_ascii_lowercase().as_str() {
+        "jan" => 1,
+        "feb" => 2,
+        "mar" => 3,
+        "apr" => 4,
+        "may" => 5,
+        "jun" => 6,
+        "jul" => 7,
+        "aug" => 8,
+        "sep" => 9,
+        "oct" => 10,
+        "nov" => 11,
+        "dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = trimmed[7..11].parse().ok()?;
+    let hour: i64 = trimmed[12..14].parse().ok()?;
+    let min: i64 = trimmed[15..17].parse().ok()?;
+    let sec: i64 = trimmed[18..20].parse().ok()?;
+    if !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    let tz_offset_ms = trimmed
+        .get(20..)
+        .map(str::trim)
+        .and_then(parse_tz_offset_ms)
+        .unwrap_or(0);
+    let days = days_from_civil(year, month, day);
+    Some((days * 86_400 + hour * 3600 + min * 60 + sec) * 1000 - tz_offset_ms)
+}
+
+fn parse_tz_offset_ms(s: &str) -> Option<i64> {
+    let t = s.trim();
+    if t.is_empty() || t.eq_ignore_ascii_case("z") {
+        return Some(0);
+    }
+    let b = t.as_bytes();
+    let sign: i64 = match *b.first()? {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    if b.len() >= 6 && b[3] == b':' && b[1..6].iter().all(u8::is_ascii) {
+        let hh: i64 = t[1..3].parse().ok()?;
+        let mm: i64 = t[4..6].parse().ok()?;
+        return Some(sign * (hh * 3600 + mm * 60) * 1000);
+    }
+    if b.len() >= 5 && b[1..5].iter().all(u8::is_ascii) {
+        let hh: i64 = t[1..3].parse().ok()?;
+        let mm: i64 = t[3..5].parse().ok()?;
+        return Some(sign * (hh * 3600 + mm * 60) * 1000);
+    }
+    None
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {

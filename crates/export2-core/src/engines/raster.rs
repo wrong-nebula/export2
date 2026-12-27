@@ -1270,6 +1270,9 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::LogExtractFields { .. }
             | Operation::LogSample { .. }
             | Operation::LogLimit { .. }
+            | Operation::LogAnonymizeIp { .. }
+            | Operation::LogCorrelateTrace { .. }
+            | Operation::LogClusterPatterns { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

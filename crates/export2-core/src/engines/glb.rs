@@ -533,6 +533,9 @@ fn apply_3d_op(
         | Operation::LogExtractFields { .. }
         | Operation::LogSample { .. }
         | Operation::LogLimit { .. }
+        | Operation::LogAnonymizeIp { .. }
+        | Operation::LogCorrelateTrace { .. }
+        | Operation::LogClusterPatterns { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

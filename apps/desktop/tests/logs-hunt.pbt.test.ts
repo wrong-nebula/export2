@@ -184,6 +184,7 @@ propTest(
       if (targetFmt === "svg") {
         const txt = b64ToUtf8(res.outputBase64);
         expect(txt).toContain('id="log-timeline"');
+        expect(txt).toContain('id="log-trace-waterfall"');
         expect(txt).toContain('id="log-metrics-badge"');
         expect(txt).toContain('id="log-privacy-bar"');
       } else if (targetFmt === "jsondata") {
@@ -310,9 +311,9 @@ propTest(
   ),
 );
 
-// 9. CLI command builder and YAML recipe serializer emit valid `export2 log` invocations for all 8 ops
+// 9. CLI command builder and YAML recipe serializer emit valid `export2 log` invocations for all 11 ops
 propTest(
-  "buildCliCommand and buildYamlRecipe serialize all 8 log-* operations cleanly",
+  "buildCliCommand and buildYamlRecipe serialize all 11 log-* operations cleanly",
   { maxRuns: 10 },
   property(gen.constantFrom<Format>("logfmt", "syslog", "otlp", "folded", "prom", "svg"), (targetFmt) => {
     const ops: Operation[] = [
@@ -324,6 +325,9 @@ propTest(
       { op: "log-extract-fields", keep_fields: ["status", "duration_ms"] },
       { op: "log-sample", every_n: 5, keep_errors: true },
       { op: "log-limit", limit: 50 },
+      { op: "log-anonymize-ip", ipv4_prefix_bits: 24 },
+      { op: "log-correlate-trace", trace_id: "4bf92f3577b34da6" },
+      { op: "log-cluster-patterns", min_count: 2 },
     ];
     const cli = buildCliCommand("app.logfmt", ops, targetFmt);
     expect(cli).toContain("export2 log");
@@ -335,6 +339,9 @@ propTest(
     expect(cli).toContain("--extract-fields");
     expect(cli).toContain("--sample 5");
     expect(cli).toContain("--limit 50");
+    expect(cli).toContain("--anonymize-ip 24");
+    expect(cli).toContain("--correlate-trace");
+    expect(cli).toContain("--cluster-patterns 2");
 
     const yaml = buildYamlRecipe("app.logfmt", "logfmt", ops, targetFmt);
     expect(yaml).toContain("op: log-filter");
@@ -345,5 +352,87 @@ propTest(
     expect(yaml).toContain("op: log-extract-fields");
     expect(yaml).toContain("op: log-sample");
     expect(yaml).toContain("op: log-limit");
+    expect(yaml).toContain("op: log-anonymize-ip");
+    expect(yaml).toContain("op: log-correlate-trace");
+    expect(yaml).toContain("op: log-cluster-patterns");
+  }),
+);
+
+// 10. Wave 18 polish: log-anonymize-ip (/8, /16, /24), CLF Apache timestamps, and Prometheus histogram quantiles
+propTest(
+  "log-anonymize-ip masks IPv4 subnets to 0 PII, CLF timestamps shift cleanly, and Prom histograms estimate P50/P95/P99",
+  { maxRuns: 12 },
+  property(gen.constantFrom(8, 16, 24), (prefixBits) => {
+    const clf = getSampleAssets().find((s) => s.id === "sample-clf")!;
+    const res = callWasm<{ outputBase64: string; after: { log?: LogInfo | null } }>("export2_process", {
+      bytesBase64: clf.bytesBase64,
+      fileName: clf.name,
+      ops: [
+        { op: "log-anonymize-ip", ipv4_prefix_bits: prefixBits },
+        { op: "log-time-shift", offset_ms: 60_000 },
+      ],
+      targetFormat: "clf",
+    });
+    expect(res.after.log?.pii_findings).toBe(0);
+    const outTxt = b64ToUtf8(res.outputBase64);
+    expect(outTxt).toContain("2026-12-27T10:01:0");
+    if (prefixBits === 24) expect(outTxt).toContain("203.0.113.x");
+    if (prefixBits === 16) expect(outTxt).toContain("203.0.x.x");
+    if (prefixBits === 8) expect(outTxt).toContain("203.x.x.x");
+
+    const prom = getSampleAssets().find((s) => s.id === "sample-prom")!;
+    const promInsp = callWasm<{ inspection: { log?: LogInfo | null } }>("export2_inspect", {
+      bytesBase64: prom.bytesBase64,
+      fileName: prom.name,
+    });
+    expect(promInsp.inspection.log?.p50_ms).toBeGreaterThan(0);
+    expect(promInsp.inspection.log?.p95_ms).toBeGreaterThan(0);
+    expect(promInsp.inspection.log?.metric_types?.some(([t]) => t === "histogram")).toBe(true);
+  }),
+);
+
+// 11. Wave 18 polish: OTLP trace tree correlation, stacked flamegraph SVG, and Drain-style pattern clustering
+propTest(
+  "OTLP trace correlation, stacked flamegraph SVG, and Drain-style log-cluster-patterns preserve structural invariants",
+  { maxRuns: 12 },
+  property(gen.int({ min: 1, max: 2 }), (minCount) => {
+    const otlp = getSampleAssets().find((s) => s.id === "sample-otlp")!;
+    const otlpInsp = callWasm<{ inspection: { log?: LogInfo | null } }>("export2_inspect", {
+      bytesBase64: otlp.bytesBase64,
+      fileName: otlp.name,
+    });
+    expect(otlpInsp.inspection.log?.trace_count).toBe(1);
+    expect(otlpInsp.inspection.log?.critical_path_ms).toBeGreaterThan(200);
+
+    const corrSvg = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: otlp.bytesBase64,
+      fileName: otlp.name,
+      ops: [{ op: "log-correlate-trace", trace_id: null }],
+      targetFormat: "svg",
+    });
+    const svgTxt = b64ToUtf8(corrSvg.outputBase64);
+    expect(svgTxt).toContain('id="log-trace-waterfall"');
+    expect(svgTxt).toContain("|- ");
+
+    const folded = getSampleAssets().find((s) => s.id === "sample-folded")!;
+    const flameSvg = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: folded.bytesBase64,
+      fileName: folded.name,
+      ops: [{ op: "log-dedupe" }],
+      targetFormat: "svg",
+    });
+    const flameTxt = b64ToUtf8(flameSvg.outputBase64);
+    expect(flameTxt).toContain('id="log-flamegraph"');
+    expect(flameTxt).toContain("TOTAL SAMPLES:");
+
+    const logfmt = getSampleAssets().find((s) => s.id === "sample-logfmt")!;
+    const clustered = callWasm<{ outputBase64: string; after: { log?: LogInfo | null } }>("export2_process", {
+      bytesBase64: logfmt.bytesBase64,
+      fileName: logfmt.name,
+      ops: [{ op: "log-cluster-patterns", min_count: minCount }],
+      targetFormat: "logfmt",
+    });
+    expect(clustered.after.log?.entry_count).toBeGreaterThanOrEqual(1);
+    expect(b64ToUtf8(clustered.outputBase64)).toContain("[2x]");
   }),
 );

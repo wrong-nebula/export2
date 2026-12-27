@@ -1355,6 +1355,27 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "log-limit", limit: 100 }),
   },
   {
+    key: "log-anonymize-ip",
+    label: "Anonymize IPv4 Subnets",
+    desc: "Mask host octets (/24, /16, or /8) while preserving subnet grouping for GDPR",
+    group: "Logs & Telemetry",
+    create: () => ({ op: "log-anonymize-ip", ipv4_prefix_bits: 24 }),
+  },
+  {
+    key: "log-correlate-trace",
+    label: "Correlate Trace Tree",
+    desc: "Group spans by trace_id into parent-child hierarchy order and tag span_depth",
+    group: "Logs & Telemetry",
+    create: () => ({ op: "log-correlate-trace", trace_id: null }),
+  },
+  {
+    key: "log-cluster-patterns",
+    label: "Cluster Log Patterns",
+    desc: "Collapse repetitive log messages into Drain-style templates sorted by frequency",
+    group: "Logs & Telemetry",
+    create: () => ({ op: "log-cluster-patterns", min_count: 1 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -4916,6 +4937,16 @@ export function App() {
                           {selected.inspection.log.p95_ms != null
                             ? ` · P95 ${Math.round(selected.inspection.log.p95_ms)}ms`
                             : ""}
+                          {(selected.inspection.log.trace_count ?? 0) > 0
+                            ? ` · ${selected.inspection.log.trace_count} traces`
+                            : ""}
+                          {selected.inspection.log.critical_path_ms != null &&
+                          selected.inspection.log.log_kind === "trace"
+                            ? ` · crit ${Math.round(selected.inspection.log.critical_path_ms)}ms`
+                            : ""}
+                          {(selected.inspection.log.pattern_clusters?.length ?? 0) > 0
+                            ? ` · ${selected.inspection.log.pattern_clusters!.length} patterns`
+                            : ""}
                           )
                         </span>
                         <div className="pill-list">
@@ -4976,6 +5007,30 @@ export function App() {
                             }
                           >
                             + Sample 1/5
+                          </Pill>
+                          <Pill
+                            title="Mask IPv4 host octets (/24) while keeping subnet correlation"
+                            onClick={() =>
+                              addOp({ op: "log-anonymize-ip", ipv4_prefix_bits: 24 })
+                            }
+                          >
+                            + Mask /24 IPs
+                          </Pill>
+                          <Pill
+                            title="Order trace spans by parent-child hierarchy"
+                            onClick={() =>
+                              addOp({ op: "log-correlate-trace", trace_id: null })
+                            }
+                          >
+                            + Trace Tree
+                          </Pill>
+                          <Pill
+                            title="Collapse noisy logs into Drain-style templates"
+                            onClick={() =>
+                              addOp({ op: "log-cluster-patterns", min_count: 1 })
+                            }
+                          >
+                            + Cluster Patterns
                           </Pill>
                         </div>
                       </div>
@@ -9856,6 +9911,59 @@ function OperationEditor({
               value={op.limit}
               onChange={(e) =>
                 onChange({ ...op, limit: Math.max(1, Number(e.target.value) || 1) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-anonymize-ip" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>IPv4 Prefix Bits</span>
+            <Select
+              ariaLabel="IPv4 subnet prefix length"
+              value={String(op.ipv4_prefix_bits)}
+              options={[
+                { value: "24", label: "/24 (keep 3 octets)" },
+                { value: "16", label: "/16 (keep 2 octets)" },
+                { value: "8", label: "/8 (keep 1 octet)" },
+              ]}
+              onChange={(next) =>
+                onChange({ ...op, ipv4_prefix_bits: Number(next) || 24 })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-correlate-trace" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Trace ID Filter (optional)</span>
+            <Input
+              type="text"
+              placeholder="all traces"
+              value={op.trace_id ?? ""}
+              onChange={(e) =>
+                onChange({ ...op, trace_id: e.target.value.trim() || null })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-cluster-patterns" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Min Occurrences</span>
+            <Input
+              type="number"
+              min={1}
+              max={10000}
+              value={op.min_count}
+              onChange={(e) =>
+                onChange({ ...op, min_count: Math.max(1, Number(e.target.value) || 1) })
               }
             />
           </label>

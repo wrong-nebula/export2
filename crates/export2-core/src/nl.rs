@@ -918,6 +918,22 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             keep_errors: true,
         });
     }
+    if lower.contains("anonymize ip") || lower.contains("mask subnet") || lower.contains("truncate ip") {
+        let ipv4_prefix_bits = if lower.contains("/16") {
+            16
+        } else if lower.contains("/8") {
+            8
+        } else {
+            24
+        };
+        ops.push(Operation::LogAnonymizeIp { ipv4_prefix_bits });
+    }
+    if lower.contains("correlate trace") || lower.contains("trace tree") || lower.contains("span hierarchy") {
+        ops.push(Operation::LogCorrelateTrace { trace_id: None });
+    }
+    if lower.contains("cluster log") || lower.contains("log pattern") || lower.contains("log template") {
+        ops.push(Operation::LogClusterPatterns { min_count: 1 });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),

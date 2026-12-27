@@ -342,6 +342,12 @@ function summarizeOp(op: Operation): string {
       return `sample 1/${op.every_n}`;
     case "log-limit":
       return `limit ${op.limit} entries`;
+    case "log-anonymize-ip":
+      return `mask IPv4 /${op.ipv4_prefix_bits}`;
+    case "log-correlate-trace":
+      return op.trace_id ? `trace ${op.trace_id.slice(0, 10)}` : "correlate trace tree";
+    case "log-cluster-patterns":
+      return `cluster patterns (>=${op.min_count})`;
     case "optimize":
       return "compact output";
   }

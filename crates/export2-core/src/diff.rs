@@ -83,6 +83,12 @@ pub struct LogDiff {
     /// P95 duration delta in milliseconds (`after - before`), positive = slower.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub p95_delta_ms: Option<f64>,
+    /// Normalized log message patterns present in `after` but not `before` (up to 8).
+    #[serde(default)]
+    pub new_patterns: Vec<String>,
+    /// Normalized log message patterns present in `before` but not `after` (up to 8).
+    #[serde(default)]
+    pub resolved_patterns: Vec<String>,
 }
 
 /// Structural and perceptual pixel diff between two assets.

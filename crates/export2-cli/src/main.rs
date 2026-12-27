@@ -619,6 +619,15 @@ struct LogArgs {
     /// Cap retained entry count.
     #[arg(long)]
     limit: Option<usize>,
+    /// Anonymize IPv4 addresses while preserving subnet prefix (`8`, `16`, or `24`).
+    #[arg(long)]
+    anonymize_ip: Option<u8>,
+    /// Correlate trace spans by parent-child tree (pass empty string for all traces, or a `trace_id`).
+    #[arg(long)]
+    correlate_trace: Option<String>,
+    /// Collapse noisy log entries into Drain-style templates (pass minimum occurrence count, e.g. `1`).
+    #[arg(long)]
+    cluster_patterns: Option<usize>,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -2708,6 +2717,7 @@ fn cmd_log_merge(
     Ok(())
 }
 
+#[expect(clippy::too_many_lines, reason = "maps all 11 CLI log/telemetry operation flags onto export2-core")]
 fn cmd_log(args: &LogArgs) -> Result<()> {
     let mut ops = Vec::new();
     if args.min_severity.is_some()
@@ -2756,6 +2766,26 @@ fn cmd_log(args: &LogArgs) -> Result<()> {
     }
     if let Some(limit) = args.limit {
         ops.push(Operation::LogLimit { limit });
+    }
+    if let Some(bits) = args.anonymize_ip {
+        ops.push(Operation::LogAnonymizeIp {
+            ipv4_prefix_bits: bits,
+        });
+    }
+    if let Some(tid) = &args.correlate_trace {
+        let trimmed = tid.trim();
+        ops.push(Operation::LogCorrelateTrace {
+            trace_id: if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            },
+        });
+    }
+    if let Some(min_count) = args.cluster_patterns {
+        ops.push(Operation::LogClusterPatterns {
+            min_count: min_count.max(1),
+        });
     }
     let target = args
         .format
@@ -4318,6 +4348,37 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
         }
         if !loc.secret_keys.is_empty() {
             println!("  secret warning: {}", loc.secret_keys.join(", "));
+        }
+    }
+    if let Some(log) = &info.log {
+        println!(
+            "  log ({}): {} entry(ies) | errors: {} | warns: {} | PII: {} | services: {}",
+            log.log_kind,
+            log.entry_count,
+            log.error_count,
+            log.warn_count,
+            log.pii_findings,
+            log.services.join(", ")
+        );
+        if let (Some(p50), Some(p95), Some(p99)) = (log.p50_ms, log.p95_ms, log.p99_ms) {
+            println!("  latency: P50 {p50:.1}ms | P95 {p95:.1}ms | P99 {p99:.1}ms");
+        }
+        if log.trace_count > 0 || log.critical_path_ms.is_some() {
+            println!(
+                "  traces: {} | critical path: {}",
+                log.trace_count,
+                log.critical_path_ms
+                    .map_or_else(|| "-".to_owned(), |v| format!("{v:.1}ms"))
+            );
+        }
+        if !log.pattern_clusters.is_empty() {
+            let top: Vec<String> = log
+                .pattern_clusters
+                .iter()
+                .take(4)
+                .map(|(p, c)| format!("[{c}x] {p}"))
+                .collect();
+            println!("  patterns: {}", top.join(" | "));
         }
     }
     Ok(())

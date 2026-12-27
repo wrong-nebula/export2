@@ -126,12 +126,49 @@ class LogsHost {
     });
     return { fileCount: exp.receipt.file_count };
   }
+
+  anonymizeSubnets(bits: number): { entryCount: number } {
+    const res = callWasm<{
+      outputBase64: string;
+      after: { log?: LogInfo | null };
+    }>("export2_process", {
+      bytesBase64: this.bytesBase64,
+      fileName: `stream.${this.format}`,
+      ops: [{ op: "log-anonymize-ip", ipv4_prefix_bits: bits }],
+      targetFormat: this.format,
+    });
+    this.bytesBase64 = res.outputBase64;
+    this.entryCount = res.after.log?.entry_count ?? 0;
+    this.piiFindings = res.after.log?.pii_findings ?? 0;
+    return { entryCount: this.entryCount };
+  }
+
+  correlateAndCluster(): { entryCount: number } {
+    const res = callWasm<{
+      outputBase64: string;
+      after: { log?: LogInfo | null };
+    }>("export2_process", {
+      bytesBase64: this.bytesBase64,
+      fileName: `stream.${this.format}`,
+      ops: [
+        { op: "log-correlate-trace", trace_id: null },
+        { op: "log-cluster-patterns", min_count: 1 },
+      ],
+      targetFormat: this.format,
+    });
+    this.bytesBase64 = res.outputBase64;
+    this.entryCount = res.after.log?.entry_count ?? 0;
+    this.piiFindings = res.after.log?.pii_findings ?? 0;
+    return { entryCount: this.entryCount };
+  }
 }
 
 type Act =
   | { op: "reset" }
   | { op: "convert"; target: Format }
   | { op: "sanitize" }
+  | { op: "anonymize"; bits: number }
+  | { op: "cluster" }
   | { op: "timeline" }
   | { op: "merge" }
   | { op: "explode" };
@@ -146,6 +183,10 @@ const sut = host({
         return app.convert(a.target);
       case "sanitize":
         return app.sanitizePii();
+      case "anonymize":
+        return app.anonymizeSubnets(a.bits);
+      case "cluster":
+        return app.correlateAndCluster();
       case "timeline":
         return app.renderTimeline();
       case "merge":
@@ -171,6 +212,9 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
     const out: Choice<Act>[] = [
       choice<Act>({ op: "reset" }, 1),
       choice<Act>({ op: "sanitize" }, 2),
+      choice<Act>({ op: "anonymize", bits: 24 }, 1),
+      choice<Act>({ op: "anonymize", bits: 16 }, 1),
+      choice<Act>({ op: "cluster" }, 1),
       choice<Act>({ op: "timeline" }, 1),
       choice<Act>({ op: "merge" }, 1),
       choice<Act>({ op: "explode" }, 1),
@@ -197,6 +241,9 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
       const r = reply as { entryCount: number; piiFindings: number };
       assert(r.entryCount >= 1, "log-nonempty-after-sanitize", "0 entries after sanitize");
       assert(r.piiFindings === 0, "log-zero-pii-after-sanitize", `piiFindings=${r.piiFindings}`);
+    } else if (sent.action.op === "anonymize" || sent.action.op === "cluster") {
+      const r = reply as { entryCount: number };
+      assert(r.entryCount >= 1, "log-nonempty-after-polish-op", "0 entries after polish op");
     } else if (sent.action.op === "timeline") {
       const r = reply as { hasTimeline: boolean };
       assert(

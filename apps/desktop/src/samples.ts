@@ -2035,9 +2035,9 @@ export function getSampleAssets(): SampleAsset[] {
       name: "nginx-access.clf",
       kindLabel: "CLF · Combined Access Log",
       bytesBase64: utf8ToBase64(
-        "203.0.113.10 - alice [2026-12-27T10:00:00Z] \"GET /api/v1/assets HTTP/1.1\" 200 4218 \"-\" \"curl/8.7\"\n" +
-          "198.51.100.77 - - [2026-12-27T10:00:01Z] \"POST /api/v1/checkout HTTP/1.1\" 502 512 \"https://app.example.com\" \"Mozilla/5.0\"\n" +
-          "192.0.2.44 - - [2026-12-27T10:00:02Z] \"GET /api/v1/missing HTTP/1.1\" 404 128 \"-\" \"Mozilla/5.0\"\n",
+        "203.0.113.10 - alice [27/Dec/2026:10:00:00 +0000] \"GET /api/v1/assets HTTP/1.1\" 200 4218 \"-\" \"curl/8.7\"\n" +
+          "198.51.100.77 - - [27/Dec/2026:10:00:01 +0000] \"POST /api/v1/checkout HTTP/1.1\" 502 512 \"https://app.example.com\" \"Mozilla/5.0\"\n" +
+          "192.0.2.44 - - [27/Dec/2026:10:00:02 +0000] \"GET /api/v1/missing HTTP/1.1\" 404 128 \"-\" \"Mozilla/5.0\"\n",
       ),
     },
     {
@@ -2084,11 +2084,22 @@ export function getSampleAssets(): SampleAsset[] {
                       {
                         traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
                         spanId: "b7ad6b7169203331",
+                        parentSpanId: "00f067aa0ba902b7",
                         name: "SELECT orders_db",
                         startTimeUnixNano: "1766829600020000000",
                         endTimeUnixNano: "1766829600068000000",
                         status: { code: 1 },
                         attributes: [{ key: "db.system", value: { stringValue: "postgresql" } }],
+                      },
+                      {
+                        traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+                        spanId: "c9e12a448102ff10",
+                        parentSpanId: "b7ad6b7169203331",
+                        name: "PG wire_read",
+                        startTimeUnixNano: "1766829600032000000",
+                        endTimeUnixNano: "1766829600061000000",
+                        status: { code: 1 },
+                        attributes: [{ key: "net.peer.name", value: { stringValue: "pg-primary" } }],
                       },
                     ],
                   },
@@ -2139,10 +2150,12 @@ export function getSampleAssets(): SampleAsset[] {
       name: "gateway-metrics.prom",
       kindLabel: "PROM · OpenMetrics Samples",
       bytesBase64: utf8ToBase64(
-        "# HELP http_request_duration_seconds HTTP request latency in seconds\n" +
-          "# TYPE http_request_duration_seconds gauge\n" +
-          "http_request_duration_seconds{service=\"gateway\",status=\"200\"} 0.042\n" +
-          "http_request_duration_seconds{service=\"gateway\",status=\"502\"} 0.318\n" +
+        "# HELP http_request_duration_seconds HTTP request latency histogram\n" +
+          "# TYPE http_request_duration_seconds histogram\n" +
+          "http_request_duration_seconds_bucket{service=\"gateway\",status=\"200\",le=\"0.05\"} 42\n" +
+          "http_request_duration_seconds_bucket{service=\"gateway\",status=\"200\",le=\"0.1\"} 84\n" +
+          "http_request_duration_seconds_bucket{service=\"gateway\",status=\"502\",le=\"0.5\"} 98\n" +
+          "http_request_duration_seconds_bucket{service=\"gateway\",status=\"502\",le=\"+Inf\"} 100\n" +
           "# HELP queue_depth_total Pending background worker jobs\n" +
           "# TYPE queue_depth_total gauge\n" +
           "queue_depth_total{service=\"worker\"} 17\n" +

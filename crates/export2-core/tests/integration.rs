@@ -4339,8 +4339,109 @@ fn wave18_logs_telemetry_traces_flamegraphs_and_metrics() {
     assert_eq!(chk.violations.len(), 0);
 
     // 8. NL compiler emits log-* ops
-    let compiled = compile_natural_language_recipe("redact log and filter errors only export to otlp");
+    let compiled = compile_natural_language_recipe(
+        "redact log anonymize ip /16 correlate trace cluster log patterns and filter errors only export to otlp",
+    );
     assert_eq!(compiled.recipe.rules[0].export.format, Some(Format::Otlp));
     assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LogRedactPii { .. })));
     assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LogFilter { .. })));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LogAnonymizeIp { ipv4_prefix_bits: 16 })));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LogCorrelateTrace { .. })));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LogClusterPatterns { .. })));
+
+    // 9. Wave 18 polish: CLF Apache timestamps + LogAnonymizeIp (/24)
+    let clf = b"203.0.113.42 - alice [27/Dec/2026:10:00:00 +0000] \"GET /api/orders/9812 HTTP/1.1\" 200 1024\n\
+203.0.113.99 - bob [27/Dec/2026:10:00:05 +0000] \"GET /api/orders/9813 HTTP/1.1\" 502 256\n";
+    let anon_clf = process_bytes(
+        clf,
+        Some(Path::new("access.clf")),
+        &[
+            Operation::LogAnonymizeIp { ipv4_prefix_bits: 24 },
+            Operation::LogTimeShift { offset_ms: 60_000 },
+        ],
+        Some(Format::Clf),
+        None,
+    )
+    .expect("anonymize + shift clf");
+    let anon_txt = String::from_utf8_lossy(&anon_clf.bytes);
+    assert!(anon_txt.contains("203.0.113.x"));
+    assert!(!anon_txt.contains("203.0.113.42"));
+    assert!(anon_txt.contains("2026-12-27T10:01:00Z"));
+    assert_eq!(anon_clf.after.log.as_ref().expect("clf after").pii_findings, 0);
+
+    // 10. OTLP parent-child trace correlation, critical path, waterfall SVG, and resourceMetrics
+    let otlp_tree = br#"{
+      "resourceSpans": [{
+        "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "edge-gw" } }] },
+        "scopeSpans": [{
+          "spans": [
+            { "traceId": "aaaa1111bbbb2222cccc3333dddd4444", "spanId": "span_child", "parentSpanId": "span_root", "name": "DB query", "startTimeUnixNano": "1766829600030000000", "endTimeUnixNano": "1766829600090000000", "status": { "code": 1 } },
+            { "traceId": "aaaa1111bbbb2222cccc3333dddd4444", "spanId": "span_root", "name": "POST /pay", "startTimeUnixNano": "1766829600000000000", "endTimeUnixNano": "1766829600200000000", "status": { "code": 2 } }
+          ]
+        }]
+      }]
+    }"#;
+    let corr = process_bytes(
+        otlp_tree,
+        Some(Path::new("trace.otlp")),
+        &[Operation::LogCorrelateTrace { trace_id: None }],
+        Some(Format::Svg),
+        None,
+    )
+    .expect("correlate trace -> svg");
+    let corr_svg = String::from_utf8_lossy(&corr.bytes);
+    assert!(corr_svg.contains("id=\"log-trace-waterfall\""));
+    assert!(corr_svg.contains("|- "));
+    let otlp_info = inspect_bytes(otlp_tree, Some(Path::new("trace.otlp"))).expect("inspect otlp");
+    let otlp_log = otlp_info.log.as_ref().expect("otlp log");
+    assert_eq!(otlp_log.trace_count, 1);
+    assert!(otlp_log.critical_path_ms.is_some_and(|v| v >= 199.0));
+
+    let otlp_metrics = br#"{
+      "resourceMetrics": [{
+        "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "worker" } }] },
+        "scopeMetrics": [{
+          "metrics": [{
+            "name": "job_duration_seconds",
+            "gauge": { "dataPoints": [{ "timeUnixNano": "1766829600000000000", "asDouble": 0.125 }] }
+          }]
+        }]
+      }]
+    }"#;
+    let rm_info = inspect_bytes(otlp_metrics, Some(Path::new("metrics.otlp"))).expect("inspect otlp metrics");
+    assert_eq!(rm_info.log.as_ref().expect("rm log").entry_count, 1);
+    assert_eq!(rm_info.log.as_ref().expect("rm log").log_kind, "metrics");
+
+    // 11. Folded flamegraph stacked SVG chart + Prometheus histogram quantiles
+    let flame_svg = process_bytes(folded, Some(Path::new("cpu.folded")), &[], Some(Format::Svg), None)
+        .expect("folded -> svg");
+    let flame_txt = String::from_utf8_lossy(&flame_svg.bytes);
+    assert!(flame_txt.contains("id=\"log-flamegraph\""));
+    assert!(flame_txt.contains("TOTAL SAMPLES:"));
+
+    let prom_hist = b"# TYPE req_duration_seconds histogram\n\
+req_duration_seconds_bucket{service=\"api\",le=\"0.05\"} 50\n\
+req_duration_seconds_bucket{service=\"api\",le=\"0.1\"} 90\n\
+req_duration_seconds_bucket{service=\"api\",le=\"0.5\"} 98\n\
+req_duration_seconds_bucket{service=\"api\",le=\"+Inf\"} 100\n";
+    let prom_info = inspect_bytes(prom_hist, Some(Path::new("hist.prom"))).expect("inspect prom hist");
+    let prom_log = prom_info.log.as_ref().expect("prom log");
+    assert!(prom_log.p50_ms.is_some_and(|v| v > 40.0 && v < 60.0));
+    assert!(prom_log.p95_ms.is_some_and(|v| v > 100.0 && v < 500.0));
+    assert!(prom_log.metric_types.iter().any(|(k, _)| k == "histogram"));
+
+    // 12. Drain-style LogClusterPatterns + LogDiff pattern tracking
+    let noisy = b"ts=2026-12-27T10:00:00Z level=error service=pay msg=\"order 1001 failed for alice@example.com\"\n\
+ts=2026-12-27T10:00:01Z level=error service=pay msg=\"order 1002 failed for bob@example.com\"\n\
+ts=2026-12-27T10:00:02Z level=info service=pay msg=\"health check ok\"\n";
+    let clustered = process_bytes(
+        noisy,
+        Some(Path::new("noisy.logfmt")),
+        &[Operation::LogClusterPatterns { min_count: 2 }],
+        Some(Format::Logfmt),
+        None,
+    )
+    .expect("cluster patterns");
+    assert_eq!(clustered.after.log.as_ref().expect("clustered").entry_count, 1);
+    assert!(String::from_utf8_lossy(&clustered.bytes).contains("[2x] order <NUM> failed for <EMAIL>"));
 }
