@@ -348,6 +348,8 @@ pub(crate) fn process(
             | Operation::ArchiveRecompress { .. }
             | Operation::ArchiveFlatten { .. }
             | Operation::ArchiveManifest { .. }
+            | Operation::ArchiveRename { .. }
+            | Operation::ArchiveChmod { .. }
             | Operation::Exec { .. } => {}
         }
     }

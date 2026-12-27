@@ -298,6 +298,10 @@ function summarizeOp(op: Operation): string {
       return op.separator ? `flatten (${op.separator})` : "flatten paths";
     case "archive-manifest":
       return op.include_sha256 ? "inject SHA-256 manifest" : "inject manifest";
+    case "archive-rename":
+      return `rename ${op.from} -> ${op.to || "∅"}`;
+    case "archive-chmod":
+      return `chmod ${op.mode.toString(8).padStart(3, "0")}${op.pattern ? ` (${op.pattern})` : ""}`;
     case "optimize":
       return "compact output";
   }

@@ -1714,6 +1714,13 @@ export function buildCliCommand(
         case "archive-manifest":
           parts.push("--manifest");
           break;
+        case "archive-rename":
+          parts.push(`--rename ${shellQuote(`${op.from}:${op.to}`)}`);
+          break;
+        case "archive-chmod":
+          parts.push(`--chmod ${op.mode.toString(8).padStart(3, "0")}`);
+          if (op.pattern) parts.push(`--chmod-pattern ${shellQuote(op.pattern)}`);
+          break;
       }
       continue;
     }
@@ -2559,6 +2566,12 @@ export function buildYamlRecipe(
         if (op.separator) lines.push(`        separator: ${JSON.stringify(op.separator)}`);
       } else if (op.op === "archive-manifest") {
         lines.push(`        include_sha256: ${op.include_sha256}`);
+      } else if (op.op === "archive-rename") {
+        lines.push(`        from: ${JSON.stringify(op.from)}`);
+        lines.push(`        to: ${JSON.stringify(op.to)}`);
+      } else if (op.op === "archive-chmod") {
+        if (op.pattern) lines.push(`        pattern: ${JSON.stringify(op.pattern)}`);
+        lines.push(`        mode: ${op.mode}`);
       }
     }
   }

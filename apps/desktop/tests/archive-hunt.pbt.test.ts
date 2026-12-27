@@ -313,3 +313,94 @@ propTest(
     expect(utf8ToB64(yaml).length).toBeGreaterThan(20);
   }),
 );
+
+// 10. Wave 16 Polish: archive-rename, archive-chmod, CycloneDX SBOM manifest, security bar & cross-format export2_diff
+propTest(
+  "archive-rename and archive-chmod enforce exact permissions and export2_diff reports entry-level SHA-256 deltas",
+  { maxRuns: 15 },
+  property(
+    gen.constantFrom<Format>("zip", "tar", "tar.gz"),
+    gen.constantFrom("v2/", "dist/"),
+    (targetFmt, newPrefix) => {
+      const sample = getSampleAssets().find((s) => s.id === "sample-tar")!;
+      const mutated = callWasm<{
+        outputBase64: string;
+        after: { archive?: ArchiveInfo | null };
+      }>("export2_process", {
+        bytesBase64: sample.bytesBase64,
+        fileName: sample.name,
+        ops: [
+          { op: "archive-rename", from: "app/", to: newPrefix },
+          { op: "archive-chmod", pattern: "*.sh", mode: 0o755 },
+          { op: "archive-manifest", include_sha256: true },
+        ],
+        targetFormat: targetFmt,
+      });
+      expect(mutated.after.archive?.executable_count).toBeGreaterThanOrEqual(1);
+      expect(mutated.after.archive?.entries.some((e) => e.path === `${newPrefix}run.sh` && e.mode === "0755")).toBe(true);
+
+      // Cross-format archive structural diff
+      const diffRes = callWasm<{
+        diff: {
+          archive_diff?: {
+            added_entries: string[];
+            removed_entries: string[];
+            modified_entries: string[];
+            unchanged_count: number;
+            root_hash_matches: boolean;
+          } | null;
+        };
+      }>("export2_diff", {
+        beforeBase64: sample.bytesBase64,
+        afterBase64: mutated.outputBase64,
+        beforeName: sample.name,
+        afterName: `mutated.${targetFmt}`,
+      });
+      const ad = diffRes.diff.archive_diff;
+      expect(ad).toBeDefined();
+      expect(ad?.root_hash_matches).toBe(false);
+      expect(ad?.added_entries).toContain(`${newPrefix}run.sh`);
+      expect(ad?.added_entries).toContain("export2-manifest.json");
+      expect(ad?.removed_entries).toContain("app/run.sh");
+
+      // Treemap SVG includes archive-security-bar
+      const svgRes = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: mutated.outputBase64,
+        fileName: `mutated.${targetFmt}`,
+        ops: [],
+        targetFormat: "svg",
+      });
+      expect(b64ToUtf8(svgRes.outputBase64)).toContain('id="archive-security-bar"');
+    },
+  ),
+);
+
+// 11. Wave 16 Polish: export2_check auto-fixes archive-executables and validates CLI/YAML for rename + chmod
+propTest(
+  "export2_check strips executable permission bits via auto-fix and CLI/YAML serialize rename and chmod",
+  { maxRuns: 10 },
+  property(gen.constantFrom<"sample-tar" | "sample-cpio" | "sample-deb">("sample-tar", "sample-cpio", "sample-deb"), (id) => {
+    const sample = getSampleAssets().find((s) => s.id === id)!;
+    const chk = callWasm<{
+      results: { fixed: boolean; violations: { code: string }[] }[];
+    }>("export2_check", {
+      items: [{ name: sample.name, bytesBase64: sample.bytesBase64 }],
+      policy: { forbid_archive_executables: true },
+      fix: true,
+    });
+    expect(chk.results[0].fixed).toBe(true);
+    expect(chk.results[0].violations.length).toBe(0);
+
+    const ops: Operation[] = [
+      { op: "archive-rename", from: "app/", to: "dist/" },
+      { op: "archive-chmod", pattern: "*.sh", mode: 0o755 },
+    ];
+    const cli = buildCliCommand(sample.name, ops, "tar.gz");
+    expect(cli).toContain("--rename");
+    expect(cli).toContain("--chmod 755");
+    expect(cli).toContain("--chmod-pattern");
+    const yaml = buildYamlRecipe("Polish Archive", "tar", ops, "tar.gz");
+    expect(yaml).toContain("op: archive-rename");
+    expect(yaml).toContain("op: archive-chmod");
+  }),
+);

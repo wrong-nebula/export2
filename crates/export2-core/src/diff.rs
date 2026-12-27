@@ -14,6 +14,21 @@ use crate::inspect::AssetInspection;
 use crate::pipeline::{inspect_bytes, process_bytes};
 use crate::recipe::ResizeMode;
 
+/// Entry-level SHA-256 structural diff between two archive or package containers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveDiff {
+    /// File paths added in `after`.
+    pub added_entries: Vec<String>,
+    /// File paths removed from `before`.
+    pub removed_entries: Vec<String>,
+    /// File paths present in both archives whose SHA-256 payload changed.
+    pub modified_entries: Vec<String>,
+    /// Number of entries with identical SHA-256 content in both archives.
+    pub unchanged_count: usize,
+    /// Whether the deterministic Merkle `root_sha256` matches across both containers.
+    pub root_hash_matches: bool,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -45,6 +60,9 @@ pub struct AssetDiff {
     pub rmse: f64,
     /// Maximum single-channel absolute difference (`0..=255`).
     pub max_channel_delta: u8,
+    /// Entry-level SHA-256 structural diff when comparing two archives or software packages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_diff: Option<ArchiveDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -120,6 +138,12 @@ pub fn diff_bytes(
         _ => None,
     };
 
+    let archive_diff = if before.format.is_archive() && after.format.is_archive() {
+        crate::engines::archive::diff_archives(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -141,6 +165,7 @@ pub fn diff_bytes(
             changed_pixel_pct,
             rmse,
             max_channel_delta,
+            archive_diff,
         },
         heatmap_png,
     })
@@ -172,6 +197,11 @@ fn collect_structure_names(info: &AssetInspection) -> BTreeSet<String> {
     if let Some(scene) = &info.scene3d {
         for n in &scene.nodes {
             set.insert(n.clone());
+        }
+    }
+    if let Some(arch) = &info.archive {
+        for e in &arch.entries {
+            set.insert(e.path.clone());
         }
     }
     set

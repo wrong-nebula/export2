@@ -471,6 +471,13 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("max_archive_entries")
             .and_then(Value::as_u64)
             .and_then(|n| usize::try_from(n).ok()),
+        forbid_archive_executables: args
+            .get("forbid_archive_executables")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_archive_expansion_ratio: args
+            .get("max_archive_expansion_ratio")
+            .and_then(Value::as_f64),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -1627,6 +1634,34 @@ fn tool_archive_convert(args: &Value) -> Result<Value, String> {
             include_sha256: true,
         });
     }
+    if let Some(from) = args.get("rename_from").and_then(Value::as_str)
+        && !from.is_empty()
+    {
+        let to = args
+            .get("rename_to")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        ops.push(Operation::ArchiveRename {
+            from: from.to_owned(),
+            to,
+        });
+    }
+    if let Some(mode_val) = args.get("chmod") {
+        let mode = if let Some(s) = mode_val.as_str() {
+            let trimmed = s.trim().trim_start_matches("0o").trim_start_matches("0O");
+            u32::from_str_radix(trimmed, 8).map_err(|_| format!("invalid octal chmod `{s}`"))?
+        } else if let Some(n) = mode_val.as_u64() {
+            u32::try_from(n).unwrap_or(0o644)
+        } else {
+            0o644
+        };
+        let pattern = args
+            .get("chmod_pattern")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        ops.push(Operation::ArchiveChmod { pattern, mode });
+    }
     if let Some(level) = args
         .get("level")
         .and_then(Value::as_u64)
@@ -1695,7 +1730,7 @@ fn tool_archive_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 181 formats and 135 operations in one JSON object")]
+#[expect(clippy::too_many_lines, reason = "lists all 181 formats and 137 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -1831,6 +1866,8 @@ fn tool_list_formats() -> Value {
             "archive-recompress",
             "archive-flatten",
             "archive-manifest",
+            "archive-rename",
+            "archive-chmod",
             "optimize",
             "exec",
     ];
@@ -2408,7 +2445,11 @@ fn tool_definitions() -> Value {
                     "level": { "type": "integer", "description": "Compression level (0 = store, 1..=9 = DEFLATE/Gzip)." },
                     "flatten": { "type": "boolean", "description": "Flatten nested directories into top level." },
                     "flatten_sep": { "type": "string", "description": "Separator for flattened path segments." },
-                    "manifest": { "type": "boolean", "description": "Inject deterministic export2-manifest.json with SHA-256 checksums." }
+                    "manifest": { "type": "boolean", "description": "Inject deterministic export2-manifest.json with SHA-256 checksums." },
+                    "rename_from": { "type": "string", "description": "Path substring or prefix to rename." },
+                    "rename_to": { "type": "string", "description": "Replacement path string for rename_from." },
+                    "chmod": { "type": "string", "description": "Octal POSIX mode to apply (e.g. '755' or '644')." },
+                    "chmod_pattern": { "type": "string", "description": "Optional glob or substring filter for chmod." }
                 },
                 "required": ["input", "output"]
             }

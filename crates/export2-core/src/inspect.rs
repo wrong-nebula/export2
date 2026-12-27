@@ -645,6 +645,12 @@ pub struct ArchiveInfo {
     pub compressed_bytes: u64,
     /// Compression ratio (`compressed_bytes / uncompressed_bytes`, or `1.0` if empty).
     pub compression_ratio: f64,
+    /// Decompression expansion ratio (`uncompressed_bytes / compressed_bytes`, useful for zip-bomb detection).
+    #[serde(default)]
+    pub expansion_ratio: f64,
+    /// Number of file entries with POSIX execute permission bits (`mode & 0o111 != 0`).
+    #[serde(default)]
+    pub executable_count: usize,
     /// Count of files sharing byte-identical SHA-256 content with an earlier entry.
     pub duplicate_count: usize,
     /// Paths containing traversal (`..`), absolute roots, drive letters, backslashes, or symlinks.

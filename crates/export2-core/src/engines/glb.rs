@@ -511,6 +511,8 @@ fn apply_3d_op(
         | Operation::ArchiveRecompress { .. }
         | Operation::ArchiveFlatten { .. }
         | Operation::ArchiveManifest { .. }
+        | Operation::ArchiveRename { .. }
+        | Operation::ArchiveChmod { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

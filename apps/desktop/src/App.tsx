@@ -1188,6 +1188,20 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "archive-manifest", include_sha256: true }),
   },
   {
+    key: "archive-rename",
+    label: "Rename Archive Paths",
+    desc: "Rewrite matching path prefixes or substrings across all entries",
+    group: "Archives",
+    create: () => ({ op: "archive-rename", from: "src/", to: "dist/" }),
+  },
+  {
+    key: "archive-chmod",
+    label: "Set Archive Permissions",
+    desc: "Set octal POSIX permissions (0644/0755) on matching entries or all files",
+    group: "Archives",
+    create: () => ({ op: "archive-chmod", pattern: "*.sh", mode: 0o755 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -4614,6 +4628,14 @@ export function App() {
                             onClick={() => addOp({ op: "archive-recompress", level: 9 })}
                           >
                             + Max L9
+                          </Pill>
+                          <Pill
+                            title="Strip executable bits from all files (chmod 0644)"
+                            onClick={() =>
+                              addOp({ op: "archive-chmod", pattern: null, mode: 0o644 })
+                            }
+                          >
+                            + Chmod 644
                           </Pill>
                         </div>
                       </div>
@@ -9018,6 +9040,61 @@ function OperationEditor({
                 { value: "false", label: "No" },
               ]}
               onChange={(next) => onChange({ ...op, include_sha256: next === "true" })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-rename" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>From</span>
+            <Input
+              type="text"
+              placeholder="src/"
+              value={op.from}
+              onChange={(e) => onChange({ ...op, from: e.target.value })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>To</span>
+            <Input
+              type="text"
+              placeholder="dist/"
+              value={op.to}
+              onChange={(e) => onChange({ ...op, to: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "archive-chmod" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Glob Pattern (optional)</span>
+            <Input
+              type="text"
+              placeholder="*.sh"
+              value={op.pattern ?? ""}
+              onChange={(e) =>
+                onChange({ ...op, pattern: e.target.value.trim() || null })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>POSIX Mode</span>
+            <Select
+              ariaLabel="POSIX mode"
+              value={op.mode.toString(8).padStart(3, "0")}
+              options={[
+                { value: "644", label: "0644 (rw-r--r--)" },
+                { value: "755", label: "0755 (rwxr-xr-x)" },
+                { value: "600", label: "0600 (rw-------)" },
+                { value: "444", label: "0444 (r--r--r--)" },
+              ]}
+              onChange={(next) =>
+                onChange({ ...op, mode: parseInt(next, 8) || 0o644 })
+              }
             />
           </label>
         </div>

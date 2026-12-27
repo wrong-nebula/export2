@@ -836,6 +836,21 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
         };
         ops.push(Operation::ArchiveRecompress { level });
     }
+    if lower.contains("chmod 755") || lower.contains("make executable") {
+        ops.push(Operation::ArchiveChmod {
+            pattern: if lower.contains(".sh") || lower.contains("script") {
+                Some("*.sh".to_owned())
+            } else {
+                None
+            },
+            mode: 0o755,
+        });
+    } else if lower.contains("chmod 644") || lower.contains("strip executable") || lower.contains("remove executable") {
+        ops.push(Operation::ArchiveChmod {
+            pattern: None,
+            mode: 0o644,
+        });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),

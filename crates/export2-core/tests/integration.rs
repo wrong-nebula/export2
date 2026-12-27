@@ -3866,10 +3866,56 @@ fn wave16_archives_packages_roundtrip_ops_audit_merge_and_explode() {
     assert!(chk.fixed);
     assert_eq!(chk.violations.len(), 0);
 
-    let nl = compile_natural_language_recipe("strip junk normalize archive dedupe archive inject manifest to tar.gz");
+    let nl = compile_natural_language_recipe("strip junk normalize archive dedupe archive inject manifest chmod 644 to tar.gz");
     assert_eq!(nl.recipe.rules[0].export.format, Some(Format::TarGz));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::ArchiveFilter { strip_junk: true, .. })));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::ArchiveNormalize { .. })));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::ArchiveDedupe { by_content: true })));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::ArchiveManifest { include_sha256: true })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::ArchiveChmod { mode: 0o644, .. })));
+
+    // 6. Wave 16 Polish: ArchiveRename, ArchiveChmod, CycloneDX-1.5-lite SBOM, security bar, archive diff, and executable policy auto-fix
+    let renamed_exec = process_bytes(
+        &clean_zip.bytes,
+        None,
+        &[
+            Operation::ArchiveRename {
+                from: "release/".to_owned(),
+                to: "v2/".to_owned(),
+            },
+            Operation::ArchiveChmod {
+                pattern: Some("*.md".to_owned()),
+                mode: 0o755,
+            },
+            Operation::ArchiveManifest {
+                include_sha256: true,
+            },
+        ],
+        Some(Format::Tar),
+        None,
+    )
+    .expect("rename + chmod + manifest -> tar");
+    let re_arch = renamed_exec.after.archive.as_ref().expect("renamed arch");
+    assert_eq!(re_arch.executable_count, 1);
+    assert!(re_arch.entries.iter().any(|e| e.path == "v2/README.md" && e.mode == "0755"));
+    assert!(String::from_utf8_lossy(&renamed_exec.bytes).contains("CycloneDX-1.5-lite"));
+
+    let sec_svg = process_bytes(&renamed_exec.bytes, None, &[], Some(Format::Svg), None).expect("svg security bar");
+    assert!(String::from_utf8_lossy(&sec_svg.bytes).contains("id=\"archive-security-bar\""));
+
+    // Cross-format archive structural diff (ZIP vs modified TAR)
+    let diff_res = export2_core::diff_bytes(&clean_zip.bytes, None, &renamed_exec.bytes, None).expect("diff archives");
+    let ad = diff_res.diff.archive_diff.as_ref().expect("archive_diff present");
+    assert!(!ad.root_hash_matches);
+    assert!(ad.added_entries.contains(&"v2/README.md".to_owned()));
+    assert!(ad.removed_entries.contains(&"release/README.md".to_owned()));
+
+    // Policy audit + auto-fix for archive-executables
+    let exec_pol = AssetPolicy {
+        forbid_archive_executables: true,
+        ..Default::default()
+    };
+    let exec_chk = check_bytes("v2.tar", &renamed_exec.bytes, &exec_pol, true).expect("check + fix exec");
+    assert!(exec_chk.fixed);
+    assert_eq!(exec_chk.violations.len(), 0);
 }

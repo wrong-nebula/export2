@@ -692,6 +692,16 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: "archive-add-prefix requires a non-empty prefix".to_owned(),
                 });
             }
+            Operation::ArchiveRename { from, .. } if from.is_empty() => {
+                return Err(Error::InvalidRecipe {
+                    detail: "archive-rename requires a non-empty `from` pattern".to_owned(),
+                });
+            }
+            Operation::ArchiveChmod { mode, .. } if *mode > 0o7777 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("archive-chmod requires mode <= 0o7777, got {mode:#o}"),
+                });
+            }
             _ => {}
         }
     }
@@ -2081,6 +2091,22 @@ pub enum Operation {
         #[serde(default = "default_true")]
         include_sha256: bool,
     },
+    /// Rewrite matching path substrings or prefixes across all archive entries.
+    ArchiveRename {
+        /// Substring or path prefix to match inside entry paths.
+        from: String,
+        /// Replacement string (empty string removes `from`).
+        to: String,
+    },
+    /// Set POSIX permission bits (`0o644`, `0o755`, etc.) on matching archive file entries.
+    ArchiveChmod {
+        /// Optional glob or substring filter (`None` applies to all regular files).
+        #[serde(default)]
+        pattern: Option<String>,
+        /// POSIX permission mode (e.g. `0o644` = `420`, `0o755` = `493`).
+        #[serde(default = "default_archive_chmod_mode")]
+        mode: u32,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2135,6 +2161,10 @@ const fn default_archive_strip_levels() -> u8 {
 
 const fn default_archive_comp_level() -> u8 {
     9
+}
+
+const fn default_archive_chmod_mode() -> u32 {
+    0o644
 }
 
 const fn default_music_swing_grid() -> u16 {
@@ -2549,6 +2579,8 @@ impl Operation {
             Self::ArchiveRecompress { .. } => "archive-recompress",
             Self::ArchiveFlatten { .. } => "archive-flatten",
             Self::ArchiveManifest { .. } => "archive-manifest",
+            Self::ArchiveRename { .. } => "archive-rename",
+            Self::ArchiveChmod { .. } => "archive-chmod",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

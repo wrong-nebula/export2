@@ -560,6 +560,15 @@ struct ArchiveArgs {
     /// Inject deterministic `export2-manifest.json` with per-file SHA-256 checksums.
     #[arg(long)]
     manifest: bool,
+    /// Rewrite entry path substrings (`FROM:TO`, e.g. `src/:lib/`).
+    #[arg(long)]
+    rename: Option<String>,
+    /// Set octal POSIX permissions on matching files (e.g. `755` or `644`).
+    #[arg(long)]
+    chmod: Option<String>,
+    /// Optional glob or substring filter for `--chmod` (e.g. `*.sh`).
+    #[arg(long)]
+    chmod_pattern: Option<String>,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -1471,6 +1480,8 @@ fn main() -> Result<()> {
                 forbid_unsafe_archive_paths: false,
                 forbid_archive_junk: false,
                 max_archive_entries: None,
+                forbid_archive_executables: false,
+                max_archive_expansion_ratio: None,
             },
             fix,
             json,
@@ -2255,6 +2266,24 @@ fn cmd_archive(args: &ArchiveArgs) -> Result<()> {
     if args.manifest {
         ops.push(Operation::ArchiveManifest {
             include_sha256: true,
+        });
+    }
+    if let Some(spec) = &args.rename {
+        let (from, to) = spec
+            .split_once(':')
+            .ok_or_else(|| anyhow!("--rename expects FROM:TO format, got `{spec}`"))?;
+        ops.push(Operation::ArchiveRename {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        });
+    }
+    if let Some(mode_str) = &args.chmod {
+        let trimmed = mode_str.trim().trim_start_matches("0o").trim_start_matches("0O");
+        let mode = u32::from_str_radix(trimmed, 8)
+            .with_context(|| format!("invalid octal mode `{mode_str}` for --chmod"))?;
+        ops.push(Operation::ArchiveChmod {
+            pattern: args.chmod_pattern.clone(),
+            mode,
         });
     }
     if let Some(level) = args.level {

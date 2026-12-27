@@ -462,6 +462,8 @@ export interface ArchiveInfo {
   uncompressed_bytes: number;
   compressed_bytes: number;
   compression_ratio: number;
+  expansion_ratio?: number;
+  executable_count?: number;
   duplicate_count: number;
   unsafe_paths: string[];
   junk_files: string[];
@@ -764,6 +766,8 @@ export type Operation =
   | { op: "archive-recompress"; level: number }
   | { op: "archive-flatten"; separator?: string | null }
   | { op: "archive-manifest"; include_sha256: boolean }
+  | { op: "archive-rename"; from: string; to: string }
+  | { op: "archive-chmod"; pattern?: string | null; mode: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -850,6 +854,13 @@ export interface AssetDiff {
   added_colors: string[];
   removed_colors: string[];
   triangle_delta: number | null;
+  archive_diff?: {
+    added_entries: string[];
+    removed_entries: string[];
+    modified_entries: string[];
+    unchanged_count: number;
+    root_hash_matches: boolean;
+  } | null;
 }
 
 export interface DiffResponse {

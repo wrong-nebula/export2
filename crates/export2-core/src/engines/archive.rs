@@ -213,6 +213,14 @@ pub(crate) fn process(
                 apply_manifest(&mut doc, *include_sha256);
                 applied.push(format!("archive-manifest (sha256={include_sha256})"));
             }
+            Operation::ArchiveRename { from, to } => {
+                let renamed = apply_rename(&mut doc, from, to);
+                applied.push(format!("archive-rename ({from} -> {to}, {renamed} entries)"));
+            }
+            Operation::ArchiveChmod { pattern, mode } => {
+                let updated = apply_chmod(&mut doc, pattern.as_deref(), *mode);
+                applied.push(format!("archive-chmod ({mode:04o}, {updated} entries)"));
+            }
             _ => {}
         }
     }
@@ -2158,14 +2166,115 @@ fn apply_flatten(doc: &mut ArchiveDoc, separator: Option<&str>) {
     doc.entries = flat;
 }
 
+fn apply_rename(doc: &mut ArchiveDoc, from: &str, to: &str) -> usize {
+    if from.is_empty() {
+        return 0;
+    }
+    let mut changed = 0usize;
+    for e in &mut doc.entries {
+        if e.path.contains(from) {
+            let next = e.path.replace(from, to);
+            let clean = next.trim_start_matches('/');
+            if !clean.is_empty() {
+                clean.clone_into(&mut e.path);
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
+fn apply_chmod(doc: &mut ArchiveDoc, pattern: Option<&str>, mode: u32) -> usize {
+    let clamped = mode & 0o7777;
+    let mut changed = 0usize;
+    for e in &mut doc.entries {
+        if e.is_dir || e.is_symlink {
+            continue;
+        }
+        let matches = match pattern {
+            Some(pat) if !pat.trim().is_empty() => pattern_matches_path(pat, &e.path),
+            _ => true,
+        };
+        if matches {
+            e.mode = clamped;
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// Computes an entry-level SHA-256 structural diff between two archive or package containers.
+#[must_use]
+pub(crate) fn diff_archives(
+    before_fmt: Format,
+    before_bytes: &[u8],
+    after_fmt: Format,
+    after_bytes: &[u8],
+) -> Option<crate::diff::ArchiveDiff> {
+    let before_doc = parse_archive(before_fmt, before_bytes).ok()?;
+    let after_doc = parse_archive(after_fmt, after_bytes).ok()?;
+    let before_info = build_archive_info(before_fmt, &before_doc);
+    let after_info = build_archive_info(after_fmt, &after_doc);
+
+    let mut before_map: BTreeMap<String, String> = BTreeMap::new();
+    for e in &before_doc.entries {
+        if !e.is_dir {
+            let norm = sanitize_archive_path(&e.path);
+            if !norm.is_empty() {
+                before_map.insert(norm, sha256_hex(&e.data));
+            }
+        }
+    }
+    let mut after_map: BTreeMap<String, String> = BTreeMap::new();
+    for e in &after_doc.entries {
+        if !e.is_dir {
+            let norm = sanitize_archive_path(&e.path);
+            if !norm.is_empty() {
+                after_map.insert(norm, sha256_hex(&e.data));
+            }
+        }
+    }
+
+    let mut added_entries = Vec::new();
+    let mut removed_entries = Vec::new();
+    let mut modified_entries = Vec::new();
+    let mut unchanged_count = 0usize;
+
+    for (path, after_hash) in &after_map {
+        match before_map.get(path) {
+            None => added_entries.push(path.clone()),
+            Some(before_hash) if before_hash != after_hash => modified_entries.push(path.clone()),
+            Some(_) => unchanged_count += 1,
+        }
+    }
+    for path in before_map.keys() {
+        if !after_map.contains_key(path) {
+            removed_entries.push(path.clone());
+        }
+    }
+
+    Some(crate::diff::ArchiveDiff {
+        added_entries,
+        removed_entries,
+        modified_entries,
+        unchanged_count,
+        root_hash_matches: before_info.root_sha256 == after_info.root_sha256,
+    })
+}
+
 fn apply_manifest(doc: &mut ArchiveDoc, include_sha256: bool) {
     doc.entries
         .retain(|e| e.path.trim_start_matches("./") != "export2-manifest.json");
     let mut files = Vec::new();
+    let mut merkle_lines = Vec::new();
     for e in &doc.entries {
         if e.is_dir {
             continue;
         }
+        let h = sha256_hex(&e.data);
+        let norm = sanitize_archive_path(&e.path);
+        merkle_lines.push(format!("{norm}:{}:{h}", e.data.len()));
+
         let mut obj = serde_json::Map::new();
         obj.insert("path".to_owned(), serde_json::Value::String(e.path.clone()));
         obj.insert(
@@ -2177,15 +2286,18 @@ fn apply_manifest(doc: &mut ArchiveDoc, include_sha256: bool) {
             serde_json::Value::String(format!("{:04o}", e.mode)),
         );
         if include_sha256 {
-            obj.insert(
-                "sha256".to_owned(),
-                serde_json::Value::String(sha256_hex(&e.data)),
-            );
+            obj.insert("sha256".to_owned(), serde_json::Value::String(h));
         }
         files.push(serde_json::Value::Object(obj));
     }
+    merkle_lines.sort();
+    let root_sha256 = sha256_hex(merkle_lines.join("\n").as_bytes());
     let manifest = serde_json::json!({
         "generator": "Export2",
+        "sbom_format": "CycloneDX-1.5-lite",
+        "package_name": doc.package_name,
+        "package_version": doc.package_version,
+        "root_sha256": root_sha256,
         "file_count": files.len(),
         "files": files,
     });
@@ -2213,6 +2325,7 @@ pub(crate) fn build_archive_info(format: Format, doc: &ArchiveDoc) -> ArchiveInf
     let mut junk_files = Vec::new();
     let mut seen_hashes = BTreeSet::new();
     let mut duplicate_count = 0usize;
+    let mut executable_count = 0usize;
     let mut merkle_lines: Vec<String> = Vec::new();
     let mut previews = Vec::new();
 
@@ -2227,6 +2340,9 @@ pub(crate) fn build_archive_info(format: Format, doc: &ArchiveDoc) -> ArchiveInf
             dir_count += 1;
         } else {
             entry_count += 1;
+            if (e.mode & 0o111) != 0 {
+                executable_count += 1;
+            }
             uncompressed_bytes = uncompressed_bytes.saturating_add(e.data.len() as u64);
             let h = sha256_hex(&e.data);
             if !e.data.is_empty() && !seen_hashes.insert(h.clone()) {
@@ -2255,6 +2371,11 @@ pub(crate) fn build_archive_info(format: Format, doc: &ArchiveDoc) -> ArchiveInf
     } else {
         1.0
     };
+    let expansion_ratio = if doc.compressed_bytes > 0 {
+        ((uncompressed_bytes as f64 / doc.compressed_bytes as f64) * 100.0).round() / 100.0
+    } else {
+        1.0
+    };
 
     ArchiveInfo {
         container_format: format.extension().to_owned(),
@@ -2263,6 +2384,8 @@ pub(crate) fn build_archive_info(format: Format, doc: &ArchiveDoc) -> ArchiveInf
         uncompressed_bytes,
         compressed_bytes: doc.compressed_bytes,
         compression_ratio,
+        expansion_ratio,
+        executable_count,
         duplicate_count,
         unsafe_paths,
         junk_files,
@@ -2658,7 +2781,8 @@ pub(crate) fn render_archive_svg(doc: &ArchiveDoc, info: &ArchiveInfo) -> String
     }
     svg.push_str("</g>");
 
-    // Footer Merkle root SHA-256
+    // Footer security strip & Merkle root SHA-256
+    svg.push_str("<g id=\"archive-security-bar\">");
     let _ = writeln!(
         svg,
         "<text x=\"24\" y=\"536\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#64748b\">ROOT SHA-256: {}</text>",
@@ -2666,8 +2790,12 @@ pub(crate) fn render_archive_svg(doc: &ArchiveDoc, info: &ArchiveInfo) -> String
     );
     let _ = writeln!(
         svg,
-        "<text x=\"936\" y=\"536\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#475569\">Export2 Archive Inspector</text>"
+        "<text x=\"936\" y=\"536\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">EXPAND {:.2}x | EXEC {} | DUP {}</text>",
+        info.expansion_ratio,
+        info.executable_count,
+        info.duplicate_count
     );
+    svg.push_str("</g>");
 
     svg.push_str("</svg>\n");
     svg

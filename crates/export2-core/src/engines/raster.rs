@@ -1248,6 +1248,8 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::ArchiveRecompress { .. }
             | Operation::ArchiveFlatten { .. }
             | Operation::ArchiveManifest { .. }
+            | Operation::ArchiveRename { .. }
+            | Operation::ArchiveChmod { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

@@ -103,6 +103,12 @@ pub struct AssetPolicy {
     /// Maximum allowed entry count inside an archive or package.
     #[serde(default)]
     pub max_archive_entries: Option<usize>,
+    /// Flag archive/package files containing executable permission bits (`mode & 0o111 != 0`).
+    #[serde(default)]
+    pub forbid_archive_executables: bool,
+    /// Maximum allowed decompression expansion ratio (`uncompressed / compressed`, zip-bomb guard).
+    #[serde(default)]
+    pub max_archive_expansion_ratio: Option<f64>,
 }
 
 /// A single budget violation detected on an asset.
@@ -667,6 +673,32 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: false,
         });
     }
+    if policy.forbid_archive_executables
+        && let Some(arch) = &info.archive
+        && arch.executable_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "archive-executables".to_owned(),
+            message: format!(
+                "archive contains {} file(s) with executable permission bits",
+                arch.executable_count
+            ),
+            fixable: true,
+        });
+    }
+    if let Some(max_ratio) = policy.max_archive_expansion_ratio
+        && let Some(arch) = &info.archive
+        && arch.expansion_ratio > max_ratio
+    {
+        out.push(PolicyViolation {
+            code: "archive-expansion-ratio".to_owned(),
+            message: format!(
+                "archive expansion ratio ({:.2}x) exceeds safety limit ({max_ratio:.2}x)",
+                arch.expansion_ratio
+            ),
+            fixable: false,
+        });
+    }
     out
 }
 
@@ -774,6 +806,12 @@ fn build_fix_ops(
             sort_entries: true,
             zero_timestamps: true,
             sanitize_paths: true,
+        });
+    }
+    if has("archive-executables") {
+        ops.push(Operation::ArchiveChmod {
+            pattern: None,
+            mode: 0o644,
         });
     }
     if has("max-bytes") {
