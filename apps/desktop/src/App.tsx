@@ -1418,6 +1418,20 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "sec-normalize" }),
   },
   {
+    key: "sec-order-chain",
+    label: "Order X.509 Cert Chain",
+    desc: "Sort PEM certificate chain from leaf -> intermediate -> root by issuer/subject linkage",
+    group: "Security & PKI",
+    create: () => ({ op: "sec-order-chain" }),
+  },
+  {
+    key: "sec-filter-license",
+    label: "Filter SBOM Licenses",
+    desc: "Keep allowed SPDX licenses or exclude strong copyleft (GPL/AGPL/SSPL) packages",
+    group: "Security & PKI",
+    create: () => ({ op: "sec-filter-license", allow: [], deny: ["GPL", "AGPL", "SSPL"] }),
+  },
+  {
     key: "net-filter",
     label: "Filter Packets / DNS / Rules",
     desc: "Keep network records matching protocol, port, IP/host substring, or action",
@@ -1464,6 +1478,20 @@ const OP_CATALOG: OpCatalogItem[] = [
     desc: "Retain at most N packets, flows, DNS records, firewall rules, or routes",
     group: "Networking & Packets",
     create: () => ({ op: "net-limit", limit: 100 }),
+  },
+  {
+    key: "net-filter-bpf",
+    label: "BPF Packet Filter",
+    desc: "Filter packets and flows with BPF expressions (e.g. tcp and port 443 and not icmp)",
+    group: "Networking & Packets",
+    create: () => ({ op: "net-filter-bpf", expr: "tcp and port 443" }),
+  },
+  {
+    key: "net-extract-dns",
+    label: "Extract DNS Queries",
+    desc: "Extract dissected UDP/53 DNS queries or DNS zone records into normalized DNS entries",
+    group: "Networking & Packets",
+    create: () => ({ op: "net-extract-dns" }),
   },
   {
     key: "vision-cutout",
@@ -10250,6 +10278,56 @@ function OperationEditor({
               onChange={(e) =>
                 onChange({ ...op, limit: Math.max(1, Number(e.target.value) || 1) })
               }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "sec-filter-license" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Allow Licenses</span>
+            <Input
+              value={op.allow.join(", ")}
+              placeholder="MIT, Apache-2.0"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  allow: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Deny Licenses</span>
+            <Input
+              value={op.deny.join(", ")}
+              placeholder="GPL, AGPL, SSPL"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  deny: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "net-filter-bpf" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>BPF Expression</span>
+            <Input
+              value={op.expr}
+              placeholder="tcp and port 443 and not icmp"
+              onChange={(e) => onChange({ ...op, expr: e.target.value })}
             />
           </label>
         </div>

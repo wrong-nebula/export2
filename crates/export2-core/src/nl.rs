@@ -948,6 +948,15 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("normalize pem") || lower.contains("normalize sbom") || lower.contains("normalize jwks") {
         ops.push(Operation::SecNormalize);
     }
+    if lower.contains("order chain") || lower.contains("sort chain") || lower.contains("validate chain") {
+        ops.push(Operation::SecOrderChain);
+    }
+    if lower.contains("strip copyleft") || lower.contains("drop gpl") || lower.contains("filter license") {
+        ops.push(Operation::SecFilterLicense {
+            allow: Vec::new(),
+            deny: vec!["GPL".to_owned(), "AGPL".to_owned(), "SSPL".to_owned()],
+        });
+    }
     if lower.contains("strip payload") || lower.contains("header only pcap") || lower.contains("truncate packet") {
         ops.push(Operation::NetStripPayload);
     }
@@ -958,6 +967,17 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     }
     if lower.contains("dedupe flow") || lower.contains("aggregate flow") || lower.contains("dedupe dns") {
         ops.push(Operation::NetDedupe);
+    }
+    if lower.contains("extract dns") || lower.contains("dns queries") {
+        ops.push(Operation::NetExtractDns);
+    }
+    if let Some(idx) = lower.find("bpf ") {
+        let raw_expr = trimmed[idx + 4..].split(" export").next().unwrap_or("").trim();
+        if !raw_expr.is_empty() {
+            ops.push(Operation::NetFilterBpf {
+                expr: raw_expr.to_owned(),
+            });
+        }
     }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {

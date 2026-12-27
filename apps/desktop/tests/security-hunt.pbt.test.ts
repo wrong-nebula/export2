@@ -252,9 +252,9 @@ propTest(
   ),
 );
 
-// 8. CLI command builder and YAML recipe serializer emit valid `export2 sec` invocations for all 6 ops
+// 8. CLI command builder and YAML recipe serializer emit valid `export2 sec` invocations for all 8 ops
 propTest(
-  "buildCliCommand and buildYamlRecipe serialize all 6 sec-* operations cleanly",
+  "buildCliCommand and buildYamlRecipe serialize all 8 sec-* operations cleanly",
   { maxRuns: 10 },
   property(gen.constantFrom<Format>("pem", "der", "jwks", "sbom", "svg"), (targetFmt) => {
     const ops: Operation[] = [
@@ -264,6 +264,8 @@ propTest(
       { op: "sec-dedupe" },
       { op: "sec-sort", by: "expiry", descending: true },
       { op: "sec-normalize" },
+      { op: "sec-order-chain" },
+      { op: "sec-filter-license", allow: ["MIT"], deny: ["GPL", "AGPL"] },
     ];
     const cli = buildCliCommand("edge.pem", ops, targetFmt);
     expect(cli).toContain("export2 sec");
@@ -273,6 +275,9 @@ propTest(
     expect(cli).toContain("--dedupe");
     expect(cli).toContain("--sort");
     expect(cli).toContain("--normalize");
+    expect(cli).toContain("--order-chain");
+    expect(cli).toContain("--allow-license");
+    expect(cli).toContain("--deny-license");
 
     const yaml = buildYamlRecipe("edge.pem", "pem", ops, targetFmt);
     expect(yaml).toContain("op: sec-strip-private-keys");
@@ -281,5 +286,77 @@ propTest(
     expect(yaml).toContain("op: sec-dedupe");
     expect(yaml).toContain("op: sec-sort");
     expect(yaml).toContain("op: sec-normalize");
+    expect(yaml).toContain("op: sec-order-chain");
+    expect(yaml).toContain("op: sec-filter-license");
+  }),
+);
+
+// 9. Wave 19 Polish: SBOM license audit, copyleft policy auto-fix, and sec-filter-license
+propTest(
+  "sec-filter-license and forbid_copyleft remove GPL/AGPL components and emit license SVG summary",
+  { maxRuns: 8 },
+  property(gen.constantFrom("GPL-3.0-only", "AGPL-3.0-or-later", "SSPL-1.0"), (badLic) => {
+    const sbomJson = JSON.stringify({
+      bomFormat: "CycloneDX",
+      specVersion: "1.5",
+      components: [
+        { type: "library", name: "serde", version: "1.0.230", licenses: [{ license: { id: "MIT" } }] },
+        { type: "library", name: "copyleft-dep", version: "1.0.0", licenses: [{ license: { id: badLic } }] },
+      ],
+    });
+    const b64 = utf8ToB64(sbomJson);
+    const info = callWasm<{
+      inspection: { security?: { copyleft_findings?: string[]; license_counts?: [string, number][] } };
+    }>("export2_inspect", { bytesBase64: b64, fileName: "mixed.sbom" });
+    expect(info.inspection.security?.copyleft_findings?.length).toBeGreaterThanOrEqual(1);
+
+    const fixed = callWasm<{
+      results: { fixed: boolean; violations: { code: string }[] }[];
+    }>("export2_check", {
+      items: [{ name: "mixed.sbom", bytesBase64: b64 }],
+      policy: { forbid_copyleft: true },
+      fix: true,
+    });
+    expect(fixed.results[0].fixed).toBe(true);
+    expect(fixed.results[0].violations.length).toBe(0);
+
+    const svgOut = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: b64,
+      fileName: "mixed.sbom",
+      ops: [{ op: "sec-filter-license", allow: [], deny: ["GPL", "AGPL", "SSPL"] }],
+      targetFormat: "svg",
+    });
+    const svgTxt = Buffer.from(svgOut.outputBase64, "base64").toString("utf8");
+    expect(svgTxt).toContain("id=\"sec-license-summary\"");
+    expect(svgTxt).not.toContain("copyleft-dep");
+  }),
+);
+
+// 10. Wave 19 Polish: X.509 PEM chain ordering and chain timeline SVG
+propTest(
+  "sec-order-chain preserves certificate count and emits sec-chain-timeline SVG",
+  { maxRuns: 8 },
+  property(gen.constantFrom("pem", "svg"), (targetFmt) => {
+    const pem = getSampleAssets().find((s) => s.id === "sample-pem")!;
+    const out = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: pem.bytesBase64,
+      fileName: pem.name,
+      ops: [
+        { op: "sec-strip-private-keys" },
+        { op: "sec-filter-expired", now_epoch_secs: 1798329600 },
+        { op: "sec-order-chain" },
+      ],
+      targetFormat: targetFmt,
+    });
+    if (targetFmt === "svg") {
+      const svg = Buffer.from(out.outputBase64, "base64").toString("utf8");
+      expect(svg).toContain("id=\"sec-chain-timeline\"");
+    } else {
+      const info = callWasm<{ inspection: { security?: { chain_status?: string } } }>("export2_inspect", {
+        bytesBase64: out.outputBase64,
+        fileName: "ordered.pem",
+      });
+      expect(["valid", "self-signed"]).toContain(info.inspection.security?.chain_status);
+    }
   }),
 );

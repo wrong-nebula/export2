@@ -188,6 +188,12 @@ enum Command {
         /// Flag weak cryptographic algorithms (`alg=none`, `MD5`, `SHA1`, `<2048`-bit RSA).
         #[arg(long)]
         forbid_weak_alg: bool,
+        /// Flag SBOM components carrying strong copyleft licenses (`GPL`, `AGPL`, `SSPL`; auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_copyleft: bool,
+        /// Flag unordered or broken X.509 PEM certificate chains (auto-fixable via `--fix`).
+        #[arg(long)]
+        require_valid_chain: bool,
         /// Flag insecure cleartext ports (`21`, `23`, `80`) in captures, firewalls, or proxy configs.
         #[arg(long)]
         forbid_insecure_ports: bool,
@@ -643,6 +649,15 @@ struct SecArgs {
     /// Canonicalize PEM labels/wrapping, deduplicate, and sort.
     #[arg(long)]
     normalize: bool,
+    /// Order an X.509 PEM certificate chain leaf -> intermediate -> root.
+    #[arg(long)]
+    order_chain: bool,
+    /// Comma-separated allowed SPDX license substrings for SBOM filtering (e.g. `MIT,Apache-2.0`).
+    #[arg(long)]
+    allow_license: Option<String>,
+    /// Comma-separated denied SPDX license substrings for SBOM filtering (e.g. `GPL,AGPL`).
+    #[arg(long)]
+    deny_license: Option<String>,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -689,6 +704,12 @@ struct NetArgs {
     /// Cap retained record count.
     #[arg(long)]
     limit: Option<usize>,
+    /// Filter records using a BPF-style boolean expression (e.g. `tcp and port 443 and not icmp`).
+    #[arg(long)]
+    bpf: Option<String>,
+    /// Extract dissected `UDP/53` DNS queries or DNS zone records into normalized DNS entries.
+    #[arg(long)]
+    extract_dns: bool,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -1785,6 +1806,8 @@ fn main() -> Result<()> {
             forbid_private_keys,
             forbid_expired_certs,
             forbid_weak_alg,
+            forbid_copyleft,
+            require_valid_chain,
             forbid_insecure_ports,
             forbid_net_ips,
             fix,
@@ -1833,6 +1856,8 @@ fn main() -> Result<()> {
                 forbid_private_keys,
                 forbid_expired_certs,
                 forbid_weak_alg,
+                forbid_copyleft,
+                require_valid_chain,
                 forbid_insecure_ports,
                 forbid_net_ips,
                 max_net_records: None,
@@ -3039,6 +3064,25 @@ fn cmd_sec(args: &SecArgs) -> Result<()> {
     if args.normalize {
         ops.push(Operation::SecNormalize);
     }
+    if args.order_chain {
+        ops.push(Operation::SecOrderChain);
+    }
+    if args.allow_license.is_some() || args.deny_license.is_some() {
+        let parse_csv = |opt: &Option<String>| -> Vec<String> {
+            opt.as_deref()
+                .map(|s| {
+                    s.split(',')
+                        .map(|t| t.trim().to_owned())
+                        .filter(|t| !t.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        ops.push(Operation::SecFilterLicense {
+            allow: parse_csv(&args.allow_license),
+            deny: parse_csv(&args.deny_license),
+        });
+    }
     let target = args
         .format
         .or_else(|| infer_format_from_output_path(&args.output));
@@ -3145,6 +3189,12 @@ fn cmd_net(args: &NetArgs) -> Result<()> {
     }
     if let Some(limit) = args.limit {
         ops.push(Operation::NetLimit { limit });
+    }
+    if let Some(expr) = &args.bpf {
+        ops.push(Operation::NetFilterBpf { expr: expr.clone() });
+    }
+    if args.extract_dns {
+        ops.push(Operation::NetExtractDns);
     }
     let target = args
         .format
@@ -4752,17 +4802,30 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
         if !sec.algorithms.is_empty() {
             println!("  algorithms/licenses: {}", sec.algorithms.join(", "));
         }
+        if let Some(chain) = &sec.chain_status {
+            println!("  cert chain: {chain}");
+        }
+        if !sec.sans.is_empty() {
+            println!("  SANs: {}", sec.sans.join(", "));
+        }
+        if !sec.copyleft_findings.is_empty() {
+            println!("  copyleft warning: {}", sec.copyleft_findings.join(", "));
+        }
     }
     if let Some(net) = &info.network {
         println!(
-            "  network ({}): {} record(s) | {} bytes | endpoints: {} | IPs: {} | insecure: {}",
+            "  network ({}): {} record(s) | {} bytes | endpoints: {} | IPs: {} | SYN: {} | insecure: {}",
             net.net_kind,
             net.record_count,
             net.total_bytes,
             net.endpoints.len(),
             net.ip_findings,
+            net.tcp_syn_count,
             net.insecure_findings.len()
         );
+        if !net.dns_queries.is_empty() {
+            println!("  DNS queries: {}", net.dns_queries.join(", "));
+        }
     }
     Ok(())
 }

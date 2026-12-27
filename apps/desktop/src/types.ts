@@ -588,6 +588,10 @@ export interface SecurityInfo {
   expired_count: number;
   weak_findings: string[];
   algorithms: string[];
+  chain_status?: string | null;
+  sans?: string[];
+  license_counts?: [string, number][];
+  copyleft_findings?: string[];
   preview_items: SecurityItemPreview[];
 }
 
@@ -609,6 +613,9 @@ export interface NetworkInfo {
   protocols: [string, number][];
   ip_findings: number;
   insecure_findings: string[];
+  dns_queries?: string[];
+  top_talkers?: [string, number][];
+  tcp_syn_count?: number;
   preview_records: NetworkRecordPreview[];
 }
 
@@ -960,6 +967,8 @@ export type Operation =
   | { op: "sec-dedupe" }
   | { op: "sec-sort"; by: string; descending: boolean }
   | { op: "sec-normalize" }
+  | { op: "sec-order-chain" }
+  | { op: "sec-filter-license"; allow: string[]; deny: string[] }
   | {
       op: "net-filter";
       protocol?: string | null;
@@ -972,6 +981,8 @@ export type Operation =
   | { op: "net-sort"; by: string; descending: boolean }
   | { op: "net-strip-payload" }
   | { op: "net-limit"; limit: number }
+  | { op: "net-filter-bpf"; expr: string }
+  | { op: "net-extract-dns" }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1155,6 +1166,14 @@ export interface AssetPolicy {
   max_cad_entities?: number | null;
   max_cad_width_mm?: number | null;
   min_cad_feature_mm?: number | null;
+  forbid_private_keys?: boolean;
+  forbid_expired_certs?: boolean;
+  forbid_weak_alg?: boolean;
+  forbid_copyleft?: boolean;
+  require_valid_chain?: boolean;
+  forbid_insecure_ports?: boolean;
+  forbid_net_ips?: boolean;
+  max_net_records?: number | null;
 }
 
 export interface PolicyViolation {

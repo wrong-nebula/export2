@@ -2052,6 +2052,13 @@ export function buildCliCommand(
         case "sec-normalize":
           parts.push("--normalize");
           break;
+        case "sec-order-chain":
+          parts.push("--order-chain");
+          break;
+        case "sec-filter-license":
+          if (op.allow.length > 0) parts.push(`--allow-license ${shellQuote(op.allow.join(","))}`);
+          if (op.deny.length > 0) parts.push(`--deny-license ${shellQuote(op.deny.join(","))}`);
+          break;
       }
       continue;
     }
@@ -2078,6 +2085,12 @@ export function buildCliCommand(
           break;
         case "net-limit":
           parts.push(`--limit ${op.limit}`);
+          break;
+        case "net-filter-bpf":
+          parts.push(`--bpf ${shellQuote(op.expr)}`);
+          break;
+        case "net-extract-dns":
+          parts.push("--extract-dns");
           break;
       }
       continue;
@@ -2989,6 +3002,9 @@ export function buildYamlRecipe(
       } else if (op.op === "sec-sort") {
         lines.push(`        by: ${JSON.stringify(op.by)}`);
         lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "sec-filter-license") {
+        if (op.allow.length > 0) lines.push(`        allow: ${JSON.stringify(op.allow)}`);
+        if (op.deny.length > 0) lines.push(`        deny: ${JSON.stringify(op.deny)}`);
       } else if (op.op === "net-filter") {
         if (op.protocol) lines.push(`        protocol: ${JSON.stringify(op.protocol)}`);
         if (op.port != null) lines.push(`        port: ${op.port}`);
@@ -3001,6 +3017,8 @@ export function buildYamlRecipe(
         lines.push(`        descending: ${op.descending}`);
       } else if (op.op === "net-limit") {
         lines.push(`        limit: ${op.limit}`);
+      } else if (op.op === "net-filter-bpf") {
+        lines.push(`        expr: ${JSON.stringify(op.expr)}`);
       }
     }
   }

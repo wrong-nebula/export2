@@ -381,12 +381,16 @@ pub(crate) fn process(
             | Operation::SecDedupe
             | Operation::SecSort { .. }
             | Operation::SecNormalize
+            | Operation::SecOrderChain
+            | Operation::SecFilterLicense { .. }
             | Operation::NetFilter { .. }
             | Operation::NetAnonymizeIp { .. }
             | Operation::NetDedupe
             | Operation::NetSort { .. }
             | Operation::NetStripPayload
             | Operation::NetLimit { .. }
+            | Operation::NetFilterBpf { .. }
+            | Operation::NetExtractDns
             | Operation::Exec { .. } => {}
         }
     }

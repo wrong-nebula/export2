@@ -360,6 +360,14 @@ function summarizeOp(op: Operation): string {
       return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
     case "sec-normalize":
       return "normalize PEM/JWK/SBOM";
+    case "sec-order-chain":
+      return "order cert chain leaf -> root";
+    case "sec-filter-license":
+      return op.deny.length > 0
+        ? `deny ${op.deny.join(",")}`
+        : op.allow.length > 0
+          ? `allow ${op.allow.join(",")}`
+          : "filter SBOM licenses";
     case "net-filter":
       return op.protocol
         ? `proto ${op.protocol.toUpperCase()}`
@@ -376,6 +384,10 @@ function summarizeOp(op: Operation): string {
       return "strip L7 payload / secrets";
     case "net-limit":
       return `limit ${op.limit} records`;
+    case "net-filter-bpf":
+      return `bpf: ${op.expr}`;
+    case "net-extract-dns":
+      return "extract DNS queries";
     case "optimize":
       return "compact output";
   }

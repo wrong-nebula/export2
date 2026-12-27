@@ -145,6 +145,12 @@ pub struct AssetPolicy {
     /// Flag weak cryptographic algorithms (`alg=none`, `MD5`, `SHA1`, `<2048`-bit RSA).
     #[serde(default)]
     pub forbid_weak_alg: bool,
+    /// Flag SBOM components carrying strong copyleft licenses (`GPL`, `AGPL`, `SSPL`, `EUPL`, `CPAL`).
+    #[serde(default)]
+    pub forbid_copyleft: bool,
+    /// Flag X.509 PEM certificate bundles whose issuer->subject chain linkage is broken or unordered.
+    #[serde(default)]
+    pub require_valid_chain: bool,
     /// Flag insecure cleartext ports (`21`, `23`, `80`) in packet captures, firewalls, or proxy configs.
     #[serde(default)]
     pub forbid_insecure_ports: bool,
@@ -900,6 +906,30 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: false,
         });
     }
+    if policy.forbid_copyleft
+        && let Some(sec) = &info.security
+        && !sec.copyleft_findings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "sec-copyleft".to_owned(),
+            message: format!(
+                "SBOM contains {} copyleft component(s): {}",
+                sec.copyleft_findings.len(),
+                sec.copyleft_findings.first().map_or("", String::as_str)
+            ),
+            fixable: true,
+        });
+    }
+    if policy.require_valid_chain
+        && let Some(sec) = &info.security
+        && sec.chain_status.as_deref() == Some("broken")
+    {
+        out.push(PolicyViolation {
+            code: "sec-broken-chain".to_owned(),
+            message: "X.509 certificate chain is unordered or broken".to_owned(),
+            fixable: true,
+        });
+    }
     if policy.forbid_insecure_ports
         && let Some(net) = &info.network
         && !net.insecure_findings.is_empty()
@@ -1091,6 +1121,15 @@ fn build_fix_ops(
         ops.push(Operation::SecFilterExpired {
             now_epoch_secs: None,
         });
+    }
+    if has("sec-copyleft") {
+        ops.push(Operation::SecFilterLicense {
+            allow: Vec::new(),
+            deny: vec!["GPL".to_owned(), "AGPL".to_owned(), "SSPL".to_owned()],
+        });
+    }
+    if has("sec-broken-chain") {
+        ops.push(Operation::SecOrderChain);
     }
     if has("net-unmasked-ips") {
         ops.push(Operation::NetAnonymizeIp {

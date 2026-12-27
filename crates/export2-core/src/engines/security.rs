@@ -11,11 +11,13 @@
 //! - **PGP** (`.asc`, `.pgp`): `OpenPGP` ASCII Armor key blocks and signed messages
 //! - **SBOM** (`.cdx`, `.sbom`, `.spdx`): `CycloneDX` and SPDX Software Bill of Materials JSON
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
+use base64::engine::general_purpose::{
+    STANDARD as B64_STD, STANDARD_NO_PAD as B64_STD_NO_PAD, URL_SAFE_NO_PAD as B64_URL,
+};
 
 use crate::bundle::{BundleEntry, sha256_hex};
 use crate::diff::SecurityDiff;
@@ -143,6 +145,18 @@ pub(crate) fn process(
             Operation::SecNormalize => {
                 apply_normalize(&mut doc);
                 applied.push("sec-normalize (canonicalized PEM/JWK/SBOM layout)".to_owned());
+            }
+            Operation::SecOrderChain => {
+                let reordered = apply_order_chain(&mut doc);
+                applied.push(format!("sec-order-chain ({reordered} certs ordered leaf -> root)"));
+            }
+            Operation::SecFilterLicense { allow, deny } => {
+                let before = doc.items.len();
+                apply_filter_license(&mut doc, allow, deny);
+                applied.push(format!(
+                    "sec-filter-license ({before} -> {} items)",
+                    doc.items.len()
+                ));
             }
             _ => {}
         }
@@ -640,7 +654,10 @@ fn parse_ssh_keys(text: &str) -> Result<SecurityDoc> {
         let Some(blob_b64) = parts.next() else {
             continue;
         };
-        let Ok(blob) = B64_STD.decode(blob_b64.as_bytes()) else {
+        let Ok(blob) = B64_STD
+            .decode(blob_b64.as_bytes())
+            .or_else(|_| B64_STD_NO_PAD.decode(blob_b64.trim_end_matches('=').as_bytes()))
+        else {
             continue;
         };
         let comment = parts.collect::<Vec<_>>().join(" ");
@@ -988,6 +1005,141 @@ fn apply_normalize(doc: &mut SecurityDoc) {
     }
 }
 
+fn apply_order_chain(doc: &mut SecurityDoc) -> usize {
+    let mut certs = Vec::new();
+    let mut others = Vec::new();
+    for item in doc.items.drain(..) {
+        if item.item_kind == "certificate" {
+            certs.push(item);
+        } else {
+            others.push(item);
+        }
+    }
+    let cert_count = certs.len();
+    if cert_count <= 1 {
+        doc.items = certs;
+        doc.items.extend(others);
+        return cert_count;
+    }
+
+    // Collect issuers referenced by other certs to identify the leaf certificate
+    let issuers: BTreeSet<String> = certs
+        .iter()
+        .filter_map(|c| c.issuer.as_deref())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let leaf_idx = certs
+        .iter()
+        .position(|c| !issuers.contains(&c.name.to_ascii_lowercase()))
+        .unwrap_or(0);
+
+    let mut ordered = Vec::with_capacity(cert_count);
+    let mut used = vec![false; cert_count];
+    ordered.push(certs[leaf_idx].clone());
+    used[leaf_idx] = true;
+
+    while ordered.len() < cert_count {
+        let Some(cur_issuer) = ordered
+            .last()
+            .and_then(|c| c.issuer.as_deref())
+            .map(str::to_ascii_lowercase)
+        else {
+            break;
+        };
+        if let Some(next_idx) = certs.iter().enumerate().position(|(idx, c)| {
+            !used[idx] && c.name.to_ascii_lowercase() == cur_issuer
+        }) {
+            ordered.push(certs[next_idx].clone());
+            used[next_idx] = true;
+        } else {
+            break;
+        }
+    }
+    for (idx, c) in certs.into_iter().enumerate() {
+        if !used[idx] {
+            ordered.push(c);
+        }
+    }
+    doc.items = ordered;
+    doc.items.extend(others);
+    cert_count
+}
+
+fn is_copyleft_license(license: &str) -> bool {
+    let up = license.to_ascii_uppercase();
+    if up.contains("LGPL") {
+        return false;
+    }
+    up.contains("AGPL")
+        || up.contains("GPL")
+        || up.contains("SSPL")
+        || up.contains("EUPL")
+        || up.contains("CPAL")
+}
+
+fn apply_filter_license(doc: &mut SecurityDoc, allow: &[String], deny: &[String]) {
+    if allow.is_empty() && deny.is_empty() {
+        return;
+    }
+    let allow_low: Vec<String> = allow.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
+    let deny_low: Vec<String> = deny.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
+    let filtered: Vec<SecurityItem> = doc
+        .items
+        .iter()
+        .filter(|item| {
+            let lic = item
+                .license
+                .as_deref()
+                .or(item.algorithm.as_deref())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !deny_low.is_empty() && deny_low.iter().any(|d| lic.contains(d)) {
+                return false;
+            }
+            if !allow_low.is_empty() && !allow_low.iter().any(|a| lic.contains(a)) {
+                return false;
+            }
+            true
+        })
+        .cloned()
+        .collect();
+    if !filtered.is_empty() {
+        doc.items = filtered;
+    }
+}
+
+fn evaluate_cert_chain_status(items: &[SecurityItem]) -> Option<String> {
+    let certs: Vec<&SecurityItem> = items
+        .iter()
+        .filter(|i| i.item_kind == "certificate")
+        .collect();
+    if certs.is_empty() {
+        return None;
+    }
+    if certs.len() == 1 {
+        let c = certs[0];
+        let self_signed = c
+            .issuer
+            .as_deref()
+            .is_some_and(|iss| iss.eq_ignore_ascii_case(&c.name));
+        return Some(if self_signed { "self-signed" } else { "valid" }.to_owned());
+    }
+    let mut linked = true;
+    for pair in certs.windows(2) {
+        let child = pair[0];
+        let parent = pair[1];
+        if !child
+            .issuer
+            .as_deref()
+            .is_some_and(|iss| iss.eq_ignore_ascii_case(&parent.name))
+        {
+            linked = false;
+            break;
+        }
+    }
+    Some(if linked { "valid" } else { "broken" }.to_owned())
+}
+
 // ---------------------------------------------------------------------------
 // Inspection & Audit Builder
 // ---------------------------------------------------------------------------
@@ -997,6 +1149,9 @@ pub(crate) fn build_security_info(doc: &SecurityDoc, now_epoch_secs: i64) -> Sec
     let mut expired_count = 0usize;
     let mut weak_findings = Vec::new();
     let mut algorithms = BTreeSet::new();
+    let mut sans_set = BTreeSet::new();
+    let mut license_map: BTreeMap<String, usize> = BTreeMap::new();
+    let mut copyleft_findings = Vec::new();
     let mut preview_items = Vec::new();
 
     for item in &doc.items {
@@ -1026,6 +1181,22 @@ pub(crate) fn build_security_info(doc: &SecurityDoc, now_epoch_secs: i64) -> Sec
         {
             weak_findings.push(format!("{}: weak RSA key length ({bits}-bit)", item.name));
         }
+        for (k, v) in &item.attrs {
+            if k == "SAN" && !v.is_empty() {
+                sans_set.insert(v.clone());
+            }
+        }
+        if item.item_kind == "component" {
+            let lic = item
+                .license
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("UNKNOWN");
+            *license_map.entry(lic.to_owned()).or_insert(0) += 1;
+            if is_copyleft_license(lic) {
+                copyleft_findings.push(format!("{} ({lic})", item.name));
+            }
+        }
         if preview_items.len() < 24 {
             preview_items.push(SecurityItemPreview {
                 name: truncate_str(&item.name, 48),
@@ -1039,6 +1210,9 @@ pub(crate) fn build_security_info(doc: &SecurityDoc, now_epoch_secs: i64) -> Sec
         }
     }
 
+    let mut license_counts: Vec<(String, usize)> = license_map.into_iter().collect();
+    license_counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
     SecurityInfo {
         sec_kind: doc.sec_kind.clone(),
         item_count: doc.items.len(),
@@ -1046,6 +1220,10 @@ pub(crate) fn build_security_info(doc: &SecurityDoc, now_epoch_secs: i64) -> Sec
         expired_count,
         weak_findings,
         algorithms: algorithms.into_iter().take(16).collect(),
+        chain_status: evaluate_cert_chain_status(&doc.items),
+        sans: sans_set.into_iter().take(16).collect(),
+        license_counts,
+        copyleft_findings,
         preview_items,
     }
 }
@@ -1489,11 +1667,14 @@ pub(crate) fn render_security_svg(doc: &SecurityDoc, info: &SecurityInfo) -> Str
             "#34d399"
         };
         let status_lbl = if item.is_private {
-            "PRIVATE"
+            "PRIVATE".to_owned()
         } else if expired {
-            "EXPIRED"
+            "EXPIRED".to_owned()
+        } else if let Some(exp) = item.expires_epoch {
+            let days = ((exp - DEFAULT_NOW_EPOCH_SECS) / 86_400).max(0);
+            format!("{days}d LEFT")
         } else {
-            "OK"
+            "OK".to_owned()
         };
         let alg = item.algorithm.as_deref().unwrap_or("-");
         let fp = truncate_str(&item.fingerprint, 18);
@@ -1503,8 +1684,8 @@ pub(crate) fn render_security_svg(doc: &SecurityDoc, info: &SecurityInfo) -> Str
 <rect x=\"40\" y=\"{y:.1}\" width=\"5\" height=\"30\" rx=\"2\" fill=\"{accent}\"/>\
 <text x=\"56\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"11.5\" font-weight=\"600\" fill=\"#f8fafc\">{}</text>\
 <text x=\"450\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">{} | {}</text>\
-<text x=\"780\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"10\" fill=\"#64748b\">{}</text>\
-<text x=\"908\" y=\"{:.1}\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" font-weight=\"700\" fill=\"{accent}\">{status_lbl}</text>",
+<text x=\"760\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"10\" fill=\"#64748b\">{}</text>\
+<text x=\"908\" y=\"{:.1}\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" font-weight=\"700\" fill=\"{accent}\">{}</text>",
             y + 19.0,
             xml_escape(&truncate_str(&item.name, 42)),
             y + 19.0,
@@ -1513,6 +1694,33 @@ pub(crate) fn render_security_svg(doc: &SecurityDoc, info: &SecurityInfo) -> Str
             y + 19.0,
             xml_escape(&fp),
             y + 19.0,
+            xml_escape(&status_lbl),
+        );
+    }
+    if let Some(chain_st) = &info.chain_status {
+        let san_txt = if info.sans.is_empty() {
+            String::new()
+        } else {
+            format!(" | SANs: {}", truncate_str(&info.sans.join(", "), 48))
+        };
+        let _ = writeln!(
+            svg,
+            "<g id=\"sec-chain-timeline\"><text x=\"40\" y=\"496\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#38bdf8\">CHAIN: {}{}</text></g>",
+            xml_escape(&chain_st.to_uppercase()),
+            xml_escape(&san_txt)
+        );
+    } else if !info.license_counts.is_empty() {
+        let lic_summary: Vec<String> = info
+            .license_counts
+            .iter()
+            .take(5)
+            .map(|(l, c)| format!("{l}:{c}"))
+            .collect();
+        let _ = writeln!(
+            svg,
+            "<g id=\"sec-license-summary\"><text x=\"40\" y=\"496\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#38bdf8\">LICENSES: {} | COPYLEFT: {}</text></g>",
+            xml_escape(&lic_summary.join("  ")),
+            info.copyleft_findings.len()
         );
     }
     svg.push_str("</g>");
@@ -1581,6 +1789,8 @@ fn parse_x509_summary(der: &[u8]) -> X509Summary {
     let mut cn_strings: Vec<String> = Vec::new();
     let mut time_epochs: Vec<i64> = Vec::new();
     let mut oids: Vec<String> = Vec::new();
+    let mut sans: Vec<String> = Vec::new();
+    let mut rsa_mod_bits: Option<u32> = None;
     let mut largest_bitstring = 0usize;
     walk_der_tree(
         der,
@@ -1590,6 +1800,8 @@ fn parse_x509_summary(der: &[u8]) -> X509Summary {
         &mut cn_strings,
         &mut time_epochs,
         &mut oids,
+        &mut sans,
+        &mut rsa_mod_bits,
         &mut largest_bitstring,
     );
     if cn_strings.len() >= 2 {
@@ -1604,13 +1816,24 @@ fn parse_x509_summary(der: &[u8]) -> X509Summary {
     } else if let Some(&t) = time_epochs.first() {
         out.not_after = Some(t);
     }
+    let mut curve_bits: Option<u32> = None;
     for oid in &oids {
-        if let Some(name) = map_known_oid(oid) {
+        if out.algorithm.is_none()
+            && let Some(name) = map_known_oid(oid)
+        {
             out.algorithm = Some(name.to_owned());
-            break;
+        }
+        match oid.as_str() {
+            "1.2.840.10045.3.1.7" | "1.3.101.112" => curve_bits = Some(256),
+            "1.3.132.0.34" => curve_bits = Some(384),
+            "1.3.132.0.35" => curve_bits = Some(521),
+            _ => {}
         }
     }
-    if largest_bitstring >= 64 {
+    out.sans = sans;
+    if let Some(bits) = rsa_mod_bits.or(curve_bits) {
+        out.key_bits = Some(bits);
+    } else if largest_bitstring >= 64 {
         let bits = ((largest_bitstring.saturating_sub(14)) as u32).saturating_mul(8);
         out.key_bits = Some(bits);
     }
@@ -1626,12 +1849,15 @@ fn walk_der_tree(
     cns: &mut Vec<String>,
     times: &mut Vec<i64>,
     oids: &mut Vec<String>,
+    sans: &mut Vec<String>,
+    rsa_mod_bits: &mut Option<u32>,
     largest_bitstring: &mut usize,
 ) {
     if depth > 12 {
         return;
     }
     let mut saw_cn_oid = false;
+    let mut saw_san_oid = false;
     while pos < limit {
         let Some((tag, val_start, end)) = read_der_tlv(data, pos) else {
             break;
@@ -1645,10 +1871,18 @@ fn walk_der_tree(
                 if let Some(oid) = decode_der_oid(val) {
                     if oid == "2.5.4.3" {
                         saw_cn_oid = true;
+                    } else if oid == "2.5.29.17" {
+                        saw_san_oid = true;
                     }
                     if oids.len() < 32 {
                         oids.push(oid);
                     }
+                }
+            }
+            0x04 => {
+                if saw_san_oid {
+                    parse_san_extension(val, sans);
+                    saw_san_oid = false;
                 }
             }
             0x0c | 0x13 | 0x16 => {
@@ -1673,11 +1907,68 @@ fn walk_der_tree(
                 if val.len() > *largest_bitstring {
                     *largest_bitstring = val.len();
                 }
+                // Check for RSA SubjectPublicKeyInfo: 0x00 unused-bits + SEQUENCE { INTEGER modulus, INTEGER exp }
+                if rsa_mod_bits.is_none()
+                    && val.len() >= 10
+                    && val[0] == 0x00
+                {
+                    let inner = &val[1..];
+                    if let Some((0x30, seq_s, seq_e)) = read_der_tlv(inner, 0)
+                        && let Some((0x02, mod_s, mod_e)) = read_der_tlv(&inner[seq_s..seq_e], 0)
+                    {
+                        let modulus = &inner[seq_s + mod_s..seq_s + mod_e];
+                        let trimmed = modulus.strip_prefix(&[0x00]).unwrap_or(modulus);
+                        if trimmed.len() >= 32 {
+                            *rsa_mod_bits = Some((trimmed.len() as u32).saturating_mul(8));
+                        }
+                    }
+                }
             }
             t if (t & 0x20) != 0 => {
-                walk_der_tree(data, val_start, end, depth + 1, cns, times, oids, largest_bitstring);
+                walk_der_tree(
+                    data,
+                    val_start,
+                    end,
+                    depth + 1,
+                    cns,
+                    times,
+                    oids,
+                    sans,
+                    rsa_mod_bits,
+                    largest_bitstring,
+                );
             }
             _ => {}
+        }
+        pos = end;
+    }
+}
+
+fn parse_san_extension(ext_octets: &[u8], sans: &mut Vec<String>) {
+    let Some((0x30, mut pos, limit)) = read_der_tlv(ext_octets, 0) else {
+        return;
+    };
+    while pos < limit && sans.len() < 16 {
+        let Some((tag, val_s, end)) = read_der_tlv(ext_octets, pos) else {
+            break;
+        };
+        if end > limit {
+            break;
+        }
+        let val = &ext_octets[val_s..end];
+        if tag == 0x82
+            && let Ok(dns) = std::str::from_utf8(val)
+            && !dns.trim().is_empty()
+        {
+            sans.push(format!("DNS:{}", dns.trim()));
+        } else if tag == 0x87 && val.len() == 4 {
+            sans.push(format!("IP:{}.{}.{}.{}", val[0], val[1], val[2], val[3]));
+        } else if tag == 0x87 && val.len() == 16 {
+            let segs: Vec<String> = val
+                .chunks_exact(2)
+                .map(|c| format!("{:x}", u16::from_be_bytes([c[0], c[1]])))
+                .collect();
+            sans.push(format!("IP:{}", segs.join(":")));
         }
         pos = end;
     }

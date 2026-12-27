@@ -153,6 +153,21 @@ pub(crate) fn process(
                     doc.records.len()
                 ));
             }
+            Operation::NetFilterBpf { expr } => {
+                let before = doc.records.len();
+                apply_filter_bpf(&mut doc, expr);
+                applied.push(format!(
+                    "net-filter-bpf (`{expr}`, {before} -> {} records)",
+                    doc.records.len()
+                ));
+            }
+            Operation::NetExtractDns => {
+                let before = doc.records.len();
+                let extracted = apply_extract_dns(&mut doc);
+                applied.push(format!(
+                    "net-extract-dns ({before} -> {extracted} DNS records)"
+                ));
+            }
             _ => {}
         }
     }
@@ -421,39 +436,16 @@ fn decode_ethernet_frame(frame: &[u8], ts_ms: i64, orig_len: u64) -> NetworkReco
             let src = format!("{}.{}.{}.{}", frame[26], frame[27], frame[28], frame[29]);
             let dst = format!("{}.{}.{}.{}", frame[30], frame[31], frame[32], frame[33]);
             let l4 = &frame[14 + ihl..];
-            let (proto, sport, dport) = match proto_num {
-                6 => (
-                    "TCP",
-                    l4.get(0..2).map(|b| u16::from_be_bytes([b[0], b[1]])),
-                    l4.get(2..4).map(|b| u16::from_be_bytes([b[0], b[1]])),
-                ),
-                17 => (
-                    "UDP",
-                    l4.get(0..2).map(|b| u16::from_be_bytes([b[0], b[1]])),
-                    l4.get(2..4).map(|b| u16::from_be_bytes([b[0], b[1]])),
-                ),
-                1 => ("ICMP", None, None),
-                _ => ("IPv4", None, None),
-            };
-            let summary = match (sport, dport) {
-                (Some(sp), Some(dp)) => format!("{proto} {src}:{sp} -> {dst}:{dp} ({orig_len} B)"),
-                _ => format!("{proto} {src} -> {dst} ({orig_len} B)"),
-            };
-            return NetworkRecord {
-                timestamp_ms: Some(ts_ms),
-                timestamp_str: Some(format_epoch_ms_iso(ts_ms)),
-                protocol: proto.to_owned(),
-                src,
-                dst: Some(dst),
-                src_port: sport,
-                dst_port: dport,
-                bytes: Some(orig_len),
-                packets: Some(1),
-                summary,
-                raw_frame: Some(frame.to_vec()),
-                ..NetworkRecord::default()
-            };
+            return decode_l4_record(proto_num, src, dst, l4, frame, ts_ms, orig_len, "IPv4");
         }
+    }
+    // Ethernet (14 bytes) + IPv6 (40 bytes fixed header)
+    if frame.len() >= 54 && frame[12] == 0x86 && frame[13] == 0xdd {
+        let next_hdr = frame[20];
+        let src = format_ipv6_bytes(&frame[22..38]);
+        let dst = format_ipv6_bytes(&frame[38..54]);
+        let l4 = &frame[54..];
+        return decode_l4_record(next_hdr, src, dst, l4, frame, ts_ms, orig_len, "IPv6");
     }
     NetworkRecord {
         timestamp_ms: Some(ts_ms),
@@ -466,6 +458,159 @@ fn decode_ethernet_frame(frame: &[u8], ts_ms: i64, orig_len: u64) -> NetworkReco
         raw_frame: Some(frame.to_vec()),
         ..NetworkRecord::default()
     }
+}
+
+#[expect(clippy::too_many_arguments, reason = "shared IPv4/IPv6 L4 packet dissector")]
+fn decode_l4_record(
+    proto_num: u8,
+    src: String,
+    dst: String,
+    l4: &[u8],
+    frame: &[u8],
+    ts_ms: i64,
+    orig_len: u64,
+    l3_fallback: &str,
+) -> NetworkRecord {
+    let mut attrs: Vec<(String, String)> = Vec::new();
+    let (mut proto, sport, dport) = match proto_num {
+        6 => (
+            "TCP".to_owned(),
+            l4.get(0..2).map(|b| u16::from_be_bytes([b[0], b[1]])),
+            l4.get(2..4).map(|b| u16::from_be_bytes([b[0], b[1]])),
+        ),
+        17 => (
+            "UDP".to_owned(),
+            l4.get(0..2).map(|b| u16::from_be_bytes([b[0], b[1]])),
+            l4.get(2..4).map(|b| u16::from_be_bytes([b[0], b[1]])),
+        ),
+        1 => ("ICMP".to_owned(), None, None),
+        58 => ("ICMPv6".to_owned(), None, None),
+        _ => (l3_fallback.to_owned(), None, None),
+    };
+
+    let mut flag_str = String::new();
+    if proto_num == 6 && l4.len() >= 14 {
+        let f = l4[13];
+        let mut flags = Vec::new();
+        if f & 0x02 != 0 {
+            flags.push("SYN");
+        }
+        if f & 0x10 != 0 {
+            flags.push("ACK");
+        }
+        if f & 0x01 != 0 {
+            flags.push("FIN");
+        }
+        if f & 0x04 != 0 {
+            flags.push("RST");
+        }
+        if f & 0x08 != 0 {
+            flags.push("PSH");
+        }
+        if !flags.is_empty() {
+            flag_str = flags.join(",");
+            attrs.push(("tcp_flags".to_owned(), flag_str.clone()));
+        }
+    }
+
+    let mut dns_summary: Option<String> = None;
+    if proto_num == 17
+        && (sport == Some(53) || dport == Some(53))
+        && l4.len() >= 20
+        && let Some((qname, qtype)) = parse_dns_qname_and_type(&l4[8..])
+    {
+        "DNS".clone_into(&mut proto);
+        attrs.push(("dns_query".to_owned(), qname.clone()));
+        attrs.push(("dns_qtype".to_owned(), qtype.to_owned()));
+        dns_summary = Some(format!("DNS {qtype} {qname} ({src} -> {dst}, {orig_len} B)"));
+    }
+
+    let summary = if let Some(ds) = dns_summary {
+        ds
+    } else {
+        match (sport, dport) {
+            (Some(sp), Some(dp)) if !flag_str.is_empty() => {
+                format!("{proto} {src}:{sp} -> {dst}:{dp} [{flag_str}] ({orig_len} B)")
+            }
+            (Some(sp), Some(dp)) => format!("{proto} {src}:{sp} -> {dst}:{dp} ({orig_len} B)"),
+            _ => format!("{proto} {src} -> {dst} ({orig_len} B)"),
+        }
+    };
+
+    NetworkRecord {
+        timestamp_ms: Some(ts_ms),
+        timestamp_str: Some(format_epoch_ms_iso(ts_ms)),
+        protocol: proto,
+        src,
+        dst: Some(dst),
+        src_port: sport,
+        dst_port: dport,
+        bytes: Some(orig_len),
+        packets: Some(1),
+        summary,
+        attrs,
+        raw_frame: Some(frame.to_vec()),
+        ..NetworkRecord::default()
+    }
+}
+
+fn format_ipv6_bytes(bytes: &[u8]) -> String {
+    if bytes.len() < 16 {
+        return "::".to_owned();
+    }
+    let segs: Vec<String> = bytes[..16]
+        .chunks_exact(2)
+        .map(|c| format!("{:x}", u16::from_be_bytes([c[0], c[1]])))
+        .collect();
+    segs.join(":")
+}
+
+fn parse_dns_qname_and_type(dns: &[u8]) -> Option<(String, &'static str)> {
+    if dns.len() < 17 {
+        return None;
+    }
+    let qdcount = u16::from_be_bytes([dns[4], dns[5]]);
+    if qdcount == 0 {
+        return None;
+    }
+    let mut pos = 12usize;
+    let mut labels = Vec::new();
+    let mut steps = 0usize;
+    while pos < dns.len() && steps < 32 {
+        steps += 1;
+        let len = usize::from(dns[pos]);
+        pos += 1;
+        if len == 0 {
+            break;
+        }
+        // Reject compression pointers in the question section or out-of-bounds lengths
+        if (len & 0xc0) != 0 || pos + len > dns.len() {
+            return None;
+        }
+        let lbl = std::str::from_utf8(&dns[pos..pos + len]).ok()?;
+        if !lbl.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+            return None;
+        }
+        labels.push(lbl);
+        pos += len;
+    }
+    if labels.is_empty() || pos + 4 > dns.len() {
+        return None;
+    }
+    let qtype_num = u16::from_be_bytes([dns[pos], dns[pos + 1]]);
+    let qtype = match qtype_num {
+        1 => "A",
+        2 => "NS",
+        5 => "CNAME",
+        6 => "SOA",
+        12 => "PTR",
+        15 => "MX",
+        16 => "TXT",
+        28 => "AAAA",
+        33 => "SRV",
+        _ => "ANY",
+    };
+    Some((labels.join("."), qtype))
 }
 
 // 3. BIND / RFC 1035 DNS Zone file
@@ -1051,28 +1196,134 @@ fn apply_filter(
 fn apply_anonymize_ip(doc: &mut NetworkDoc, prefix_bits: u8) -> usize {
     let mut masked = 0usize;
     for r in &mut doc.records {
-        let (s, h1) = anonymize_ipv4_str(&r.src, prefix_bits);
-        r.src = s;
-        masked += h1;
+        let (s4, h1) = anonymize_ipv4_str(&r.src, prefix_bits);
+        let (s6, h1v6) = anonymize_ipv6_str(&s4);
+        r.src = s6;
+        masked += h1 + h1v6;
         if let Some(dst) = r.dst.as_mut() {
-            let (d, h2) = anonymize_ipv4_str(dst, prefix_bits);
-            *dst = d;
-            masked += h2;
+            let (d4, h2) = anonymize_ipv4_str(dst, prefix_bits);
+            let (d6, h2v6) = anonymize_ipv6_str(&d4);
+            *dst = d6;
+            masked += h2 + h2v6;
         }
-        let (sum, h3) = anonymize_ipv4_str(&r.summary, prefix_bits);
-        r.summary = sum;
-        masked += h3;
-        if let Some(frame) = r.raw_frame.as_mut()
-            && frame.len() >= 34
-            && frame[12] == 0x08
-            && frame[13] == 0x00
-        {
-            mask_ipv4_slice(&mut frame[26..30], prefix_bits);
-            mask_ipv4_slice(&mut frame[30..34], prefix_bits);
-            masked += 2;
+        let (sum4, h3) = anonymize_ipv4_str(&r.summary, prefix_bits);
+        let (sum6, h3v6) = anonymize_ipv6_str(&sum4);
+        r.summary = sum6;
+        masked += h3 + h3v6;
+        if let Some(frame) = r.raw_frame.as_mut() {
+            if frame.len() >= 34 && frame[12] == 0x08 && frame[13] == 0x00 {
+                mask_ipv4_slice(&mut frame[26..30], prefix_bits);
+                mask_ipv4_slice(&mut frame[30..34], prefix_bits);
+                recalc_ethernet_checksums(frame);
+                masked += 2;
+            } else if frame.len() >= 54 && frame[12] == 0x86 && frame[13] == 0xdd {
+                // Mask IPv6 /48 host bits (keep leading 6 bytes, zero trailing 10 bytes)
+                frame[28..38].fill(0);
+                frame[44..54].fill(0);
+                masked += 2;
+            }
         }
     }
     masked
+}
+
+fn anonymize_ipv6_str(s: &str) -> (String, usize) {
+    // Only mask standalone colon-hex IPv6 tokens (at least 4 colons) to avoid timestamps
+    let mut hits = 0usize;
+    let tokens: Vec<String> = s
+        .split(' ')
+        .map(|tok| {
+            let trimmed = tok.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';'));
+            let colon_count = trimmed.bytes().filter(|&b| b == b':').count();
+            if colon_count >= 4
+                && trimmed.bytes().all(|b| b.is_ascii_hexdigit() || b == b':')
+                && !trimmed.ends_with("::0")
+            {
+                let prefix: Vec<&str> = trimmed.split(':').take(3).collect();
+                let masked = format!("{}::0", prefix.join(":"));
+                hits += 1;
+                tok.replace(trimmed, &masked)
+            } else {
+                tok.to_owned()
+            }
+        })
+        .collect();
+    if hits == 0 {
+        (s.to_owned(), 0)
+    } else {
+        (tokens.join(" "), hits)
+    }
+}
+
+fn rfc1071_checksum(bytes: &[u8]) -> u16 {
+    let mut sum: u32 = 0;
+    let mut chunks = bytes.chunks_exact(2);
+    for c in &mut chunks {
+        sum = sum.wrapping_add(u32::from(u16::from_be_bytes([c[0], c[1]])));
+    }
+    if let Some(&rem) = chunks.remainder().first() {
+        sum = sum.wrapping_add(u32::from(rem) << 8);
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xffff).wrapping_add(sum >> 16);
+    }
+    !(sum as u16)
+}
+
+fn rfc1071_ipv4_l4_checksum(src: [u8; 4], dst: [u8; 4], proto: u8, l4: &[u8]) -> u16 {
+    let mut sum: u32 = 0;
+    sum = sum.wrapping_add(u32::from(u16::from_be_bytes([src[0], src[1]])));
+    sum = sum.wrapping_add(u32::from(u16::from_be_bytes([src[2], src[3]])));
+    sum = sum.wrapping_add(u32::from(u16::from_be_bytes([dst[0], dst[1]])));
+    sum = sum.wrapping_add(u32::from(u16::from_be_bytes([dst[2], dst[3]])));
+    sum = sum.wrapping_add(u32::from(proto));
+    sum = sum.wrapping_add(l4.len() as u32);
+    let mut chunks = l4.chunks_exact(2);
+    for c in &mut chunks {
+        sum = sum.wrapping_add(u32::from(u16::from_be_bytes([c[0], c[1]])));
+    }
+    if let Some(&rem) = chunks.remainder().first() {
+        sum = sum.wrapping_add(u32::from(rem) << 8);
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xffff).wrapping_add(sum >> 16);
+    }
+    !(sum as u16)
+}
+
+fn recalc_ethernet_checksums(frame: &mut [u8]) {
+    if frame.len() < 34 || frame[12] != 0x08 || frame[13] != 0x00 {
+        return;
+    }
+    let ihl = usize::from(frame[14] & 0x0f) * 4;
+    if ihl < 20 || 14 + ihl > frame.len() {
+        return;
+    }
+    let ip_total_len = (frame.len() - 14).min(usize::from(u16::MAX)) as u16;
+    frame[16..18].copy_from_slice(&ip_total_len.to_be_bytes());
+    frame[24] = 0;
+    frame[25] = 0;
+    let ip_cksum = rfc1071_checksum(&frame[14..14 + ihl]);
+    frame[24..26].copy_from_slice(&ip_cksum.to_be_bytes());
+
+    let proto = frame[23];
+    let src = [frame[26], frame[27], frame[28], frame[29]];
+    let dst = [frame[30], frame[31], frame[32], frame[33]];
+    let l4 = &mut frame[14 + ihl..];
+    if proto == 6 && l4.len() >= 20 {
+        l4[16] = 0;
+        l4[17] = 0;
+        let tcp_cksum = rfc1071_ipv4_l4_checksum(src, dst, 6, l4);
+        l4[16..18].copy_from_slice(&tcp_cksum.to_be_bytes());
+    } else if proto == 17 && l4.len() >= 8 {
+        let udp_len = l4.len().min(usize::from(u16::MAX)) as u16;
+        l4[4..6].copy_from_slice(&udp_len.to_be_bytes());
+        l4[6] = 0;
+        l4[7] = 0;
+        let udp_cksum = rfc1071_ipv4_l4_checksum(src, dst, 17, l4);
+        let final_cksum = if udp_cksum == 0 { 0xffff } else { udp_cksum };
+        l4[6..8].copy_from_slice(&final_cksum.to_be_bytes());
+    }
 }
 
 fn mask_ipv4_slice(octs: &mut [u8], prefix_bits: u8) {
@@ -1160,7 +1411,18 @@ fn apply_strip_payload(doc: &mut NetworkDoc) -> usize {
         if let Some(frame) = r.raw_frame.as_mut()
             && frame.len() > 54
         {
-            frame.truncate(54);
+            let keep = if frame[12] == 0x08 && frame[13] == 0x00 {
+                let ihl = (usize::from(frame[14] & 0x0f) * 4).max(20);
+                let l4_hdr = match frame[23] {
+                    17 | 1 => 8,
+                    _ => 20,
+                };
+                (14 + ihl + l4_hdr).min(frame.len())
+            } else {
+                54
+            };
+            frame.truncate(keep);
+            recalc_ethernet_checksums(frame);
             r.bytes = Some(frame.len() as u64);
             count += 1;
         }
@@ -1177,6 +1439,270 @@ fn apply_strip_payload(doc: &mut NetworkDoc) -> usize {
     count
 }
 
+// Pure-Rust BPF-style boolean filter evaluator (panic-free, bounded depth)
+fn tokenize_bpf(expr: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = expr.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() && tokens.len() < 128 {
+        let ch = chars[i];
+        if ch.is_whitespace() {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            i += 1;
+            continue;
+        }
+        if matches!(ch, '(' | ')' | '!') {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            tokens.push(ch.to_string());
+            i += 1;
+            continue;
+        }
+        if matches!(ch, '>' | '<' | '=') {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            if i + 1 < chars.len() && chars[i + 1] == '=' {
+                tokens.push(format!("{ch}="));
+                i += 2;
+            } else {
+                tokens.push(ch.to_string());
+                i += 1;
+            }
+            continue;
+        }
+        if (ch == '&' || ch == '|') && i + 1 < chars.len() && chars[i + 1] == ch {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            tokens.push(if ch == '&' { "and" } else { "or" }.to_owned());
+            i += 2;
+            continue;
+        }
+        cur.push(ch.to_ascii_lowercase());
+        i += 1;
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+fn eval_bpf_or(tokens: &[String], pos: &mut usize, r: &NetworkRecord, depth: usize) -> bool {
+    if depth > 16 {
+        return true;
+    }
+    let mut lhs = eval_bpf_and(tokens, pos, r, depth + 1);
+    while tokens.get(*pos).is_some_and(|t| t == "or") {
+        *pos += 1;
+        let rhs = eval_bpf_and(tokens, pos, r, depth + 1);
+        lhs = lhs || rhs;
+    }
+    lhs
+}
+
+fn eval_bpf_and(tokens: &[String], pos: &mut usize, r: &NetworkRecord, depth: usize) -> bool {
+    let mut lhs = eval_bpf_not(tokens, pos, r, depth + 1);
+    while tokens.get(*pos).is_some_and(|t| t == "and") {
+        *pos += 1;
+        let rhs = eval_bpf_not(tokens, pos, r, depth + 1);
+        lhs = lhs && rhs;
+    }
+    lhs
+}
+
+fn eval_bpf_not(tokens: &[String], pos: &mut usize, r: &NetworkRecord, depth: usize) -> bool {
+    if tokens.get(*pos).is_some_and(|t| t == "not" || t == "!") {
+        *pos += 1;
+        return !eval_bpf_not(tokens, pos, r, depth + 1);
+    }
+    if tokens.get(*pos).is_some_and(|t| t == "(") {
+        *pos += 1;
+        let val = eval_bpf_or(tokens, pos, r, depth + 1);
+        if tokens.get(*pos).is_some_and(|t| t == ")") {
+            *pos += 1;
+        }
+        return val;
+    }
+    eval_bpf_atom(tokens, pos, r)
+}
+
+#[expect(clippy::too_many_lines, reason = "BPF primary predicate dispatcher")]
+fn eval_bpf_atom(tokens: &[String], pos: &mut usize, r: &NetworkRecord) -> bool {
+    let Some(tok) = tokens.get(*pos) else {
+        return true;
+    };
+    *pos += 1;
+    let proto_low = r.protocol.to_ascii_lowercase();
+    match tok.as_str() {
+        "tcp" | "udp" | "icmp" | "dns" | "http" | "https" | "icmpv6" => {
+            proto_low == *tok || r.summary.to_ascii_lowercase().contains(tok.as_str())
+        }
+        "ipv4" => parse_ipv4_bytes(&r.src).is_some(),
+        "ipv6" => r.src.contains(':'),
+        "syn" | "ack" | "fin" | "rst" => r
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "tcp_flags" && v.to_ascii_lowercase().contains(tok.as_str())),
+        "port" => {
+            if let Some(p) = tokens.get(*pos).and_then(|s| s.parse::<u16>().ok()) {
+                *pos += 1;
+                r.src_port == Some(p) || r.dst_port == Some(p)
+            } else {
+                false
+            }
+        }
+        "host" => {
+            if let Some(h) = tokens.get(*pos) {
+                *pos += 1;
+                r.src.to_ascii_lowercase().contains(h.as_str())
+                    || r.dst
+                        .as_deref()
+                        .is_some_and(|d| d.to_ascii_lowercase().contains(h.as_str()))
+            } else {
+                false
+            }
+        }
+        "src" | "dst" => {
+            let is_src = tok == "src";
+            let next = tokens.get(*pos).map(String::as_str);
+            if next == Some("port") {
+                *pos += 1;
+                if let Some(p) = tokens.get(*pos).and_then(|s| s.parse::<u16>().ok()) {
+                    *pos += 1;
+                    return if is_src { r.src_port == Some(p) } else { r.dst_port == Some(p) };
+                }
+                return false;
+            }
+            if next == Some("host") {
+                *pos += 1;
+            }
+            if let Some(h) = tokens.get(*pos) {
+                *pos += 1;
+                if is_src {
+                    r.src.to_ascii_lowercase().contains(h.as_str())
+                } else {
+                    r.dst
+                        .as_deref()
+                        .is_some_and(|d| d.to_ascii_lowercase().contains(h.as_str()))
+                }
+            } else {
+                false
+            }
+        }
+        "len" | "length" => {
+            let op = tokens.get(*pos).map_or("", String::as_str);
+            if matches!(op, ">" | "<" | ">=" | "<=" | "=" | "==") {
+                *pos += 1;
+                if let Some(n) = tokens.get(*pos).and_then(|s| s.parse::<u64>().ok()) {
+                    *pos += 1;
+                    let b = r.bytes.unwrap_or(0);
+                    return match op {
+                        ">" => b > n,
+                        "<" => b < n,
+                        ">=" => b >= n,
+                        "<=" => b <= n,
+                        _ => b == n,
+                    };
+                }
+            }
+            false
+        }
+        "greater" => {
+            if let Some(n) = tokens.get(*pos).and_then(|s| s.parse::<u64>().ok()) {
+                *pos += 1;
+                r.bytes.unwrap_or(0) >= n
+            } else {
+                false
+            }
+        }
+        "less" => {
+            if let Some(n) = tokens.get(*pos).and_then(|s| s.parse::<u64>().ok()) {
+                *pos += 1;
+                r.bytes.unwrap_or(0) <= n
+            } else {
+                false
+            }
+        }
+        other => {
+            r.summary.to_ascii_lowercase().contains(other)
+                || r.src.to_ascii_lowercase().contains(other)
+                || r.dst
+                    .as_deref()
+                    .is_some_and(|d| d.to_ascii_lowercase().contains(other))
+        }
+    }
+}
+
+fn apply_filter_bpf(doc: &mut NetworkDoc, expr: &str) {
+    let tokens = tokenize_bpf(expr);
+    if tokens.is_empty() {
+        return;
+    }
+    let filtered: Vec<NetworkRecord> = doc
+        .records
+        .iter()
+        .filter(|r| {
+            let mut pos = 0usize;
+            eval_bpf_or(&tokens, &mut pos, r, 0)
+        })
+        .cloned()
+        .collect();
+    if !filtered.is_empty() {
+        doc.records = filtered;
+    }
+}
+
+fn apply_extract_dns(doc: &mut NetworkDoc) -> usize {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for r in &doc.records {
+        if let Some((_, qname)) = r.attrs.iter().find(|(k, _)| k == "dns_query") {
+            let qtype = r
+                .attrs
+                .iter()
+                .find(|(k, _)| k == "dns_qtype")
+                .map_or("A", |(_, v)| v.as_str());
+            let key = format!("{qtype}|{qname}");
+            if seen.insert(key) {
+                out.push(NetworkRecord {
+                    timestamp_ms: r.timestamp_ms,
+                    timestamp_str: r.timestamp_str.clone(),
+                    protocol: qtype.to_owned(),
+                    src: qname.clone(),
+                    dst: r.dst.clone().or_else(|| Some("127.0.0.1".to_owned())),
+                    dst_port: Some(53),
+                    ttl: Some(300),
+                    bytes: r.bytes,
+                    summary: format!("DNS {qtype} {qname}"),
+                    attrs: vec![
+                        ("dns_query".to_owned(), qname.clone()),
+                        ("dns_qtype".to_owned(), qtype.to_owned()),
+                    ],
+                    ..NetworkRecord::default()
+                });
+            }
+        } else if matches!(
+            r.protocol.to_ascii_uppercase().as_str(),
+            "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS" | "SOA" | "PTR" | "SRV" | "DNS"
+        ) {
+            let key = format!("{}|{}|{}", r.protocol, r.src, r.dst.as_deref().unwrap_or(""));
+            if seen.insert(key) {
+                out.push(r.clone());
+            }
+        }
+    }
+    if !out.is_empty() {
+        "dns".clone_into(&mut doc.net_kind);
+        doc.records = out;
+    }
+    doc.records.len()
+}
+
 // ---------------------------------------------------------------------------
 // Inspection Builder
 // ---------------------------------------------------------------------------
@@ -1185,22 +1711,39 @@ pub(crate) fn build_network_info(doc: &NetworkDoc) -> NetworkInfo {
     let mut total_bytes = 0u64;
     let mut endpoints = BTreeSet::new();
     let mut proto_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut talker_bytes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut dns_queries_set = BTreeSet::new();
+    let mut tcp_syn_count = 0usize;
     let mut ip_findings = 0usize;
     let mut insecure_findings = Vec::new();
     let mut preview_records = Vec::new();
 
     for r in &doc.records {
-        total_bytes = total_bytes.saturating_add(r.bytes.unwrap_or(0));
+        let b = r.bytes.unwrap_or(0);
+        total_bytes = total_bytes.saturating_add(b);
         *proto_counts.entry(r.protocol.clone()).or_insert(0) += 1;
         if !r.src.is_empty() {
             endpoints.insert(r.src.clone());
             ip_findings += count_ipv4_in_str(&r.src);
+            if b > 0 {
+                *talker_bytes.entry(r.src.clone()).or_insert(0) += b;
+            }
         }
         if let Some(dst) = &r.dst
             && !dst.is_empty()
         {
             endpoints.insert(dst.clone());
             ip_findings += count_ipv4_in_str(dst);
+        }
+        for (k, v) in &r.attrs {
+            if k == "dns_query" && !v.is_empty() {
+                dns_queries_set.insert(v.clone());
+            } else if k == "tcp_flags" && v.contains("SYN") {
+                tcp_syn_count += 1;
+            }
+        }
+        if doc.net_kind == "dns" && !r.src.is_empty() && r.src != "@" {
+            dns_queries_set.insert(r.src.clone());
         }
         if let Some(port) = r.dst_port
             && matches!(port, 21 | 23 | 80)
@@ -1225,6 +1768,10 @@ pub(crate) fn build_network_info(doc: &NetworkDoc) -> NetworkInfo {
         }
     }
 
+    let mut top_talkers: Vec<(String, u64)> = talker_bytes.into_iter().collect();
+    top_talkers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    top_talkers.truncate(8);
+
     NetworkInfo {
         net_kind: doc.net_kind.clone(),
         record_count: doc.records.len(),
@@ -1233,6 +1780,9 @@ pub(crate) fn build_network_info(doc: &NetworkDoc) -> NetworkInfo {
         protocols: proto_counts.into_iter().collect(),
         ip_findings,
         insecure_findings,
+        dns_queries: dns_queries_set.into_iter().take(16).collect(),
+        top_talkers,
+        tcp_syn_count,
         preview_records,
     }
 }
@@ -1736,6 +2286,19 @@ pub(crate) fn render_network_svg(doc: &NetworkDoc, info: &NetworkInfo) -> String
             xml_escape(&right)
         );
     }
+    if !info.top_talkers.is_empty() {
+        let talkers_txt: Vec<String> = info
+            .top_talkers
+            .iter()
+            .take(4)
+            .map(|(ep, b)| format!("{} ({b}B)", truncate_str(ep, 18)))
+            .collect();
+        let _ = writeln!(
+            svg,
+            "<g id=\"net-top-talkers\"><text x=\"40\" y=\"498\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#38bdf8\">TOP TALKERS: {}</text></g>",
+            xml_escape(&talkers_txt.join("  |  "))
+        );
+    }
     svg.push_str("</g>");
 
     svg.push_str("<g id=\"net-audit-bar\">");
@@ -1752,8 +2315,10 @@ pub(crate) fn render_network_svg(doc: &NetworkDoc, info: &NetworkInfo) -> String
     );
     let _ = writeln!(
         svg,
-        "<text x=\"936\" y=\"536\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">IPS {} | INSECURE {}</text>",
+        "<text x=\"936\" y=\"536\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">IPS {} | DNS {} | SYN {} | INSECURE {}</text>",
         info.ip_findings,
+        info.dns_queries.len(),
+        info.tcp_syn_count,
         info.insecure_findings.len()
     );
     svg.push_str("</g></svg>\n");

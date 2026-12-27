@@ -1281,12 +1281,16 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::SecDedupe
             | Operation::SecSort { .. }
             | Operation::SecNormalize
+            | Operation::SecOrderChain
+            | Operation::SecFilterLicense { .. }
             | Operation::NetFilter { .. }
             | Operation::NetAnonymizeIp { .. }
             | Operation::NetDedupe
             | Operation::NetSort { .. }
             | Operation::NetStripPayload
             | Operation::NetLimit { .. }
+            | Operation::NetFilterBpf { .. }
+            | Operation::NetExtractDns
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

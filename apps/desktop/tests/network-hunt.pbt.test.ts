@@ -259,9 +259,9 @@ propTest(
   ),
 );
 
-// 8. CLI command builder and YAML recipe serializer emit valid `export2 net` invocations for all 6 ops
+// 8. CLI command builder and YAML recipe serializer emit valid `export2 net` invocations for all 8 ops
 propTest(
-  "buildCliCommand and buildYamlRecipe serialize all 6 net-* operations cleanly",
+  "buildCliCommand and buildYamlRecipe serialize all 8 net-* operations cleanly",
   { maxRuns: 10 },
   property(gen.constantFrom<Format>("pcap", "pcapng", "zone", "netflow", "zeek", "svg"), (targetFmt) => {
     const ops: Operation[] = [
@@ -271,6 +271,8 @@ propTest(
       { op: "net-sort", by: "bytes", descending: true },
       { op: "net-strip-payload" },
       { op: "net-limit", limit: 25 },
+      { op: "net-filter-bpf", expr: "tcp and port 443 and not icmp" },
+      { op: "net-extract-dns" },
     ];
     const cli = buildCliCommand("edge.pcap", ops, targetFmt);
     expect(cli).toContain("export2 net");
@@ -281,6 +283,8 @@ propTest(
     expect(cli).toContain("--sort");
     expect(cli).toContain("--strip-payload");
     expect(cli).toContain("--limit 25");
+    expect(cli).toContain("--bpf");
+    expect(cli).toContain("--extract-dns");
 
     const yaml = buildYamlRecipe("edge.pcap", "pcap", ops, targetFmt);
     expect(yaml).toContain("op: net-filter");
@@ -289,5 +293,78 @@ propTest(
     expect(yaml).toContain("op: net-sort");
     expect(yaml).toContain("op: net-strip-payload");
     expect(yaml).toContain("op: net-limit");
+    expect(yaml).toContain("op: net-filter-bpf");
+    expect(yaml).toContain("op: net-extract-dns");
   }),
+);
+
+// 9. Wave 19 Polish: RFC 1071 IPv4 checksum integrity after anonymize+strip and top-talkers SVG
+propTest(
+  "PCAP anonymize+strip maintains valid RFC 1071 IPv4 header checksums and top-talkers SVG",
+  { maxRuns: 8 },
+  property(gen.constantFrom(8, 16, 24), (prefixBits) => {
+    const pcap = getSampleAssets().find((s) => s.id === "sample-pcap")!;
+    const out = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: pcap.bytesBase64,
+      fileName: pcap.name,
+      ops: [
+        { op: "net-anonymize-ip", ipv4_prefix_bits: prefixBits },
+        { op: "net-strip-payload" },
+      ],
+      targetFormat: "pcap",
+    });
+    const raw = Buffer.from(out.outputBase64, "base64");
+    expect(raw.length).toBeGreaterThanOrEqual(40 + 54);
+    const frame = raw.subarray(40, 40 + 54);
+    let sum = 0;
+    for (let i = 14; i < 34; i += 2) {
+      sum += (frame[i] << 8) | frame[i + 1];
+    }
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    expect((~sum) & 0xffff).toBe(0);
+
+    const svgOut = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: pcap.bytesBase64,
+      fileName: pcap.name,
+      ops: [],
+      targetFormat: "svg",
+    });
+    const svg = Buffer.from(svgOut.outputBase64, "base64").toString("utf8");
+    expect(svg).toContain("id=\"net-top-talkers\"");
+  }),
+);
+
+// 10. Wave 19 Polish: BPF boolean expression filtering (including adversarial syntax) and net-extract-dns
+propTest(
+  "net-filter-bpf handles compound and adversarial BPF expressions safely and net-extract-dns works",
+  { maxRuns: 14 },
+  property(
+    gen.constantFrom(
+      "tcp and port 443",
+      "(tcp or udp) and not icmp",
+      "src host 192.168 and len > 20",
+      "((((not not tcp))))",
+      "port not_a_number and len >",
+      "unknown_token or port 80",
+    ),
+    (expr) => {
+      const pcap = getSampleAssets().find((s) => s.id === "sample-pcap")!;
+      const out = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: pcap.bytesBase64,
+        fileName: pcap.name,
+        ops: [{ op: "net-filter-bpf", expr }],
+        targetFormat: "netflow",
+      });
+      expect(out.outputBase64.length).toBeGreaterThan(0);
+
+      const zone = getSampleAssets().find((s) => s.id === "sample-zone")!;
+      const dnsOut = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: zone.bytesBase64,
+        fileName: zone.name,
+        ops: [{ op: "net-extract-dns" }],
+        targetFormat: "zone",
+      });
+      expect(Buffer.from(dnsOut.outputBase64, "base64").toString("utf8")).toContain("export2.dev");
+    },
+  ),
 );

@@ -753,6 +753,11 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: "net-limit requires limit >= 1".to_owned(),
                 });
             }
+            Operation::NetFilterBpf { expr } if expr.trim().is_empty() => {
+                return Err(Error::InvalidRecipe {
+                    detail: "net-filter-bpf requires a non-empty BPF expression".to_owned(),
+                });
+            }
             Operation::LogSort { by, .. }
                 if !matches!(
                     by.trim().to_ascii_lowercase().as_str(),
@@ -2355,6 +2360,17 @@ pub enum Operation {
     },
     /// Canonicalize PEM line wrapping, uppercase labels, deduplicate, and sort keys/SBOM components.
     SecNormalize,
+    /// Order an X.509 PEM certificate chain from leaf -> intermediate(s) -> root by issuer/subject linkage.
+    SecOrderChain,
+    /// Filter SBOM components by allowed or denied SPDX license substrings (e.g. drop `GPL`/`AGPL` copyleft).
+    SecFilterLicense {
+        /// Keep only components matching at least one allowed license substring (empty = allow all).
+        #[serde(default)]
+        allow: Vec<String>,
+        /// Exclude components matching any denied license substring (e.g. `["GPL", "AGPL", "SSPL"]`).
+        #[serde(default)]
+        deny: Vec<String>,
+    },
     /// Filter packets, flows, DNS records, firewall rules, or proxy routes by protocol, port, IP/host, or action.
     NetFilter {
         /// Protocol or DNS record type filter (e.g. `tcp`, `udp`, `a`, `mx`, `https`).
@@ -2394,6 +2410,13 @@ pub enum Operation {
         /// Maximum records to retain (`>= 1`).
         limit: usize,
     },
+    /// Filter network records using a BPF-style boolean expression (`tcp and port 443`, `not icmp`, `src host 10.0.0.1`, `len > 60`).
+    NetFilterBpf {
+        /// BPF-style filter expression (`and`, `or`, `not`, `tcp`, `udp`, `icmp`, `dns`, `port N`, `src/dst/host X`, `len >|< N`).
+        expr: String,
+    },
+    /// Extract dissected `UDP/53` DNS queries or DNS zone records into a clean normalized DNS record set.
+    NetExtractDns,
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2915,12 +2938,16 @@ impl Operation {
             Self::SecDedupe => "sec-dedupe",
             Self::SecSort { .. } => "sec-sort",
             Self::SecNormalize => "sec-normalize",
+            Self::SecOrderChain => "sec-order-chain",
+            Self::SecFilterLicense { .. } => "sec-filter-license",
             Self::NetFilter { .. } => "net-filter",
             Self::NetAnonymizeIp { .. } => "net-anonymize-ip",
             Self::NetDedupe => "net-dedupe",
             Self::NetSort { .. } => "net-sort",
             Self::NetStripPayload => "net-strip-payload",
             Self::NetLimit { .. } => "net-limit",
+            Self::NetFilterBpf { .. } => "net-filter-bpf",
+            Self::NetExtractDns => "net-extract-dns",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

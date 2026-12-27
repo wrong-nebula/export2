@@ -865,6 +865,18 @@ pub struct SecurityInfo {
     /// Unique algorithms or SPDX licenses discovered (up to 16).
     #[serde(default)]
     pub algorithms: Vec<String>,
+    /// X.509 certificate chain validation status (`"valid"`, `"self-signed"`, or `"broken"` when certs are present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain_status: Option<String>,
+    /// Subject Alternative Name (SAN) DNS names and IP addresses extracted from X.509 extensions (up to 16).
+    #[serde(default)]
+    pub sans: Vec<String>,
+    /// SPDX license distribution across SBOM components (`(license, count)` pairs).
+    #[serde(default)]
+    pub license_counts: Vec<(String, usize)>,
+    /// SBOM components carrying strong copyleft licenses (`GPL`, `AGPL`, `SSPL`, `EUPL`, `CPAL`).
+    #[serde(default)]
+    pub copyleft_findings: Vec<String>,
     /// Up to 24 leading item summaries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_items: Vec<SecurityItemPreview>,
@@ -913,6 +925,15 @@ pub struct NetworkInfo {
     /// Insecure cleartext ports or permissive rules detected (e.g. port 21/23/80 or `0.0.0.0`).
     #[serde(default)]
     pub insecure_findings: Vec<String>,
+    /// Unique DNS query hostnames dissected from `UDP/53` packets or DNS zone records (up to 16).
+    #[serde(default)]
+    pub dns_queries: Vec<String>,
+    /// Top source endpoints ranked by total bytes transferred (`(endpoint, bytes)` pairs, up to 8).
+    #[serde(default)]
+    pub top_talkers: Vec<(String, u64)>,
+    /// Number of TCP `SYN` packets observed in packet captures (useful for scan/SYN-flood auditing).
+    #[serde(default)]
+    pub tcp_syn_count: usize,
     /// Up to 24 leading record summaries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_records: Vec<NetworkRecordPreview>,

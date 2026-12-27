@@ -529,6 +529,14 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("forbid_weak_alg")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        forbid_copyleft: args
+            .get("forbid_copyleft")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        require_valid_chain: args
+            .get("require_valid_chain")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         forbid_insecure_ports: args
             .get("forbid_insecure_ports")
             .and_then(Value::as_bool)
@@ -2263,6 +2271,10 @@ fn tool_log_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps all 8 symbolic security/PKI/SBOM operation arguments onto export2-core"
+)]
 fn tool_sec_convert(args: &Value) -> Result<Value, String> {
     let input = PathBuf::from(require_str(args, "input")?);
     let output = PathBuf::from(require_str(args, "output")?);
@@ -2320,6 +2332,39 @@ fn tool_sec_convert(args: &Value) -> Result<Value, String> {
         .unwrap_or(false)
     {
         ops.push(Operation::SecNormalize);
+    }
+    if args
+        .get("order_chain")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::SecOrderChain);
+    }
+    let allow_license: Vec<String> = args
+        .get("allow_license")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let deny_license: Vec<String> = args
+        .get("deny_license")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !allow_license.is_empty() || !deny_license.is_empty() {
+        ops.push(Operation::SecFilterLicense {
+            allow: allow_license,
+            deny: deny_license,
+        });
     }
     let res = process_file_with_options_and_progress(
         &input,
@@ -2386,6 +2431,10 @@ fn tool_sec_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps all 8 symbolic networking/packet operation arguments onto export2-core"
+)]
 fn tool_net_convert(args: &Value) -> Result<Value, String> {
     let input = PathBuf::from(require_str(args, "input")?);
     let output = PathBuf::from(require_str(args, "output")?);
@@ -2460,6 +2509,20 @@ fn tool_net_convert(args: &Value) -> Result<Value, String> {
         .and_then(|n| usize::try_from(n).ok())
     {
         ops.push(Operation::NetLimit { limit });
+    }
+    if let Some(expr) = args.get("bpf").and_then(Value::as_str)
+        && !expr.trim().is_empty()
+    {
+        ops.push(Operation::NetFilterBpf {
+            expr: expr.to_owned(),
+        });
+    }
+    if args
+        .get("extract_dns")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::NetExtractDns);
     }
     let res = process_file_with_options_and_progress(
         &input,
@@ -2691,12 +2754,16 @@ fn tool_list_formats() -> Value {
             "sec-dedupe",
             "sec-sort",
             "sec-normalize",
+            "sec-order-chain",
+            "sec-filter-license",
             "net-filter",
             "net-anonymize-ip",
             "net-dedupe",
             "net-sort",
             "net-strip-payload",
             "net-limit",
+            "net-filter-bpf",
+            "net-extract-dns",
             "optimize",
             "exec",
     ];
@@ -3401,7 +3468,10 @@ fn tool_definitions() -> Value {
                     "dedupe": { "type": "boolean", "description": "Deduplicate items by SHA-256 fingerprint." },
                     "sort": { "type": "string", "description": "Sort key: name, expiry, kind, or fingerprint." },
                     "descending": { "type": "boolean" },
-                    "normalize": { "type": "boolean", "description": "Canonicalize PEM labels, dedupe, and sort." }
+                    "normalize": { "type": "boolean", "description": "Canonicalize PEM labels, dedupe, and sort." },
+                    "order_chain": { "type": "boolean", "description": "Order X.509 PEM certificate chains leaf -> intermediate -> root." },
+                    "allow_license": { "type": "array", "items": { "type": "string" }, "description": "Allowed SPDX license substrings for SBOM filtering." },
+                    "deny_license": { "type": "array", "items": { "type": "string" }, "description": "Denied SPDX license substrings for SBOM filtering (e.g. GPL, AGPL)." }
                 },
                 "required": ["input", "output"]
             }
@@ -3437,7 +3507,9 @@ fn tool_definitions() -> Value {
                     "sort": { "type": "string", "description": "Sort key: timestamp, bytes, port, or name." },
                     "descending": { "type": "boolean" },
                     "strip_payload": { "type": "boolean", "description": "Truncate PCAP/PCAPNG packets to L3/L4 headers and scrub proxy secrets." },
-                    "limit": { "type": "integer", "description": "Maximum records to retain." }
+                    "limit": { "type": "integer", "description": "Maximum records to retain." },
+                    "bpf": { "type": "string", "description": "BPF-style boolean filter expression (e.g. 'tcp and port 443 and not icmp')." },
+                    "extract_dns": { "type": "boolean", "description": "Extract dissected UDP/53 DNS queries or DNS zone records." }
                 },
                 "required": ["input", "output"]
             }

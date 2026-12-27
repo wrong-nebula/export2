@@ -4703,3 +4703,274 @@ MC4CAQAwBQYDK2VwBCIEIHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\n\
     assert!(compiled_net.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::NetStripPayload)));
     assert!(compiled_net.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::NetDedupe)));
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 19 Polish test for X.509 chain/SAN/SPKI, SBOM license audit, PCAP RFC 1071 checksums, IPv6, UDP/53 DNS dissection, and BPF filter"
+)]
+fn wave19_polish_x509_chain_san_sbom_pcap_checksums_dns_and_bpf() {
+    use base64::Engine as _;
+    use export2_core::{AssetPolicy, check_bytes, compile_natural_language_recipe};
+    use std::path::Path;
+
+    // Helper: minimal ASN.1 DER TLV builder for test certs with SAN + 1024-bit RSA SPKI
+    let der_tlv = |tag: u8, payload: &[u8]| -> Vec<u8> {
+        let mut out = vec![tag];
+        if payload.len() < 128 {
+            out.push(payload.len() as u8);
+        } else if payload.len() < 256 {
+            out.push(0x81);
+            out.push(payload.len() as u8);
+        } else {
+            out.push(0x82);
+            out.push(((payload.len() >> 8) & 0xff) as u8);
+            out.push((payload.len() & 0xff) as u8);
+        }
+        out.extend_from_slice(payload);
+        out
+    };
+    let cn_rdn = |cn: &str| -> Vec<u8> {
+        let mut seq = der_tlv(0x06, &[0x55, 0x04, 0x03]);
+        seq.extend_from_slice(&der_tlv(0x0c, cn.as_bytes()));
+        der_tlv(0x30, &der_tlv(0x31, &der_tlv(0x30, &seq)))
+    };
+    let make_cert = |issuer: &str, subject: &str, with_san_and_weak_rsa: bool| -> Vec<u8> {
+        let alg_oid = if with_san_and_weak_rsa {
+            der_tlv(0x30, &der_tlv(0x06, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b])) // RSA-SHA256
+        } else {
+            der_tlv(0x30, &der_tlv(0x06, &[0x2b, 0x65, 0x70])) // Ed25519
+        };
+        let mut val_body = der_tlv(0x17, b"260101000000Z");
+        val_body.extend_from_slice(&der_tlv(0x17, b"280101000000Z"));
+        let mut tbs = der_tlv(0x02, &[0x01, 0x02]);
+        tbs.extend_from_slice(&alg_oid);
+        tbs.extend_from_slice(&cn_rdn(issuer));
+        tbs.extend_from_slice(&der_tlv(0x30, &val_body));
+        tbs.extend_from_slice(&cn_rdn(subject));
+        if with_san_and_weak_rsa {
+            // 1024-bit RSA SubjectPublicKeyInfo (128-byte modulus with leading 0x00 sign byte)
+            let mut modulus = vec![0x00u8; 129];
+            modulus[1] = 0xab;
+            let mut rsa_seq = der_tlv(0x02, &modulus);
+            rsa_seq.extend_from_slice(&der_tlv(0x02, &[0x01, 0x00, 0x01]));
+            let mut bitstr = vec![0x00u8];
+            bitstr.extend_from_slice(&der_tlv(0x30, &rsa_seq));
+            tbs.extend_from_slice(&der_tlv(0x03, &bitstr));
+
+            // X.509 v3 SAN extension (OID 2.5.29.17 -> OCTET STRING -> SEQUENCE { dNSName, iPAddress })
+            let mut gen_names = der_tlv(0x82, b"api.export2.dev");
+            gen_names.extend_from_slice(&der_tlv(0x87, &[203, 0, 113, 10]));
+            let san_octets = der_tlv(0x04, &der_tlv(0x30, &gen_names));
+            let mut san_ext = der_tlv(0x06, &[0x55, 0x1d, 0x11]);
+            san_ext.extend_from_slice(&san_octets);
+            tbs.extend_from_slice(&der_tlv(0x30, &san_ext));
+        }
+        let mut cert = der_tlv(0x30, &tbs);
+        cert.extend_from_slice(&alg_oid);
+        cert.extend_from_slice(&der_tlv(0x03, &[0x00; 33]));
+        der_tlv(0x30, &cert)
+    };
+
+    // 1. Out-of-order PEM chain (Root first, Leaf second) -> broken -> SecOrderChain -> valid + SAN + 1024-bit RSA audit
+    let root_der = make_cert("Export2 Root CA", "Export2 Root CA", false);
+    let leaf_der = make_cert("Export2 Root CA", "api.export2.dev", true);
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let unordered_pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        b64.encode(&root_der),
+        b64.encode(&leaf_der),
+    );
+    let broken_info = inspect_bytes(unordered_pem.as_bytes(), Some(Path::new("chain.pem"))).expect("inspect unordered pem");
+    let broken_sec = broken_info.security.as_ref().expect("sec info");
+    assert_eq!(broken_sec.chain_status.as_deref(), Some("broken"));
+    assert!(broken_sec.sans.contains(&"DNS:api.export2.dev".to_owned()));
+    assert!(broken_sec.sans.contains(&"IP:203.0.113.10".to_owned()));
+    assert!(broken_sec.weak_findings.iter().any(|w| w.contains("1024-bit")));
+
+    let chain_policy = AssetPolicy {
+        require_valid_chain: true,
+        ..AssetPolicy::default()
+    };
+    let chain_audit = check_bytes("chain.pem", unordered_pem.as_bytes(), &chain_policy, false).expect("audit chain");
+    assert!(chain_audit.violations.iter().any(|v| v.code == "sec-broken-chain"));
+    let chain_fixed = check_bytes("chain.pem", unordered_pem.as_bytes(), &chain_policy, true).expect("fix chain");
+    assert!(chain_fixed.fixed);
+    assert_eq!(chain_fixed.violations.len(), 0);
+
+    let ordered_svg = process_bytes(
+        unordered_pem.as_bytes(),
+        Some(Path::new("chain.pem")),
+        &[Operation::SecOrderChain],
+        Some(Format::Svg),
+        None,
+    )
+    .expect("order chain -> svg");
+    assert_eq!(
+        ordered_svg.after.security.as_ref().and_then(|s| s.chain_status.as_deref()),
+        None // SVG output inspect is vector
+    );
+    let ordered_svg_txt = String::from_utf8_lossy(&ordered_svg.bytes);
+    assert!(ordered_svg_txt.contains("id=\"sec-chain-timeline\""));
+    assert!(ordered_svg_txt.contains("CHAIN: VALID"));
+
+    // 2. SBOM copyleft audit + SecFilterLicense + --forbid-copyleft auto-fix
+    let mixed_sbom = br#"{
+      "bomFormat": "CycloneDX",
+      "specVersion": "1.5",
+      "components": [
+        {"type":"library","name":"serde","version":"1.0.230","licenses":[{"license":{"id":"MIT"}}]},
+        {"type":"library","name":"gpl-helper","version":"2.1.0","licenses":[{"license":{"id":"GPL-3.0-only"}}]}
+      ]
+    }"#;
+    let sbom_info = inspect_bytes(mixed_sbom, Some(Path::new("app.sbom"))).expect("inspect sbom");
+    let sbom_sec = sbom_info.security.as_ref().expect("sbom sec");
+    assert_eq!(sbom_sec.copyleft_findings.len(), 1);
+    assert!(sbom_sec.license_counts.iter().any(|(l, _)| l == "GPL-3.0-only"));
+
+    let sbom_policy = AssetPolicy {
+        forbid_copyleft: true,
+        ..AssetPolicy::default()
+    };
+    let sbom_fixed = check_bytes("app.sbom", mixed_sbom, &sbom_policy, true).expect("fix copyleft sbom");
+    assert!(sbom_fixed.fixed);
+    assert_eq!(sbom_fixed.violations.len(), 0);
+    let sbom_svg = process_bytes(mixed_sbom, Some(Path::new("app.sbom")), &[], Some(Format::Svg), None).expect("sbom svg");
+    assert!(String::from_utf8_lossy(&sbom_svg.bytes).contains("id=\"sec-license-summary\""));
+
+    // 3. Networking Polish: PCAP with TCP SYN (port 443), UDP/53 DNS query ("api.export2.dev"), and IPv6 TCP packet
+    let mut pcap = Vec::new();
+    pcap.extend_from_slice(&0xa1b2_c3d4u32.to_le_bytes());
+    pcap.extend_from_slice(&2u16.to_le_bytes());
+    pcap.extend_from_slice(&4u16.to_le_bytes());
+    pcap.extend_from_slice(&0i32.to_le_bytes());
+    pcap.extend_from_slice(&0u32.to_le_bytes());
+    pcap.extend_from_slice(&65535u32.to_le_bytes());
+    pcap.extend_from_slice(&1u32.to_le_bytes());
+    let push_pkt = |buf: &mut Vec<u8>, ts: u32, frame: &[u8]| {
+        buf.extend_from_slice(&ts.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+        buf.extend_from_slice(frame);
+    };
+
+    // Pkt 1: IPv4 TCP SYN -> 443 with 12-byte payload
+    let mut tcp_syn = vec![0u8; 66];
+    tcp_syn[12..14].copy_from_slice(&[0x08, 0x00]);
+    tcp_syn[14] = 0x45;
+    tcp_syn[16..18].copy_from_slice(&52u16.to_be_bytes());
+    tcp_syn[22] = 64;
+    tcp_syn[23] = 6;
+    tcp_syn[26..30].copy_from_slice(&[192, 168, 50, 77]);
+    tcp_syn[30..34].copy_from_slice(&[203, 0, 113, 44]);
+    tcp_syn[34..36].copy_from_slice(&54321u16.to_be_bytes());
+    tcp_syn[36..38].copy_from_slice(&443u16.to_be_bytes());
+    tcp_syn[46] = 0x50;
+    tcp_syn[47] = 0x02; // SYN flag
+    tcp_syn[54..66].copy_from_slice(b"HELLO_SECRET");
+    push_pkt(&mut pcap, 1_735_296_001, &tcp_syn);
+
+    // Pkt 2: IPv4 UDP/53 DNS query for api.export2.dev (QTYPE=A)
+    let mut dns_payload = vec![
+        0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    for lbl in ["api", "export2", "dev"] {
+        dns_payload.push(lbl.len() as u8);
+        dns_payload.extend_from_slice(lbl.as_bytes());
+    }
+    dns_payload.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x01]);
+    let udp_len = (8 + dns_payload.len()) as u16;
+    let ip_len = 20 + udp_len;
+    let mut dns_frame = vec![0u8; 14 + usize::from(ip_len)];
+    dns_frame[12..14].copy_from_slice(&[0x08, 0x00]);
+    dns_frame[14] = 0x45;
+    dns_frame[16..18].copy_from_slice(&ip_len.to_be_bytes());
+    dns_frame[22] = 64;
+    dns_frame[23] = 17;
+    dns_frame[26..30].copy_from_slice(&[10, 1, 2, 3]);
+    dns_frame[30..34].copy_from_slice(&[8, 8, 8, 8]);
+    dns_frame[34..36].copy_from_slice(&53000u16.to_be_bytes());
+    dns_frame[36..38].copy_from_slice(&53u16.to_be_bytes());
+    dns_frame[38..40].copy_from_slice(&udp_len.to_be_bytes());
+    dns_frame[42..].copy_from_slice(&dns_payload);
+    push_pkt(&mut pcap, 1_735_296_002, &dns_frame);
+
+    // Pkt 3: IPv6 TCP packet (2001:db8:1::42 -> 2001:db8:2::80)
+    let mut v6_frame = vec![0u8; 74];
+    v6_frame[12..14].copy_from_slice(&[0x86, 0xdd]);
+    v6_frame[14] = 0x60;
+    v6_frame[20] = 6; // TCP
+    v6_frame[22..38].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x42]);
+    v6_frame[38..54].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80]);
+    v6_frame[54..56].copy_from_slice(&40000u16.to_be_bytes());
+    v6_frame[56..58].copy_from_slice(&8443u16.to_be_bytes());
+    v6_frame[66] = 0x50;
+    push_pkt(&mut pcap, 1_735_296_003, &v6_frame);
+
+    let rich_info = inspect_bytes(&pcap, Some(Path::new("rich.pcap"))).expect("inspect rich pcap");
+    let rich_net = rich_info.network.as_ref().expect("rich net");
+    assert_eq!(rich_net.record_count, 3);
+    assert_eq!(rich_net.tcp_syn_count, 1);
+    assert!(rich_net.dns_queries.contains(&"api.export2.dev".to_owned()));
+    assert_ne!(rich_net.top_talkers.len(), 0);
+
+    // Verify RFC 1071 IPv4 checksum after NetAnonymizeIp + NetStripPayload!
+    let sanitized = process_bytes(
+        &pcap,
+        Some(Path::new("rich.pcap")),
+        &[
+            Operation::NetFilterBpf {
+                expr: "tcp and port 443 and syn".to_owned(),
+            },
+            Operation::NetAnonymizeIp { ipv4_prefix_bits: 24 },
+            Operation::NetStripPayload,
+        ],
+        Some(Format::Pcap),
+        None,
+    )
+    .expect("bpf + anonymize + strip pcap");
+    assert_eq!(sanitized.after.network.as_ref().expect("after").record_count, 1);
+    // Extract first PCAP frame at offset 24+16 = 40
+    let incl_len = u32::from_le_bytes([
+        sanitized.bytes[32],
+        sanitized.bytes[33],
+        sanitized.bytes[34],
+        sanitized.bytes[35],
+    ]) as usize;
+    assert_eq!(incl_len, 54);
+    let out_frame = &sanitized.bytes[40..40 + incl_len];
+    assert_eq!(out_frame[26..30], [192, 168, 50, 0]);
+    assert_eq!(u16::from_be_bytes([out_frame[16], out_frame[17]]), 40);
+    // RFC 1071 verification: 16-bit one's complement sum over valid IPv4 header == 0xffff -> !sum == 0
+    let mut sum: u32 = 0;
+    for c in out_frame[14..34].chunks_exact(2) {
+        sum = sum.wrapping_add(u32::from(u16::from_be_bytes([c[0], c[1]])));
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    assert_eq!(!(sum as u16), 0, "recalculated IPv4 header checksum must be RFC 1071 valid");
+
+    // Extract DNS queries -> BIND Zone & verify #net-top-talkers in SVG
+    let extracted_dns = process_bytes(
+        &pcap,
+        Some(Path::new("rich.pcap")),
+        &[Operation::NetExtractDns],
+        Some(Format::DnsZone),
+        None,
+    )
+    .expect("extract dns -> zone");
+    assert!(String::from_utf8_lossy(&extracted_dns.bytes).contains("api.export2.dev"));
+    let rich_svg = process_bytes(&pcap, Some(Path::new("rich.pcap")), &[], Some(Format::Svg), None)
+        .expect("rich pcap -> svg");
+    assert!(String::from_utf8_lossy(&rich_svg.bytes).contains("id=\"net-top-talkers\""));
+
+    // 4. NL compiler emits Wave 19 Polish ops
+    let nl_sec = compile_natural_language_recipe("order chain strip copyleft export to pem");
+    assert!(nl_sec.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SecOrderChain)));
+    assert!(nl_sec.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SecFilterLicense { .. })));
+    let nl_net = compile_natural_language_recipe("extract dns bpf tcp and port 443 export to zone");
+    assert!(nl_net.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::NetExtractDns)));
+    assert!(nl_net.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::NetFilterBpf { .. })));
+}
