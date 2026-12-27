@@ -1562,6 +1562,56 @@ export function getSampleAssets(): SampleAsset[] {
           "t144 l4 o3 c g a f c g c2\n",
       ),
     },
+    {
+      id: "sample-mxl",
+      label: "Compressed MXL",
+      name: "canon.mxl",
+      kindLabel: "MXL · Compressed Score",
+      bytesBase64: buildSampleMxlBase64(),
+    },
+    {
+      id: "sample-midcsv",
+      label: "Midicsv Groove",
+      name: "groove.midcsv",
+      kindLabel: "Midicsv · Synth + Drums",
+      bytesBase64: utf8ToBase64(
+        "0, 0, Header, 1, 3, 480\n" +
+          "1, 0, Start_track\n" +
+          '1, 0, Title_t, "Studio Groove"\n' +
+          "1, 0, Time_signature, 4, 2, 24, 8\n" +
+          '1, 0, Key_signature, 0, "major"\n' +
+          "1, 0, Tempo, 500000\n" +
+          "1, 1920, End_track\n" +
+          "2, 0, Start_track\n" +
+          '2, 0, Title_t, "Electric Piano"\n' +
+          "2, 0, Program_c, 0, 4\n" +
+          "2, 0, Note_on_c, 0, 60, 96\n" +
+          "2, 0, Note_on_c, 0, 64, 92\n" +
+          "2, 0, Note_on_c, 0, 67, 94\n" +
+          "2, 960, Note_off_c, 0, 60, 0\n" +
+          "2, 960, Note_off_c, 0, 64, 0\n" +
+          "2, 960, Note_off_c, 0, 67, 0\n" +
+          "2, 960, Note_on_c, 0, 65, 98\n" +
+          "2, 960, Note_on_c, 0, 69, 95\n" +
+          "2, 960, Note_on_c, 0, 72, 100\n" +
+          "2, 1920, Note_off_c, 0, 65, 0\n" +
+          "2, 1920, Note_off_c, 0, 69, 0\n" +
+          "2, 1920, Note_off_c, 0, 72, 0\n" +
+          "2, 1920, End_track\n" +
+          "3, 0, Start_track\n" +
+          '3, 0, Title_t, "Drums"\n' +
+          "3, 0, Note_on_c, 9, 36, 110\n" +
+          "3, 240, Note_off_c, 9, 36, 0\n" +
+          "3, 480, Note_on_c, 9, 38, 100\n" +
+          "3, 720, Note_off_c, 9, 38, 0\n" +
+          "3, 960, Note_on_c, 9, 36, 110\n" +
+          "3, 1200, Note_off_c, 9, 36, 0\n" +
+          "3, 1440, Note_on_c, 9, 38, 104\n" +
+          "3, 1680, Note_off_c, 9, 38, 0\n" +
+          "3, 1920, End_track\n" +
+          "0, 0, End_of_file\n",
+      ),
+    },
   ];
   return cachedSamples;
 }
@@ -1615,4 +1665,91 @@ function buildSampleDstBase64(): string {
     out[off++] = b2;
   }
   return bytesToBase64(out);
+}
+
+function buildSampleMxlBase64(): string {
+  const containerXml =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<container><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>\n';
+  const scoreXml =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<score-partwise version="4.0">\n' +
+    "  <work><work-title>Canon in D</work-title></work>\n" +
+    '  <part-list><score-part id="P1"><part-name>Strings</part-name></score-part></part-list>\n' +
+    '  <part id="P1"><measure number="1">\n' +
+    "    <attributes><divisions>2</divisions><key><fifths>2</fifths><mode>major</mode></key><time><beats>4</beats><beat-type>4</beat-type></time></attributes>\n" +
+    '    <direction><sound tempo="104"/></direction>\n' +
+    '    <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>2</duration><tie type="start"/><type>quarter</type></note>\n' +
+    '    <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>2</duration><tie type="stop"/><type>quarter</type></note>\n' +
+    "    <note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type></note>\n" +
+    "    <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type></note>\n" +
+    "  </measure></part>\n</score-partwise>\n";
+  return bytesToBase64(
+    buildStoredZip([
+      { path: "META-INF/container.xml", data: new TextEncoder().encode(containerXml) },
+      { path: "score.musicxml", data: new TextEncoder().encode(scoreXml) },
+    ]),
+  );
+}
+
+function crc32Bytes(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) {
+    crc ^= data[i];
+    for (let b = 0; b < 8; b++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildStoredZip(files: { path: string; data: Uint8Array }[]): Uint8Array {
+  const enc = new TextEncoder();
+  const locals: Uint8Array[] = [];
+  const centrals: Uint8Array[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const nameBytes = enc.encode(f.path);
+    const crc = crc32Bytes(f.data);
+    const lh = new Uint8Array(30 + nameBytes.length + f.data.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, f.data.length, true);
+    lv.setUint32(22, f.data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lh.set(nameBytes, 30);
+    lh.set(f.data, 30 + nameBytes.length);
+    locals.push(lh);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, f.data.length, true);
+    cv.setUint32(24, f.data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    centrals.push(ch);
+    offset += lh.length;
+  }
+  const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+
+  const out = new Uint8Array(offset + cdSize + 22);
+  let pos = 0;
+  for (const l of locals) { out.set(l, pos); pos += l.length; }
+  for (const c of centrals) { out.set(c, pos); pos += c.length; }
+  out.set(eocd, pos);
+  return out;
 }

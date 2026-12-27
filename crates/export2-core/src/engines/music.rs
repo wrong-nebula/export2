@@ -322,9 +322,51 @@ fn build_inspection(format: Format, byte_size: usize, doc: &MusicDoc) -> AssetIn
         has_lyrics: !doc.lyrics.is_empty(),
         lyric_count: doc.lyrics.len(),
         chord_count: doc.chords.len(),
+        detected_chords: detect_chord_progression(doc),
         preview_tracks,
     });
     info
+}
+
+fn detect_chord_progression(doc: &MusicDoc) -> Vec<String> {
+    if !doc.chords.is_empty() {
+        let mut out = Vec::new();
+        for c in &doc.chords {
+            if out.last().map(String::as_str) != Some(c.symbol.as_str()) {
+                out.push(c.symbol.clone());
+                if out.len() >= 16 {
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+    let measure_ticks =
+        (u64::from(doc.ppq) * 4 * u64::from(doc.time_num)) / u64::from(doc.time_den.max(1));
+    let total_measures = doc.total_ticks().div_ceil(measure_ticks.max(1)).min(16);
+    let mut out = Vec::new();
+    for m in 0..total_measures {
+        let m_start = m * measure_ticks;
+        let m_end = m_start + measure_ticks;
+        let mut pcs = Vec::new();
+        for tr in &doc.tracks {
+            if tr.channel == 9 {
+                continue;
+            }
+            for n in &tr.notes {
+                if n.start_tick >= m_start && n.start_tick < m_end {
+                    pcs.push(n.pitch % 12);
+                }
+            }
+        }
+        if !pcs.is_empty() {
+            let sym = infer_chord_from_pcs(&pcs);
+            if out.last().map(String::as_str) != Some(sym.as_str()) {
+                out.push(sym);
+            }
+        }
+    }
+    out
 }
 
 /// Processes any Wave 15 music asset with symbolic operations and converts to `target`.
@@ -806,6 +848,95 @@ fn apply_ops(doc: &mut MusicDoc, ops: &[Operation]) -> Vec<String> {
                 }
                 log.push("music-merge (collapsed tracks)".to_owned());
             }
+            Operation::MusicSwing {
+                amount,
+                grid_divisions,
+            } => {
+                let ratio = if amount.is_finite() {
+                    amount.clamp(0.0, 0.5)
+                } else {
+                    0.33
+                };
+                let div = if *grid_divisions == 16 { 16u64 } else { 8u64 };
+                let step = (u64::from(doc.ppq) * 4 / div).max(1);
+                let pair = step * 2;
+                let shift_ticks = ((step as f64) * ratio).round() as u64;
+                if shift_ticks > 0 {
+                    for tr in &mut doc.tracks {
+                        for n in &mut tr.notes {
+                            let phase = n.start_tick % pair;
+                            let dist_offbeat = phase.abs_diff(step);
+                            if dist_offbeat <= (step / 4).max(1) {
+                                n.start_tick = n.start_tick.saturating_add(shift_ticks);
+                                n.duration_ticks = n.duration_ticks.saturating_sub(shift_ticks).max(1);
+                            }
+                        }
+                        tr.notes.sort_by_key(|n| (n.start_tick, n.pitch));
+                    }
+                }
+                log.push(format!("music-swing ({:.0}%, 1/{div})", ratio * 100.0));
+            }
+            Operation::MusicArpeggiate {
+                step_divisions,
+                direction,
+            } => {
+                let div = match step_divisions {
+                    8 | 16 | 32 => u64::from(*step_divisions),
+                    _ => 16,
+                };
+                let dir = direction.trim().to_ascii_lowercase();
+                let step = (u64::from(doc.ppq) * 4 / div).max(1);
+                for tr in &mut doc.tracks {
+                    if tr.channel == 9 {
+                        continue;
+                    }
+                    let mut out_notes = Vec::with_capacity(tr.notes.len() * 2);
+                    let mut idx = 0usize;
+                    while idx < tr.notes.len() {
+                        let start = tr.notes[idx].start_tick;
+                        let mut group = vec![tr.notes[idx].clone()];
+                        while idx + 1 < tr.notes.len() && tr.notes[idx + 1].start_tick == start {
+                            idx += 1;
+                            group.push(tr.notes[idx].clone());
+                        }
+                        if group.len() <= 1 {
+                            out_notes.extend(group);
+                        } else {
+                            group.sort_by_key(|n| n.pitch);
+                            let span = group.iter().map(|n| n.duration_ticks).max().unwrap_or(step);
+                            let mut seq: Vec<MusicNote> = match dir.as_str() {
+                                "down" => {
+                                    group.reverse();
+                                    group
+                                }
+                                "up-down" => {
+                                    let mut full = group.clone();
+                                    if group.len() >= 3 {
+                                        for rev in group[1..group.len() - 1].iter().rev() {
+                                            full.push(rev.clone());
+                                        }
+                                    }
+                                    full
+                                }
+                                _ => group,
+                            };
+                            let seq_len = seq.len().max(1);
+                            let n_steps = (span / step).clamp(seq_len as u64, 32) as usize;
+                            for k in 0..n_steps {
+                                let mut n = seq[k % seq_len].clone();
+                                n.start_tick = start.saturating_add((k as u64) * step);
+                                n.duration_ticks = step.max(1);
+                                out_notes.push(n);
+                            }
+                            seq.clear();
+                        }
+                        idx += 1;
+                    }
+                    out_notes.sort_by_key(|n| (n.start_tick, n.pitch));
+                    tr.notes = out_notes;
+                }
+                log.push(format!("music-arpeggiate ({dir}, 1/{div})"));
+            }
             Operation::Optimize => {
                 // Drop empty tracks and deduplicate identical overlapping notes.
                 doc.tracks.retain(|t| !t.notes.is_empty());
@@ -1134,6 +1265,9 @@ fn parse_musicxml(bytes: &[u8]) -> Result<MusicDoc> {
     let mut in_lyric = false;
     let mut note_is_chord = false;
     let mut note_is_rest = false;
+    let mut note_tie_start = false;
+    let mut note_tie_stop = false;
+    let mut open_ties: HashMap<u8, usize> = HashMap::new();
     let mut note_step = 'C';
     let mut note_alter = 0i8;
     let mut note_octave = 4i8;
@@ -1167,15 +1301,27 @@ fn parse_musicxml(bytes: &[u8]) -> Result<MusicDoc> {
                         cur_tick = 0;
                         last_note_tick = 0;
                         divisions = 1;
+                        open_ties.clear();
                     }
                     "note" => {
                         in_note = true;
                         note_is_chord = false;
                         note_is_rest = false;
+                        note_tie_start = false;
+                        note_tie_stop = false;
                         note_step = 'C';
                         note_alter = 0;
                         note_octave = 4;
                         note_dur = divisions.max(1);
+                    }
+                    "tie" if in_note => {
+                        if let Some(kind) = xml_attr(e, b"type") {
+                            if kind.eq_ignore_ascii_case("start") {
+                                note_tie_start = true;
+                            } else if kind.eq_ignore_ascii_case("stop") {
+                                note_tie_stop = true;
+                            }
+                        }
                     }
                     "backup" => in_backup = true,
                     "forward" => in_forward = true,
@@ -1201,6 +1347,15 @@ fn parse_musicxml(bytes: &[u8]) -> Result<MusicDoc> {
                 match name.as_str() {
                     "chord" if in_note => note_is_chord = true,
                     "rest" if in_note => note_is_rest = true,
+                    "tie" if in_note => {
+                        if let Some(kind) = xml_attr(e, b"type") {
+                            if kind.eq_ignore_ascii_case("start") {
+                                note_tie_start = true;
+                            } else if kind.eq_ignore_ascii_case("stop") {
+                                note_tie_stop = true;
+                            }
+                        }
+                    }
                     "sound" => {
                         if let Some(t) = xml_attr(e, b"tempo")
                             && let Ok(bpm) = t.parse::<f64>()
@@ -1311,13 +1466,29 @@ fn parse_musicxml(bytes: &[u8]) -> Result<MusicDoc> {
                             && let Some(tr) = cur_track.as_mut()
                         {
                             let pitch = step_alter_oct_to_midi(note_step, note_alter, note_octave);
-                            tr.notes.push(MusicNote {
-                                start_tick: start,
-                                duration_ticks: note_dur.max(1),
-                                pitch,
-                                velocity: 90,
-                                channel: tr.channel,
-                            });
+                            if note_tie_stop
+                                && let Some(&prev_idx) = open_ties.get(&pitch)
+                                && let Some(prev_note) = tr.notes.get_mut(prev_idx)
+                            {
+                                prev_note.duration_ticks = prev_note
+                                    .duration_ticks
+                                    .saturating_add(note_dur.max(1));
+                                if !note_tie_start {
+                                    open_ties.remove(&pitch);
+                                }
+                            } else {
+                                let new_idx = tr.notes.len();
+                                tr.notes.push(MusicNote {
+                                    start_tick: start,
+                                    duration_ticks: note_dur.max(1),
+                                    pitch,
+                                    velocity: 90,
+                                    channel: tr.channel,
+                                });
+                                if note_tie_start {
+                                    open_ties.insert(pitch, new_idx);
+                                }
+                            }
                         }
                         if !note_is_chord {
                             last_note_tick = cur_tick;
@@ -1776,14 +1947,15 @@ fn parse_lilypond(bytes: &[u8]) -> Result<MusicDoc> {
         .collect::<Vec<_>>()
         .join("\n");
 
-    let mut staff_blocks: Vec<String> = Vec::new();
+    let mut staff_blocks: Vec<(String, Option<u8>)> = Vec::new();
     let mut search_from = 0usize;
     while let Some(rel) = stripped[search_from..].find("\\new Staff") {
         let start = search_from + rel;
         if let Some(brace_rel) = stripped[start..].find('{') {
             let bstart = start + brace_rel;
+            let rel_ref = extract_lily_relative_ref(&stripped[start..bstart]);
             if let Some(bend) = find_matching_brace(&stripped, bstart) {
-                staff_blocks.push(stripped[bstart + 1..bend].to_owned());
+                staff_blocks.push((stripped[bstart + 1..bend].to_owned(), rel_ref));
                 search_from = bend + 1;
                 continue;
             }
@@ -1796,13 +1968,14 @@ fn parse_lilypond(bytes: &[u8]) -> Result<MusicDoc> {
             && let Some(br) = stripped[rel..].find('{')
             && let Some(end) = find_matching_brace(&stripped, rel + br)
         {
-            staff_blocks.push(stripped[rel + br + 1..end].to_owned());
+            let rel_ref = extract_lily_relative_ref(&stripped[rel..rel + br]).or(Some(60));
+            staff_blocks.push((stripped[rel + br + 1..end].to_owned(), rel_ref));
         } else {
-            staff_blocks.push(stripped);
+            staff_blocks.push((stripped, None));
         }
     }
 
-    for (idx, block) in staff_blocks.iter().enumerate() {
+    for (idx, (block, mut rel_prev)) in staff_blocks.iter().cloned().enumerate() {
         let ch = (idx % 15) as u8;
         let mut tr = MusicTrack {
             name: format!("Staff {}", idx + 1),
@@ -1812,11 +1985,23 @@ fn parse_lilypond(bytes: &[u8]) -> Result<MusicDoc> {
         };
         let mut tick = 0u64;
         let mut last_dur_ticks = u64::from(doc.ppq); // quarter note default
-        let tokens = tokenize_lilypond(block);
+        let tokens = tokenize_lilypond(&block);
         let mut ti = 0usize;
         while ti < tokens.len() {
             let tok = &tokens[ti];
             if tok.starts_with('\\') {
+                if tok == "\\relative" {
+                    if let Some(next_tok) = tokens.get(ti + 1)
+                        && let Some((ref_p, _)) = parse_lily_pitch(next_tok)
+                    {
+                        rel_prev = Some(ref_p);
+                        ti += 2;
+                    } else {
+                        rel_prev = Some(60);
+                        ti += 1;
+                    }
+                    continue;
+                }
                 // Skip commands like \clef treble, \key c \major, \time 4/4, \tempo 4 = 120
                 if matches!(tok.as_str(), "\\clef" | "\\time" | "\\override") {
                     ti += 2;
@@ -1832,9 +2017,16 @@ fn parse_lilypond(bytes: &[u8]) -> Result<MusicDoc> {
             if tok.starts_with('<') && tok.ends_with('>') {
                 let inner = &tok[1..tok.len() - 1];
                 let mut chord_pitches = Vec::new();
-                for sub in inner.split_whitespace() {
-                    if let Some((p, _)) = parse_lily_pitch(sub) {
+                let mut chord_prev = rel_prev;
+                for (ci, sub) in inner.split_whitespace().enumerate() {
+                    if let Some((p, _)) = parse_lily_pitch_with_rel(sub, chord_prev) {
                         chord_pitches.push(p);
+                        if ci == 0 && rel_prev.is_some() {
+                            rel_prev = Some(p);
+                        }
+                        if chord_prev.is_some() {
+                            chord_prev = Some(p);
+                        }
                     }
                 }
                 // Check trailing duration if attached to next token or inside
@@ -1876,7 +2068,10 @@ fn parse_lilypond(bytes: &[u8]) -> Result<MusicDoc> {
                 ti += 1;
                 continue;
             }
-            if let Some((pitch, dur_tail)) = parse_lily_pitch(tok) {
+            if let Some((pitch, dur_tail)) = parse_lily_pitch_with_rel(tok, rel_prev) {
+                if rel_prev.is_some() {
+                    rel_prev = Some(pitch);
+                }
                 let dur = parse_lily_duration(dur_tail, doc.ppq).unwrap_or(last_dur_ticks);
                 last_dur_ticks = dur;
                 tr.notes.push(MusicNote {
@@ -1923,7 +2118,7 @@ fn tokenize_lilypond(s: &str) -> Vec<String> {
     let bytes = s.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i].is_ascii_whitespace() || matches!(bytes[i], b'|' | b'{' | b'}' | b'~') {
+        if bytes[i].is_ascii_whitespace() || matches!(bytes[i], b'|' | b'{' | b'}' | b'>' | b'~') {
             i += 1;
             continue;
         }
@@ -1955,9 +2150,82 @@ fn tokenize_lilypond(s: &str) -> Vec<String> {
         {
             i += 1;
         }
+        if i == start {
+            i += 1;
+            continue;
+        }
         out.push(s[start..i].to_owned());
     }
     out
+}
+
+fn extract_lily_relative_ref(header: &str) -> Option<u8> {
+    let idx = header.find("\\relative")?;
+    let after = header[idx + 9..].trim();
+    let tok = after.split_whitespace().next()?;
+    parse_lily_pitch(tok).map(|(p, _)| p).or(Some(60))
+}
+
+fn parse_lily_pitch_with_rel(tok: &str, rel_prev: Option<u8>) -> Option<(u8, &str)> {
+    let Some(prev) = rel_prev else {
+        return parse_lily_pitch(tok);
+    };
+    let mut chars = tok.chars();
+    let first = chars.next()?;
+    if !matches!(first, 'a'..='g') {
+        return None;
+    }
+    let step = first.to_ascii_uppercase();
+    let rest = &tok[1..];
+    let (alter, after_acc) = if let Some(r) = rest.strip_prefix("isis") {
+        (2i8, r)
+    } else if let Some(r) = rest.strip_prefix("eses") {
+        (-2i8, r)
+    } else if let Some(r) = rest.strip_prefix("is") {
+        (1i8, r)
+    } else if let Some(r) = rest.strip_prefix("es") {
+        (-1i8, r)
+    } else if let Some(r) = rest.strip_prefix('s') {
+        (1i8, r)
+    } else if let Some(r) = rest.strip_prefix('f') {
+        (-1i8, r)
+    } else {
+        (0i8, rest)
+    };
+    let mut oct_shift = 0i8;
+    let mut idx = 0usize;
+    for ch in after_acc.chars() {
+        match ch {
+            '\'' => {
+                oct_shift += 1;
+                idx += 1;
+            }
+            ',' => {
+                oct_shift -= 1;
+                idx += 1;
+            }
+            _ => break,
+        }
+    }
+    let dur_tail = &after_acc[idx..];
+    if !dur_tail.is_empty()
+        && !dur_tail
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit() || c == '.')
+    {
+        return None;
+    }
+    let prev_oct = (i16::from(prev / 12) - 1) as i8;
+    let base = i16::from(step_alter_oct_to_midi(step, alter, prev_oct));
+    let mut best = base;
+    for cand in [base - 12, base, base + 12] {
+        if (cand - i16::from(prev)).abs() < (best - i16::from(prev)).abs() {
+            best = cand;
+        }
+    }
+    let final_pitch = (best + i16::from(oct_shift) * 12).clamp(0, 127) as u8;
+    Some((final_pitch, dur_tail))
 }
 
 fn parse_lily_pitch(tok: &str) -> Option<(u8, &str)> {
@@ -2548,12 +2816,15 @@ fn parse_midcsv(bytes: &[u8]) -> Result<MusicDoc> {
                 let vel = cols[5].parse::<u8>().unwrap_or(0).min(127);
                 if vel > 0 {
                     active.entry((track_id, ch, pitch)).or_default().push((tick, vel));
-                    tracks_by_id.entry(track_id).or_insert_with(|| MusicTrack {
+                    let tr = tracks_by_id.entry(track_id).or_insert_with(|| MusicTrack {
                         name: format!("Track {track_id}"),
                         channel: ch,
                         program: 0,
                         notes: Vec::new(),
                     });
+                    if tr.notes.is_empty() {
+                        tr.channel = ch;
+                    }
                 } else if let Some(stack) = active.get_mut(&(track_id, ch, pitch))
                     && let Some((st, v)) = stack.pop()
                     && let Some(tr) = tracks_by_id.get_mut(&track_id)
@@ -3234,12 +3505,13 @@ fn render_piano_roll_svg(doc: &MusicDoc) -> String {
     let canvas_w = 1040.0f64;
     let canvas_h = 560.0f64;
     let header_h = 54.0f64;
-    let footer_h = 34.0f64;
+    let vel_h = 44.0f64;
+    let footer_h = 30.0f64;
     let key_w = 56.0f64;
     let plot_x = key_w;
     let plot_y = header_h;
     let plot_w = canvas_w - key_w - 16.0;
-    let plot_h = canvas_h - header_h - footer_h;
+    let plot_h = canvas_h - header_h - vel_h - footer_h - 16.0;
 
     let min_p = doc
         .tracks
@@ -3348,16 +3620,33 @@ fn render_piano_roll_svg(doc: &MusicDoc) -> String {
         beat_idx += beat_step;
     }
 
-    // Chord annotations along top rail
-    for chord in doc.chords.iter().take(48) {
-        let chord_x = plot_x + ((chord.tick as f64) / (total_ticks as f64)) * plot_w;
-        if chord_x >= plot_x && chord_x <= plot_x + plot_w - 20.0 {
-            let _ = writeln!(
-                out,
-                "  <text x=\"{chord_x:.1}\" y=\"{:.1}\" fill=\"#fbbf24\" font-family=\"ui-monospace,monospace\" font-size=\"10\" font-weight=\"600\">{}</text>",
-                plot_y + 12.0,
-                escape_xml(&chord.symbol)
-            );
+    // Chord annotations along top rail (explicit or auto-detected per measure)
+    if doc.chords.is_empty() {
+        let detected = detect_chord_progression(doc);
+        let m_ticks = (ppq * 4 * u64::from(doc.time_num)) / u64::from(doc.time_den.max(1));
+        for (mi, sym) in detected.iter().take(16).enumerate() {
+            let chord_x = plot_x + (((mi as u64) * m_ticks) as f64 / (total_ticks as f64)) * plot_w;
+            if chord_x >= plot_x && chord_x <= plot_x + plot_w - 24.0 {
+                let _ = writeln!(
+                    out,
+                    "  <text x=\"{:.1}\" y=\"{:.1}\" fill=\"#fbbf24\" font-family=\"ui-monospace,monospace\" font-size=\"10\" font-weight=\"600\">{}</text>",
+                    chord_x + 3.0,
+                    plot_y + 12.0,
+                    escape_xml(sym)
+                );
+            }
+        }
+    } else {
+        for chord in doc.chords.iter().take(48) {
+            let chord_x = plot_x + ((chord.tick as f64) / (total_ticks as f64)) * plot_w;
+            if chord_x >= plot_x && chord_x <= plot_x + plot_w - 20.0 {
+                let _ = writeln!(
+                    out,
+                    "  <text x=\"{chord_x:.1}\" y=\"{:.1}\" fill=\"#fbbf24\" font-family=\"ui-monospace,monospace\" font-size=\"10\" font-weight=\"600\">{}</text>",
+                    plot_y + 12.0,
+                    escape_xml(&chord.symbol)
+                );
+            }
         }
     }
 
@@ -3377,6 +3666,32 @@ fn render_piano_roll_svg(doc: &MusicDoc) -> String {
             let _ = writeln!(
                 out,
                 "    <rect x=\"{note_x:.1}\" y=\"{note_y:.1}\" width=\"{note_w:.1}\" height=\"{note_h:.1}\" rx=\"2\" fill=\"{color}\" fill-opacity=\"{opacity:.2}\"/>"
+            );
+        }
+    }
+    out.push_str("  </g>\n");
+
+    // Velocity stem strip
+    let vel_y = plot_y + plot_h + 18.0;
+    let _ = writeln!(
+        out,
+        "  <rect x=\"{plot_x:.1}\" y=\"{vel_y:.1}\" width=\"{plot_w:.1}\" height=\"{vel_h:.1}\" fill=\"#0f172a\" stroke=\"#1e293b\" stroke-width=\"0.6\"/>"
+    );
+    let _ = writeln!(
+        out,
+        "  <text x=\"6\" y=\"{:.1}\" fill=\"#64748b\" font-family=\"ui-monospace,monospace\" font-size=\"9\">VEL</text>",
+        vel_y + vel_h * 0.6
+    );
+    out.push_str("  <g id=\"piano-roll-velocity\">\n");
+    for (ti, tr) in doc.tracks.iter().enumerate() {
+        let color = TRACK_PALETTE[ti % TRACK_PALETTE.len()];
+        for note in tr.notes.iter().take(2000) {
+            let vx = plot_x + ((note.start_tick as f64) / (total_ticks as f64)) * plot_w;
+            let bar_h = (f64::from(note.velocity) / 127.0) * (vel_h - 6.0);
+            let by = vel_y + vel_h - 2.0 - bar_h;
+            let _ = writeln!(
+                out,
+                "    <rect x=\"{vx:.1}\" y=\"{by:.1}\" width=\"2.5\" height=\"{bar_h:.1}\" rx=\"1\" fill=\"{color}\" fill-opacity=\"0.85\"/>"
             );
         }
     }

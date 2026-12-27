@@ -245,6 +245,8 @@ propTest(
       { op: "music-trim", start_beats: 1, end_beats: 8 },
       { op: "music-humanize", timing_ms: 10, velocity_range: 12 },
       { op: "music-merge" },
+      { op: "music-swing", amount: 0.33, grid_divisions: 8 },
+      { op: "music-arpeggiate", step_divisions: 16, direction: "up-down" },
     ];
     const cli = buildCliCommand("prelude.musicxml", ops, target);
     expect(cli).toContain("export2 music");
@@ -253,19 +255,23 @@ propTest(
     expect(cli).toContain("--quantize 16");
     expect(cli).toContain("--strip-percussion");
     expect(cli).toContain("--merge-tracks");
+    expect(cli).toContain("--swing 0.33");
+    expect(cli).toContain("--arpeggiate up-down");
 
     const yaml = buildYamlRecipe("Music Pipeline", "musicxml", ops, target);
     expect(yaml).toContain("op: music-transpose");
     expect(yaml).toContain("op: music-quantize");
     expect(yaml).toContain("op: music-humanize");
     expect(yaml).toContain("op: music-merge");
+    expect(yaml).toContain("op: music-swing");
+    expect(yaml).toContain("op: music-arpeggiate");
   }),
 );
 
-// 8. Every built-in Desktop Studio music sample inspects cleanly and renders a Piano-Roll PNG preview
+// 8. Every built-in Desktop Studio music sample (including MXL and Midicsv) inspects cleanly and renders a Piano-Roll PNG preview
 propTest(
-  "All 7 built-in Desktop Studio music fixtures inspect with kind='music' and render preview PNG",
-  { maxRuns: 14 },
+  "All 9 built-in Desktop Studio music fixtures inspect with kind='music' and render preview PNG",
+  { maxRuns: 18 },
   property(
     gen.constantFrom(
       "sample-midi",
@@ -275,6 +281,8 @@ propTest(
       "sample-chordpro",
       "sample-rtttl",
       "sample-mml",
+      "sample-mxl",
+      "sample-midcsv",
     ),
     (sampleId) => {
       const sample = getSampleAssets().find((s) => s.id === sampleId);
@@ -292,4 +300,77 @@ propTest(
       expect(Boolean(res.previewPngBase64 && res.previewPngBase64.length > 32)).toBe(true);
     },
   ),
+);
+
+// 9. Wave 15 Polish: music-arpeggiate reduces chord polyphony to 1 and music-swing preserves note count + renders velocity strip
+propTest(
+  "music-arpeggiate breaks simultaneous chords into rhythmic steps and music-swing preserves note count",
+  { maxRuns: 18 },
+  property(
+    gen.constantFrom<"up" | "down" | "up-down">("up", "down", "up-down"),
+    gen.constantFrom(8, 16, 32),
+    gen.constantFrom(8, 16),
+    (direction, stepDiv, swingGrid) => {
+      const sample = getSampleAssets().find((s) => s.id === "sample-midcsv")!;
+      const arpRes = callWasm<{
+        outputBase64: string;
+        after: { music?: MusicInfo | null };
+      }>("export2_process", {
+        bytesBase64: sample.bytesBase64,
+        fileName: sample.name,
+        ops: [
+          { op: "music-filter-tracks", keep_tracks: [], strip_tracks: [], strip_percussion: true },
+          { op: "music-arpeggiate", step_divisions: stepDiv, direction },
+        ],
+        targetFormat: "midi",
+      });
+      expect(arpRes.after.music?.max_polyphony).toBe(1);
+      const arpNoteCount = arpRes.after.music?.note_count ?? 0;
+      expect(arpNoteCount).toBeGreaterThanOrEqual(6);
+      expect((arpRes.after.music?.detected_chords?.length ?? 0)).toBeGreaterThan(0);
+
+      const swingRes = callWasm<{
+        outputBase64: string;
+        after: { music?: MusicInfo | null };
+      }>("export2_process", {
+        bytesBase64: arpRes.outputBase64,
+        fileName: "arp.mid",
+        ops: [{ op: "music-swing", amount: 0.33, grid_divisions: swingGrid }],
+        targetFormat: "midi",
+      });
+      expect(swingRes.after.music?.note_count).toBe(arpNoteCount);
+      expect((swingRes.after.music?.detected_chords?.length ?? 0)).toBeGreaterThan(0);
+
+      const svgRes = callWasm<{ outputBase64: string }>("export2_process", {
+        bytesBase64: swingRes.outputBase64,
+        fileName: "swung.mid",
+        ops: [],
+        targetFormat: "svg",
+      });
+      expect(b64ToUtf8(svgRes.outputBase64)).toContain('id="piano-roll-velocity"');
+    },
+  ),
+);
+
+// 10. MusicXML <tie> merging and LilyPond \relative pitch tracking invariants
+propTest(
+  "MusicXML <tie> merges consecutive identical pitches and LilyPond \\relative ascends smoothly across octave boundary",
+  { maxRuns: 10 },
+  property(gen.constantFrom("c'", "c''"), (refPitch) => {
+    const ly = `\\version "2.24.0"\n\\score { \\relative ${refPitch} { c4 d e f g a b c } }\n`;
+    const res = callWasm<{ inspection: { music?: MusicInfo | null } }>("export2_inspect", {
+      bytesBase64: utf8ToB64(ly),
+      fileName: "rel.ly",
+    });
+    const baseMidi = refPitch === "c'" ? 60 : 72;
+    expect(res.inspection.music?.min_pitch).toBe(baseMidi);
+    expect(res.inspection.music?.max_pitch).toBe(baseMidi + 12);
+
+    const mxlSample = getSampleAssets().find((s) => s.id === "sample-mxl")!;
+    const mxlRes = callWasm<{ inspection: { music?: MusicInfo | null } }>("export2_inspect", {
+      bytesBase64: mxlSample.bytesBase64,
+      fileName: mxlSample.name,
+    });
+    expect(mxlRes.inspection.music?.note_count).toBe(3); // 2 tied F#4 notes merge into 1 + E4 + D4
+  }),
 );

@@ -500,6 +500,8 @@ fn apply_3d_op(
         | Operation::MusicTrim { .. }
         | Operation::MusicHumanize { .. }
         | Operation::MusicMerge
+        | Operation::MusicSwing { .. }
+        | Operation::MusicArpeggiate { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

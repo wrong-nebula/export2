@@ -755,6 +755,37 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("merge tracks") || lower.contains("collapse tracks") || lower.contains("type 0") {
         ops.push(Operation::MusicMerge);
     }
+    if lower.contains("swing") || lower.contains("shuffle") {
+        let grid_divisions = if lower.contains("16th") || lower.contains("1/16") {
+            16
+        } else {
+            8
+        };
+        ops.push(Operation::MusicSwing {
+            amount: 0.33,
+            grid_divisions,
+        });
+    }
+    if lower.contains("arpeggiat") || lower.contains("arp ") || lower.ends_with(" arp") {
+        let direction = if lower.contains("up-down") || lower.contains("up down") {
+            "up-down"
+        } else if lower.contains("down") {
+            "down"
+        } else {
+            "up"
+        };
+        let step_divisions = if lower.contains("32nd") || lower.contains("1/32") {
+            32
+        } else if lower.contains("8th") || lower.contains("1/8") {
+            8
+        } else {
+            16
+        };
+        ops.push(Operation::MusicArpeggiate {
+            step_divisions,
+            direction: direction.to_owned(),
+        });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),

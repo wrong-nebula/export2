@@ -1404,6 +1404,28 @@ fn tool_music_convert(args: &Value) -> Result<Value, String> {
     {
         ops.push(Operation::MusicMerge);
     }
+    if let Some(amount) = args.get("swing").and_then(Value::as_f64) {
+        let grid_divisions = args
+            .get("swing_grid")
+            .and_then(Value::as_u64)
+            .and_then(|v| u16::try_from(v).ok())
+            .unwrap_or(8);
+        ops.push(Operation::MusicSwing {
+            amount,
+            grid_divisions,
+        });
+    }
+    if let Some(direction) = args.get("arpeggiate").and_then(Value::as_str) {
+        let step_divisions = args
+            .get("arpeggiate_grid")
+            .and_then(Value::as_u64)
+            .and_then(|v| u16::try_from(v).ok())
+            .unwrap_or(16);
+        ops.push(Operation::MusicArpeggiate {
+            step_divisions,
+            direction: direction.to_owned(),
+        });
+    }
 
     let res = process_file_with_options_and_progress(
         &input,
@@ -1463,7 +1485,7 @@ fn tool_music_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 172 formats and 125 operations in one JSON object")]
+#[expect(clippy::too_many_lines, reason = "lists all 172 formats and 127 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -1589,6 +1611,8 @@ fn tool_list_formats() -> Value {
             "music-trim",
             "music-humanize",
             "music-merge",
+            "music-swing",
+            "music-arpeggiate",
             "optimize",
             "exec",
     ];
@@ -2123,7 +2147,11 @@ fn tool_definitions() -> Value {
                     "trim_end_beats": { "type": "number", "description": "Optional exclusive end beat offset." },
                     "humanize_ms": { "type": "number", "description": "Deterministic timing jitter in ms (0..=100)." },
                     "humanize_vel": { "type": "integer", "description": "Deterministic velocity jitter (0..=64)." },
-                    "merge_tracks": { "type": "boolean", "description": "Collapse all tracks into one multi-voice track." }
+                    "merge_tracks": { "type": "boolean", "description": "Collapse all tracks into one multi-voice track." },
+                    "swing": { "type": "number", "description": "Swing/shuffle ratio (0.0..=0.5, e.g. 0.33 for triplet swing)." },
+                    "swing_grid": { "type": "integer", "description": "Swing subdivision grid (8 or 16)." },
+                    "arpeggiate": { "type": "string", "description": "Break chords into arpeggios ('up', 'down', or 'up-down')." },
+                    "arpeggiate_grid": { "type": "integer", "description": "Arpeggio step grid (8, 16, or 32)." }
                 },
                 "required": ["input", "output"]
             }

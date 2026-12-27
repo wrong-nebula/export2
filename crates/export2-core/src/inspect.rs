@@ -601,6 +601,9 @@ pub struct MusicInfo {
     pub lyric_count: usize,
     /// Count of explicit chord annotations (`ChordPro`, `ABC`, `MusicXML`).
     pub chord_count: usize,
+    /// Explicit or automatically inferred per-measure chord progression (up to 16 symbols).
+    #[serde(default)]
+    pub detected_chords: Vec<String>,
     /// Up to 16 leading tracks for instant inspection and UI preview.
     #[serde(default)]
     pub preview_tracks: Vec<MusicTrackPreview>,

@@ -1237,6 +1237,8 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::MusicTrim { .. }
             | Operation::MusicHumanize { .. }
             | Operation::MusicMerge
+            | Operation::MusicSwing { .. }
+            | Operation::MusicArpeggiate { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

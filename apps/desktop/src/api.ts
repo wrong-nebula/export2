@@ -14,6 +14,7 @@ import {
   wasmGeoMerge,
   wasmInspect,
   wasmLocMerge,
+  wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
 } from "./export2Wasm";
@@ -1403,6 +1404,36 @@ export async function combineMergeCad(params: {
   };
 }
 
+export async function combineMergeMusic(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  trackCount: number;
+  noteCount: number;
+  durationSecs: number;
+  tempoBpm: number;
+}> {
+  const res = await wasmMusicMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    trackCount: res.trackCount,
+    noteCount: res.noteCount,
+    durationSecs: res.durationSecs,
+    tempoBpm: res.tempoBpm,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1589,6 +1620,14 @@ export function buildCliCommand(
           break;
         case "music-merge":
           parts.push("--merge-tracks");
+          break;
+        case "music-swing":
+          parts.push(`--swing ${op.amount}`);
+          if (op.grid_divisions !== 8) parts.push(`--swing-grid ${op.grid_divisions}`);
+          break;
+        case "music-arpeggiate":
+          parts.push(`--arpeggiate ${op.direction}`);
+          if (op.step_divisions !== 16) parts.push(`--arp-grid ${op.step_divisions}`);
           break;
       }
       continue;
@@ -2408,6 +2447,12 @@ export function buildYamlRecipe(
       } else if (op.op === "music-humanize") {
         lines.push(`        timing_ms: ${op.timing_ms}`);
         lines.push(`        velocity_range: ${op.velocity_range}`);
+      } else if (op.op === "music-swing") {
+        lines.push(`        amount: ${op.amount}`);
+        lines.push(`        grid_divisions: ${op.grid_divisions}`);
+      } else if (op.op === "music-arpeggiate") {
+        lines.push(`        step_divisions: ${op.step_divisions}`);
+        lines.push(`        direction: ${JSON.stringify(op.direction)}`);
       }
     }
   }

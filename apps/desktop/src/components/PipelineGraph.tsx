@@ -278,6 +278,10 @@ function summarizeOp(op: Operation): string {
       return `humanize ±${op.timing_ms}ms`;
     case "music-merge":
       return "merge tracks";
+    case "music-swing":
+      return `swing ${Math.round(op.amount * 100)}% (1/${op.grid_divisions})`;
+    case "music-arpeggiate":
+      return `arp ${op.direction} 1/${op.step_divisions}`;
     case "optimize":
       return "compact output";
   }

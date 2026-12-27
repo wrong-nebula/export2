@@ -337,6 +337,8 @@ pub(crate) fn process(
             | Operation::MusicTrim { .. }
             | Operation::MusicHumanize { .. }
             | Operation::MusicMerge
+            | Operation::MusicSwing { .. }
+            | Operation::MusicArpeggiate { .. }
             | Operation::Exec { .. } => {}
         }
     }

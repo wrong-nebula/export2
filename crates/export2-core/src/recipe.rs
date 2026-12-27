@@ -646,6 +646,34 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     ),
                 });
             }
+            Operation::MusicSwing {
+                amount,
+                grid_divisions,
+            } if !amount.is_finite()
+                || !(0.0..=0.5).contains(amount)
+                || !matches!(grid_divisions, 8 | 16) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "music-swing requires amount in 0.0..=0.5 and grid_divisions in {{8,16}}, got {amount} / {grid_divisions}"
+                    ),
+                });
+            }
+            Operation::MusicArpeggiate {
+                step_divisions,
+                direction,
+            } if !matches!(step_divisions, 8 | 16 | 32)
+                || !matches!(
+                    direction.trim().to_ascii_lowercase().as_str(),
+                    "up" | "down" | "up-down"
+                ) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "music-arpeggiate requires step_divisions in {{8,16,32}} and direction in up|down|up-down, got {step_divisions} / {direction}"
+                    ),
+                });
+            }
             _ => {}
         }
     }
@@ -1955,6 +1983,24 @@ pub enum Operation {
     },
     /// Merge all tracks in a score or MIDI file into a single unified multi-voice track.
     MusicMerge,
+    /// Apply musical swing/shuffle groove by delaying off-beat subdivisions (`8` or `16`) by `amount` (`0.0..=0.5`).
+    MusicSwing {
+        /// Swing delay ratio (`0.0..=0.5`, where `0.33` = classic triplet jazz swing; defaults to `0.33`).
+        #[serde(default = "default_music_swing_amount")]
+        amount: f64,
+        /// Grid subdivision to swing (`8` = eighth notes, `16` = sixteenth notes; defaults to `8`).
+        #[serde(default = "default_music_swing_grid")]
+        grid_divisions: u16,
+    },
+    /// Break simultaneous chord stacks into rhythmic arpeggio patterns (`"up"`, `"down"`, or `"up-down"`).
+    MusicArpeggiate {
+        /// Arpeggio note step subdivision (`8`, `16`, or `32`; defaults to `16`).
+        #[serde(default = "default_music_arp_step")]
+        step_divisions: u16,
+        /// Traversal order (`"up"`, `"down"`, or `"up-down"`; defaults to `"up"`).
+        #[serde(default = "default_music_arp_dir")]
+        direction: String,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1997,6 +2043,22 @@ const fn default_music_humanize_ms() -> f64 {
 
 const fn default_music_humanize_vel() -> u8 {
     10
+}
+
+const fn default_music_swing_amount() -> f64 {
+    0.33
+}
+
+const fn default_music_swing_grid() -> u16 {
+    8
+}
+
+const fn default_music_arp_step() -> u16 {
+    16
+}
+
+fn default_music_arp_dir() -> String {
+    "up".to_owned()
 }
 
 const fn default_bleed_mm() -> f32 {
@@ -2389,6 +2451,8 @@ impl Operation {
             Self::MusicTrim { .. } => "music-trim",
             Self::MusicHumanize { .. } => "music-humanize",
             Self::MusicMerge => "music-merge",
+            Self::MusicSwing { .. } => "music-swing",
+            Self::MusicArpeggiate { .. } => "music-arpeggiate",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

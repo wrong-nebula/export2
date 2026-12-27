@@ -15,6 +15,7 @@ import {
   combineMergeCad,
   combineMergeGeo,
   combineMergeLocales,
+  combineMergeMusic,
   combineMergePdf,
   combineMergeXlsx,
   combinePackAtlas,
@@ -32,7 +33,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -201,6 +202,7 @@ export function CombineView({
   const [geoMergeFmt, setGeoMergeFmt] = useState<"geojson" | "kml" | "kmz" | "gpx" | "topojson" | "svg">("geojson");
   const [bioMergeFmt, setBioMergeFmt] = useState<"fasta" | "fastq" | "gff3" | "bed" | "pdb" | "sdf" | "svg">("fasta");
   const [cadMergeFmt, setCadMergeFmt] = useState<"dxf" | "gerber" | "kicad-pcb" | "gcode" | "svg" | "stl" | "glb">("dxf");
+  const [musicMergeFmt, setMusicMergeFmt] = useState<"midi" | "musicxml" | "mxl" | "abc" | "lilypond" | "midcsv" | "svg">("midi");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -359,12 +361,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-cad") {
+      if (effectiveMode === "merge-music") {
+        const res = await combineMergeMusic({ items: activeItems, targetFormat: musicMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.trackCount} tracks · ${res.noteCount} notes · ${res.tempoBpm.toFixed(0)} BPM · ${res.durationSecs.toFixed(2)}s · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-cad") {
         const res = await combineMergeCad({ items: activeItems, targetFormat: cadMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -512,6 +525,7 @@ export function CombineView({
     geoMergeFmt,
     bioMergeFmt,
     cadMergeFmt,
+    musicMergeFmt,
     animFmt,
     fps,
   ]);
@@ -576,6 +590,7 @@ export function CombineView({
             { value: "merge-geo", label: "Merge Maps" },
             { value: "merge-bio", label: "Merge Bio" },
             { value: "merge-cad", label: "Merge CAD" },
+            { value: "merge-music", label: "Merge Music" },
           ]}
         />
       </div>
@@ -1065,6 +1080,43 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 cad-merge ${chosen.map((c) => c.name).join(" ")} -o stackup.${cadMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-music" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>
+                        Output Format
+                      </span>
+                      <div className="mini-toggle" role="group" aria-label="Merge Music format">
+                        {(["midi", "musicxml", "mxl", "abc", "lilypond", "midcsv", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={musicMergeFmt === f ? "active" : ""}
+                            onClick={() => setMusicMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Combines selected MIDI, MusicXML, MXL, ABC, LilyPond, ChordPro, RTTTL, MML, or Midicsv scores into one multi-track <code>.{musicMergeFmt === "midi" ? "mid" : musicMergeFmt === "lilypond" ? "ly" : musicMergeFmt}</code> ensemble or Piano-Roll SVG.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 music-merge ${chosen.map((c) => c.name).join(" ")} -o ensemble.${musicMergeFmt === "midi" ? "mid" : musicMergeFmt === "lilypond" ? "ly" : musicMergeFmt}`}
                       </pre>
                     )}
                   </div>

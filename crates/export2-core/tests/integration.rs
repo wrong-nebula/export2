@@ -3599,8 +3599,58 @@ fn wave15_music_midi_musicxml_mxl_abc_lilypond_chordpro_rtttl_mml_midcsv() {
     let chk = check_bytes("prelude.musicxml", score_xml, &pol, false).expect("check music");
     assert!(chk.violations.iter().any(|v| v.code == "max-music-polyphony"));
 
-    let nl = compile_natural_language_recipe("transpose up 3 semitones 140 bpm quantize 16th to musicxml");
+    let nl = compile_natural_language_recipe("transpose up 3 semitones 140 bpm quantize 16th swing arpeggiate up to musicxml");
     assert_eq!(nl.recipe.rules[0].export.format, Some(Format::MusicXml));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MusicTranspose { semitones: 3 })));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MusicQuantize { grid_divisions: 16, .. })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MusicSwing { .. })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MusicArpeggiate { .. })));
+
+    // 6. Wave 15 Polish: MusicXML <tie> merging, LilyPond \relative octave tracking, MusicSwing, MusicArpeggiate, detected_chords & velocity strip
+    let tied_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Strings</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><tie type="start"/><type>quarter</type></note>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><tie type="stop"/><type>quarter</type></note>
+    <note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type></note>
+    <note><pitch><step>G</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type></note>
+  </measure></part>
+</score-partwise>
+"#;
+    let tied_info = inspect_bytes(tied_xml, Some(Path::new("tied.musicxml"))).expect("inspect tied musicxml");
+    let tied_music = tied_info.music.as_ref().expect("tied music");
+    assert_eq!(tied_music.note_count, 3); // C4+C4 merged into 1 half note + E4 + G4
+    assert_eq!(tied_music.detected_chords.first().map(String::as_str), Some("C"));
+
+    let rel_ly = b"\\version \"2.24.0\"\n\\score { \\relative c' { c4 d e f g a b c } }\n";
+    let rel_info = inspect_bytes(rel_ly, Some(Path::new("scale.ly"))).expect("inspect relative lilypond");
+    let rel_music = rel_info.music.as_ref().expect("rel music");
+    assert_eq!(rel_music.min_pitch, Some(60)); // C4
+    assert_eq!(rel_music.max_pitch, Some(72)); // C5 (wrapped up smoothly in \relative c')
+
+    let arped = process_bytes(
+        cho,
+        Some(Path::new("song.cho")),
+        &[
+            Operation::MusicArpeggiate {
+                step_divisions: 16,
+                direction: "up-down".to_owned(),
+            },
+            Operation::MusicSwing {
+                amount: 0.33,
+                grid_divisions: 8,
+            },
+        ],
+        Some(Format::Svg),
+        None,
+    )
+    .expect("arp + swing -> svg");
+    let arp_svg = String::from_utf8_lossy(&arped.bytes);
+    assert!(arp_svg.contains("id=\"piano-roll-notes\""));
+    assert!(arp_svg.contains("id=\"piano-roll-velocity\""));
+
+    // Regression: stray '>' in LilyPond tokenizer must never infinite-loop or trap WASM
+    let _ = inspect_bytes(&[0, b'>', 31], Some(Path::new("stray_gt.ly")));
 }

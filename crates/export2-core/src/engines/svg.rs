@@ -507,6 +507,8 @@ fn apply_single_svg_op(
         | Operation::MusicTrim { .. }
         | Operation::MusicHumanize { .. }
         | Operation::MusicMerge
+        | Operation::MusicSwing { .. }
+        | Operation::MusicArpeggiate { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

@@ -432,6 +432,7 @@ export interface MusicInfo {
   has_lyrics: boolean;
   lyric_count: number;
   chord_count: number;
+  detected_chords?: string[];
   preview_tracks: MusicTrackPreview[];
 }
 
@@ -711,6 +712,8 @@ export type Operation =
   | { op: "music-trim"; start_beats: number; end_beats?: number | null }
   | { op: "music-humanize"; timing_ms: number; velocity_range: number }
   | { op: "music-merge" }
+  | { op: "music-swing"; amount: number; grid_divisions: number }
+  | { op: "music-arpeggiate"; step_divisions: number; direction: "up" | "down" | "up-down" }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {

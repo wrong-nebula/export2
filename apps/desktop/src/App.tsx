@@ -1113,6 +1113,20 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "music-merge" }),
   },
   {
+    key: "music-swing",
+    label: "Swing / Shuffle Groove",
+    desc: "Delay off-beat 1/8 or 1/16 subdivisions for jazz/funk swing feel (0.0..0.5)",
+    group: "Music & MIDI",
+    create: () => ({ op: "music-swing", amount: 0.33, grid_divisions: 8 }),
+  },
+  {
+    key: "music-arpeggiate",
+    label: "Arpeggiate Chords",
+    desc: "Break simultaneous chord stacks into rhythmic up, down, or up-down arpeggios",
+    group: "Music & MIDI",
+    create: () => ({ op: "music-arpeggiate", step_divisions: 16, direction: "up" }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -4399,6 +4413,12 @@ export function App() {
                           {selected.inspection.music.pitch_range && (
                             <Pill mono>{selected.inspection.music.pitch_range}</Pill>
                           )}
+                          {selected.inspection.music.detected_chords &&
+                            selected.inspection.music.detected_chords.length > 0 && (
+                              <Pill mono title="Auto-detected chord progression">
+                                {selected.inspection.music.detected_chords.slice(0, 6).join(" -> ")}
+                              </Pill>
+                            )}
                           <Pill mono>{selected.inspection.music.duration_secs.toFixed(2)}s</Pill>
                           <Pill
                             title="Transpose non-percussion notes and chords up +2 semitones"
@@ -4446,6 +4466,22 @@ export function App() {
                             onClick={() => addOp({ op: "music-merge" })}
                           >
                             + Merge Tracks
+                          </Pill>
+                          <Pill
+                            title="Apply 33% triplet jazz swing on eighth notes"
+                            onClick={() =>
+                              addOp({ op: "music-swing", amount: 0.33, grid_divisions: 8 })
+                            }
+                          >
+                            + Swing 33%
+                          </Pill>
+                          <Pill
+                            title="Arpeggiate simultaneous chords upward in 1/16 steps"
+                            onClick={() =>
+                              addOp({ op: "music-arpeggiate", step_divisions: 16, direction: "up" })
+                            }
+                          >
+                            + Arp Up 1/16
                           </Pill>
                         </div>
                       </div>
@@ -8577,6 +8613,76 @@ function OperationEditor({
                   velocity_range: Math.max(0, Math.min(64, Math.round(Number(e.target.value) || 10))),
                 })
               }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "music-swing" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Swing Ratio (0..0.5)</span>
+            <Input
+              type="number"
+              min={0}
+              max={0.5}
+              step={0.05}
+              numeric
+              value={op.amount}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  amount: Math.max(0, Math.min(0.5, Number(e.target.value) || 0.33)),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Grid</span>
+            <Select
+              ariaLabel="Swing grid"
+              value={String(op.grid_divisions)}
+              options={[
+                { value: "8", label: "1/8 (Eighth)" },
+                { value: "16", label: "1/16 (Sixteenth)" },
+              ]}
+              onChange={(next) => onChange({ ...op, grid_divisions: Number(next) === 16 ? 16 : 8 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "music-arpeggiate" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Direction</span>
+            <Select
+              ariaLabel="Arpeggio direction"
+              value={op.direction}
+              options={[
+                { value: "up", label: "Up" },
+                { value: "down", label: "Down" },
+                { value: "up-down", label: "Up-Down" },
+              ]}
+              onChange={(next) =>
+                onChange({
+                  ...op,
+                  direction: next === "down" ? "down" : next === "up-down" ? "up-down" : "up",
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Step</span>
+            <Select
+              ariaLabel="Arpeggio step"
+              value={String(op.step_divisions)}
+              options={[
+                { value: "8", label: "1/8" },
+                { value: "16", label: "1/16" },
+                { value: "32", label: "1/32" },
+              ]}
+              onChange={(next) => onChange({ ...op, step_divisions: Number(next) || 16 })}
             />
           </label>
         </div>

@@ -546,6 +546,18 @@ struct MusicArgs {
     /// Collapse all tracks into a single unified multi-voice track.
     #[arg(long)]
     merge_tracks: bool,
+    /// Apply musical swing/shuffle ratio (`0.0..=0.5`, e.g. `0.33` for triplet swing).
+    #[arg(long)]
+    swing: Option<f64>,
+    /// Swing subdivision grid (`8` or `16`, defaults to `8`).
+    #[arg(long, default_value_t = 8)]
+    swing_grid: u16,
+    /// Arpeggiate simultaneous chords (`up`, `down`, or `up-down`).
+    #[arg(long)]
+    arpeggiate: Option<String>,
+    /// Arpeggio step grid (`8`, `16`, or `32`, defaults to `16`).
+    #[arg(long, default_value_t = 16)]
+    arp_grid: u16,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -2146,6 +2158,18 @@ fn cmd_music(args: &MusicArgs) -> Result<()> {
     }
     if args.merge_tracks {
         ops.push(Operation::MusicMerge);
+    }
+    if let Some(amount) = args.swing {
+        ops.push(Operation::MusicSwing {
+            amount,
+            grid_divisions: args.swing_grid,
+        });
+    }
+    if let Some(direction) = &args.arpeggiate {
+        ops.push(Operation::MusicArpeggiate {
+            step_divisions: args.arp_grid,
+            direction: direction.clone(),
+        });
     }
     let target = args.format.or_else(|| {
         args.output
