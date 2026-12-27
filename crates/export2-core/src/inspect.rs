@@ -58,6 +58,9 @@ pub struct AssetInspection {
     /// Archive, tarball, and software package inspection metadata (`ZIP`, `TAR`, `TAR.GZ`, `GZIP`, `CPIO`, `AR`, `DEB`, `WHL`, `JAR`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive: Option<ArchiveInfo>,
+    /// Email, messaging, syndication feed, and web capture inspection metadata (`EML`, `MBOX`, `HAR`, `WARC`, `RSS`, `ATOM`, `JSONFEED`, `OPML`, `MHTML`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<WebInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -87,6 +90,7 @@ impl AssetInspection {
             cad: None,
             music: None,
             archive: None,
+            web: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -673,4 +677,57 @@ pub struct ArchiveInfo {
     /// Up to 64 leading file entries for instant inspection and UI preview.
     #[serde(default)]
     pub entries: Vec<ArchiveEntryPreview>,
+}
+
+/// Preview record for an email message, HTTP request/response, feed article, or OPML subscription.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WebItemPreview {
+    /// Subject line, article title, outline label, or HTTP request summary.
+    pub title: String,
+    /// Sender, author, or target host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_or_host: Option<String>,
+    /// Timestamp string when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// HTTP status code when applicable (HAR/WARC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// Latency in milliseconds when applicable (HAR).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<f64>,
+    /// Body + attachment byte count.
+    pub size_bytes: u64,
+    /// Embedded MIME attachment count.
+    pub attachments: usize,
+}
+
+/// Structural, latency, and privacy summary for email, syndication feed, and web capture assets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WebInfo {
+    /// Subdomain kind (`"mail"`, `"capture"`, `"feed"`, `"outline"`).
+    pub web_kind: String,
+    /// Feed, mailbox, capture, or outline title when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Number of messages, HTTP entries, feed items, or OPML subscriptions.
+    pub item_count: usize,
+    /// Total MIME attachments / embedded subresources across all items.
+    pub attachment_count: usize,
+    /// Combined body + attachment size in bytes.
+    pub total_body_bytes: u64,
+    /// Total request duration in milliseconds (HAR captures).
+    pub total_duration_ms: f64,
+    /// Count of HTTP `>= 400` error responses (HAR/WARC).
+    pub error_status_count: usize,
+    /// Count of detected unredacted PII occurrences (emails, bearer/API tokens, cookies, `IPv4s`).
+    pub pii_findings: usize,
+    /// Count of detected tracking headers or `utm_*`/`fbclid`/`gclid` URL parameters.
+    pub tracking_findings: usize,
+    /// Up to 16 unique domains discovered across URLs and sender addresses.
+    #[serde(default)]
+    pub domains: Vec<String>,
+    /// Up to 24 leading item summaries for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_items: Vec<WebItemPreview>,
 }

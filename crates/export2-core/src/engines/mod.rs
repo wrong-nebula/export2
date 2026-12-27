@@ -27,3 +27,4 @@ pub(crate) mod svg;
 pub(crate) mod video;
 #[cfg(feature = "native")]
 pub(crate) mod video_native;
+pub(crate) mod web;

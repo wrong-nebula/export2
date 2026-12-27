@@ -15,7 +15,7 @@ use export2_core::{
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
     inspect_file, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf,
-    merge_geo, merge_localizations, merge_music, pack_atlas, probe_video_accel, process_bytes_with_options,
+    merge_geo, merge_localizations, merge_music, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -508,6 +508,80 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Email, syndication feed & web capture pipeline (`eml`, `mbox`, `har`, `warc`, `rss`, `atom`, `jsonfeed`, `opml`, `mhtml`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Web(Box<WebArgs>),
+
+    /// Merge multiple email threads, syndication feeds, or web captures into one unified container.
+    WebMerge {
+        /// Ordered input email, feed, or web capture files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.mbox`, `.eml`, `.har`, `.warc`, `.rss`, `.atom`, `.jsonfeed`, `.opml`, `.mhtml`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to web/mail pipeline switches")]
+struct WebArgs {
+    /// Input email, feed, or web capture (`eml`, `mbox`, `har`, `warc`, `rss`, `atom`, `jsonfeed`, `opml`, `mhtml`).
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Redact PII (emails, Authorization/Cookie/Bearer/API tokens, IPv4 addresses).
+    #[arg(long)]
+    redact_pii: bool,
+    /// Explicit HTTP/MIME headers to strip (case-insensitive, repeatable).
+    #[arg(long)]
+    strip_header: Vec<String>,
+    /// Strip tracking/routing headers (`Received`, `Cookie`, `User-Agent`, `Referer`) and `utm_*` query params.
+    #[arg(long)]
+    strip_tracking: bool,
+    /// Strip MIME attachments from email or MHTML bundles.
+    #[arg(long)]
+    strip_attachments: bool,
+    /// MIME prefixes to keep when stripping attachments (e.g. `image/`).
+    #[arg(long)]
+    keep_mime: Vec<String>,
+    /// Substring query matched across title, body, URL, and tags.
+    #[arg(long)]
+    query: Option<String>,
+    /// Substring matched against sender/author or URL domain.
+    #[arg(long)]
+    sender_or_domain: Option<String>,
+    /// Minimum HTTP status code (inclusive, e.g. `400`).
+    #[arg(long)]
+    min_status: Option<u16>,
+    /// Maximum HTTP status code (inclusive, e.g. `599`).
+    #[arg(long)]
+    max_status: Option<u16>,
+    /// Deduplicate items by URL/GUID/Message-ID.
+    #[arg(long)]
+    dedupe: bool,
+    /// Sort items by `date`, `title`, `duration`, or `size`.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending (used with `--sort`).
+    #[arg(long)]
+    desc: bool,
+    /// Convert HTML bodies into clean plain text (stripping tags, scripts, styles).
+    #[arg(long)]
+    strip_html: bool,
+    /// Keep at most N items.
+    #[arg(long)]
+    limit: Option<usize>,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1482,6 +1556,9 @@ fn main() -> Result<()> {
                 max_archive_entries: None,
                 forbid_archive_executables: false,
                 max_archive_expansion_ratio: None,
+                forbid_web_pii: false,
+                forbid_web_tracking: false,
+                max_web_items: None,
             },
             fix,
             json,
@@ -1701,6 +1778,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_archive_merge(&inputs, &output, format),
+        Command::Web(args) => cmd_web(&args),
+        Command::WebMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_web_merge(&inputs, &output, format),
     }
 }
 
@@ -2311,6 +2394,126 @@ fn cmd_archive(args: &ArchiveArgs) -> Result<()> {
     } else {
         println!(
             "Export² archive: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_web_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("feed.rss")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::Mbox);
+    let merged = merge_web(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² web-merge: {} inputs -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_web(args: &WebArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.redact_pii {
+        ops.push(Operation::WebRedactPii {
+            redact_emails: true,
+            redact_tokens: true,
+            redact_ips: true,
+        });
+    }
+    if !args.strip_header.is_empty() || args.strip_tracking {
+        ops.push(Operation::WebStripHeaders {
+            headers: args.strip_header.clone(),
+            strip_tracking: args.strip_tracking,
+        });
+    }
+    if args.strip_attachments || !args.keep_mime.is_empty() {
+        ops.push(Operation::WebStripAttachments {
+            keep_mime: args.keep_mime.clone(),
+        });
+    }
+    if args.query.is_some()
+        || args.sender_or_domain.is_some()
+        || args.min_status.is_some()
+        || args.max_status.is_some()
+    {
+        ops.push(Operation::WebFilter {
+            query: args.query.clone(),
+            sender_or_domain: args.sender_or_domain.clone(),
+            min_status: args.min_status,
+            max_status: args.max_status,
+        });
+    }
+    if args.dedupe {
+        ops.push(Operation::WebDedupe { by_url_or_id: true });
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::WebSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    if args.strip_html {
+        ops.push(Operation::WebStripHtml);
+    }
+    if let Some(limit) = args.limit {
+        ops.push(Operation::WebLimit { limit });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "web_after": res.after.web,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² web: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),

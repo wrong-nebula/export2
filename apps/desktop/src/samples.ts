@@ -1675,6 +1675,327 @@ export function getSampleAssets(): SampleAsset[] {
       kindLabel: "JAR · JVM Manifest Bundle",
       bytesBase64: buildSampleJarBase64(),
     },
+    {
+      id: "sample-eml",
+      label: "MIME Email",
+      name: "incident-report.eml",
+      kindLabel: "EML · MIME + Attachment + PII",
+      bytesBase64: utf8ToBase64(
+        "From: ops-lead@example.com\r\n" +
+          "To: security@example.com\r\n" +
+          "Subject: Q4 Staging Incident Postmortem\r\n" +
+          "Date: Fri, 26 Dec 2026 14:20:00 +0000\r\n" +
+          "Message-ID: <inc-4041@example.com>\r\n" +
+          "Received: from relay.internal (10.24.18.92) by mx.example.com\r\n" +
+          "Authorization: Bearer sk_live_demo994411223344\r\n" +
+          "MIME-Version: 1.0\r\n" +
+          "Content-Type: multipart/mixed; boundary=\"e2-bound-1\"\r\n" +
+          "\r\n" +
+          "--e2-bound-1\r\n" +
+          "Content-Type: text/html; charset=\"utf-8\"\r\n" +
+          "\r\n" +
+          "<html><body><h1>Postmortem Summary</h1><p>Contact alice.ops@example.com from 192.168.10.42. Details at <a href=\"https://status.example.com/inc/4041?utm_source=mail&utm_campaign=ops\">dashboard</a>.</p></body></html>\r\n" +
+          "--e2-bound-1\r\n" +
+          "Content-Type: text/plain; name=\"trace.log\"\r\n" +
+          "Content-Disposition: attachment; filename=\"trace.log\"\r\n" +
+          "Content-Transfer-Encoding: base64\r\n" +
+          "\r\n" +
+          "RVJST1IgNTAzIHVwc3RyZWFtIHRpbWVvdXQgb24gZWRnZS0wMgo=\r\n" +
+          "--e2-bound-1--\r\n",
+      ),
+    },
+    {
+      id: "sample-mbox",
+      label: "Mailbox MBOX",
+      name: "release-thread.mbox",
+      kindLabel: "MBOX · 3-Message Thread",
+      bytesBase64: utf8ToBase64(
+        "From release@example.com Thu Dec 25 09:00:00 2026\n" +
+          "From: release@example.com\n" +
+          "To: team@example.com\n" +
+          "Subject: Release v2.4 Cut Ready\n" +
+          "Date: Thu, 25 Dec 2026 09:00:00 +0000\n" +
+          "Message-ID: <rel-1@example.com>\n" +
+          "\n" +
+          "Staging build green. All 190 formats verified.\n" +
+          "\n" +
+          "From qa@example.com Thu Dec 25 10:15:00 2026\n" +
+          "From: qa@example.com\n" +
+          "To: team@example.com\n" +
+          "Subject: Re: Release v2.4 Cut Ready\n" +
+          "Date: Thu, 25 Dec 2026 10:15:00 +0000\n" +
+          "Message-ID: <rel-2@example.com>\n" +
+          "\n" +
+          ">From QA node 10.0.14.8: checksums match across macOS and Linux.\n" +
+          "\n" +
+          "From release@example.com Thu Dec 25 11:00:00 2026\n" +
+          "From: release@example.com\n" +
+          "To: team@example.com\n" +
+          "Subject: Release v2.4 Cut Ready\n" +
+          "Date: Thu, 25 Dec 2026 11:00:00 +0000\n" +
+          "Message-ID: <rel-1@example.com>\n" +
+          "\n" +
+          "Duplicate delivery for dedupe testing.\n",
+      ),
+    },
+    {
+      id: "sample-har",
+      label: "HTTP HAR Trace",
+      name: "checkout-trace.har",
+      kindLabel: "HAR · Waterfall + Auth + 500",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            log: {
+              version: "1.2",
+              creator: { name: "Export2 Studio", version: "0.2.0" },
+              entries: [
+                {
+                  startedDateTime: "2026-12-26T10:00:00.000Z",
+                  time: 42.5,
+                  request: {
+                    method: "GET",
+                    url: "https://api.example.com/v1/catalog?utm_source=web&utm_medium=banner",
+                    headers: [
+                      { name: "Authorization", value: "Bearer tok_secret_88112233" },
+                      { name: "Cookie", value: "session_id=abc999xyz" },
+                      { name: "User-Agent", value: "Mozilla/5.0 Export2" },
+                    ],
+                  },
+                  response: {
+                    status: 200,
+                    statusText: "OK",
+                    headers: [{ name: "Content-Type", value: "application/json" }],
+                    content: {
+                      size: 128,
+                      mimeType: "application/json",
+                      text: "{\"items\":12,\"owner\":\"buyer@example.com\"}",
+                    },
+                  },
+                },
+                {
+                  startedDateTime: "2026-12-26T10:00:00.120Z",
+                  time: 218.4,
+                  request: {
+                    method: "POST",
+                    url: "https://api.example.com/v1/checkout",
+                    headers: [{ name: "X-Forwarded-For", value: "203.0.113.77" }],
+                  },
+                  response: {
+                    status: 502,
+                    statusText: "Bad Gateway",
+                    headers: [{ name: "Content-Type", value: "application/json" }],
+                    content: {
+                      size: 64,
+                      mimeType: "application/json",
+                      text: "{\"error\":\"upstream timeout\"}",
+                    },
+                  },
+                },
+                {
+                  startedDateTime: "2026-12-26T10:00:00.400Z",
+                  time: 86.0,
+                  request: {
+                    method: "GET",
+                    url: "https://cdn.example.com/assets/hero.webp",
+                    headers: [],
+                  },
+                  response: {
+                    status: 200,
+                    statusText: "OK",
+                    headers: [{ name: "Content-Type", value: "image/webp" }],
+                    content: { size: 4096, mimeType: "image/webp", text: "binary-asset" },
+                  },
+                },
+              ],
+            },
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-warc",
+      label: "Web Archive WARC",
+      name: "docs-crawl.warc",
+      kindLabel: "WARC · ISO 28500 Capture",
+      bytesBase64: utf8ToBase64(
+        "WARC/1.1\r\n" +
+          "WARC-Type: response\r\n" +
+          "WARC-Record-ID: <urn:uuid:11111111-2222-3333-4444-555555555555>\r\n" +
+          "WARC-Date: 2026-12-26T12:00:00Z\r\n" +
+          "WARC-Target-URI: https://docs.example.com/guide?utm_source=crawl\r\n" +
+          "Content-Type: application/http; msgtype=response\r\n" +
+          "Content-Length: 131\r\n" +
+          "\r\n" +
+          "HTTP/1.1 200 OK\r\n" +
+          "Content-Type: text/html; charset=utf-8\r\n" +
+          "\r\n" +
+          "<html><body><h1>Export2 Guide</h1><p>Fast local file engine.</p></body></html>\r\n" +
+          "\r\n" +
+          "WARC/1.1\r\n" +
+          "WARC-Type: response\r\n" +
+          "WARC-Record-ID: <urn:uuid:66666666-7777-8888-9999-000000000000>\r\n" +
+          "WARC-Date: 2026-12-26T12:00:01Z\r\n" +
+          "WARC-Target-URI: https://docs.example.com/missing\r\n" +
+          "Content-Type: application/http; msgtype=response\r\n" +
+          "Content-Length: 82\r\n" +
+          "\r\n" +
+          "HTTP/1.1 404 Not Found\r\n" +
+          "Content-Type: text/plain\r\n" +
+          "\r\n" +
+          "Page not found on origin server.\r\n\r\n",
+      ),
+    },
+    {
+      id: "sample-rss",
+      label: "RSS 2.0 Feed",
+      name: "engineering-blog.rss",
+      kindLabel: "RSS · Syndication Feed",
+      bytesBase64: utf8ToBase64(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+          "<rss version=\"2.0\">\n" +
+          "  <channel>\n" +
+          "    <title>Systems Engineering Feed</title>\n" +
+          "    <link>https://blog.example.com</link>\n" +
+          "    <description>Pure-Rust file pipelines and zero-copy WASM notes</description>\n" +
+          "    <item>\n" +
+          "      <title>Zero-Dependency MIME and WARC Parsing</title>\n" +
+          "      <link>https://blog.example.com/posts/mime-warc?utm_source=rss&amp;utm_medium=feed</link>\n" +
+          "      <guid>post-101</guid>\n" +
+          "      <pubDate>2026-12-26T08:00:00Z</pubDate>\n" +
+          "      <author>eng@example.com</author>\n" +
+          "      <description>&lt;p&gt;Deterministic &lt;b&gt;offline&lt;/b&gt; email and web capture transforms.&lt;/p&gt;</description>\n" +
+          "      <category>rust</category>\n" +
+          "    </item>\n" +
+          "    <item>\n" +
+          "      <title>Reproducible Archive Diffing with SHA-256</title>\n" +
+          "      <link>https://blog.example.com/posts/archive-diff</link>\n" +
+          "      <guid>post-102</guid>\n" +
+          "      <pubDate>2026-12-25T16:30:00Z</pubDate>\n" +
+          "      <description>Comparing ZIP, TAR.GZ, and Wheel containers locally.</description>\n" +
+          "      <category>devops</category>\n" +
+          "    </item>\n" +
+          "  </channel>\n" +
+          "</rss>\n",
+      ),
+    },
+    {
+      id: "sample-atom",
+      label: "Atom 1.0 Feed",
+      name: "changelog.atom",
+      kindLabel: "ATOM · RFC 4287 Feed",
+      bytesBase64: utf8ToBase64(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+          "<feed xmlns=\"http://www.w3.org/2005/Atom\">\n" +
+          "  <title>Release Changelog</title>\n" +
+          "  <id>urn:example:changelog</id>\n" +
+          "  <updated>2026-12-26T12:00:00Z</updated>\n" +
+          "  <entry>\n" +
+          "    <title>Wave 17: Email, Feeds &amp; Web Captures</title>\n" +
+          "    <id>urn:example:wave17</id>\n" +
+          "    <link href=\"https://releases.example.com/wave-17\"/>\n" +
+          "    <updated>2026-12-26T12:00:00Z</updated>\n" +
+          "    <author><name>Release Bot</name></author>\n" +
+          "    <summary>Adds EML, MBOX, HAR, WARC, RSS, Atom, JSON Feed, OPML, and MHTML.</summary>\n" +
+          "  </entry>\n" +
+          "  <entry>\n" +
+          "    <title>Wave 16: Archives &amp; Packages</title>\n" +
+          "    <id>urn:example:wave16</id>\n" +
+          "    <link href=\"https://releases.example.com/wave-16\"/>\n" +
+          "    <updated>2026-12-25T18:00:00Z</updated>\n" +
+          "    <author><name>Release Bot</name></author>\n" +
+          "    <summary>Adds ZIP, TAR, TAR.GZ, GZIP, CPIO, AR, DEB, WHL, and JAR.</summary>\n" +
+          "  </entry>\n" +
+          "</feed>\n",
+      ),
+    },
+    {
+      id: "sample-jsonfeed",
+      label: "JSON Feed 1.1",
+      name: "dispatch.jsonfeed",
+      kindLabel: "JSONFEED · v1.1 Syndication",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            version: "https://jsonfeed.org/version/1.1",
+            title: "Local-First Dispatch",
+            home_page_url: "https://dispatch.example.com",
+            feed_url: "https://dispatch.example.com/feed.json",
+            items: [
+              {
+                id: "jf-001",
+                url: "https://dispatch.example.com/wasm-speed",
+                title: "Sub-Millisecond WASM Format Conversions",
+                content_text: "Running 190 formats inside one single-binary engine.",
+                date_published: "2026-12-26T09:15:00Z",
+                authors: [{ name: "Core Team" }],
+                tags: ["wasm", "performance"],
+              },
+              {
+                id: "jf-002",
+                url: "https://dispatch.example.com/har-privacy",
+                title: "Sanitizing HAR Captures Before Bug Reports",
+                content_text: "Strip Authorization headers, cookies, and IPv4s automatically.",
+                date_published: "2026-12-24T11:45:00Z",
+                authors: [{ name: "Security Team" }],
+                tags: ["privacy", "har"],
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-opml",
+      label: "OPML Subscriptions",
+      name: "reading-list.opml",
+      kindLabel: "OPML · 2.0 Feed Outline",
+      bytesBase64: utf8ToBase64(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+          "<opml version=\"2.0\">\n" +
+          "  <head><title>Engineering Subscriptions</title></head>\n" +
+          "  <body>\n" +
+          "    <outline text=\"Systems\">\n" +
+          "      <outline type=\"rss\" text=\"Rust Blog\" xmlUrl=\"https://blog.rust-lang.org/feed.xml\" htmlUrl=\"https://blog.rust-lang.org\"/>\n" +
+          "      <outline type=\"rss\" text=\"WebAssembly Weekly\" xmlUrl=\"https://wasmweekly.example.com/rss\" htmlUrl=\"https://wasmweekly.example.com\"/>\n" +
+          "    </outline>\n" +
+          "    <outline text=\"Security\">\n" +
+          "      <outline type=\"rss\" text=\"Privacy Engineering\" xmlUrl=\"https://sec.example.com/atom.xml\" htmlUrl=\"https://sec.example.com\"/>\n" +
+          "    </outline>\n" +
+          "  </body>\n" +
+          "</opml>\n",
+      ),
+    },
+    {
+      id: "sample-mhtml",
+      label: "MHTML Snapshot",
+      name: "landing-snapshot.mhtml",
+      kindLabel: "MHTML · RFC 2557 Web Page",
+      bytesBase64: utf8ToBase64(
+        "From: <Saved by Export2>\r\n" +
+          "Snapshot-Content-Location: https://app.example.com/release\r\n" +
+          "Subject: Release Notes Snapshot\r\n" +
+          "Date: Fri, 26 Dec 2026 15:00:00 +0000\r\n" +
+          "MIME-Version: 1.0\r\n" +
+          "Content-Type: multipart/related; type=\"text/html\"; boundary=\"mhtml-e2-part\"\r\n" +
+          "\r\n" +
+          "--mhtml-e2-part\r\n" +
+          "Content-Type: text/html; charset=\"utf-8\"\r\n" +
+          "Content-Location: https://app.example.com/release\r\n" +
+          "\r\n" +
+          "<!doctype html><html><body><h1>Release Snapshot</h1><p>Archived offline page with inline CSS subresource.</p></body></html>\r\n" +
+          "--mhtml-e2-part\r\n" +
+          "Content-Type: text/css\r\n" +
+          "Content-Location: https://app.example.com/styles.css\r\n" +
+          "\r\n" +
+          "body { font-family: system-ui; color: #111827; }\r\n" +
+          "--mhtml-e2-part--\r\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

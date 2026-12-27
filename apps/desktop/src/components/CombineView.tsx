@@ -18,6 +18,7 @@ import {
   combineMergeLocales,
   combineMergeMusic,
   combineMergePdf,
+  combineMergeWeb,
   combineMergeXlsx,
   combinePackAtlas,
   triggerBrowserDownload,
@@ -34,7 +35,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -205,6 +206,7 @@ export function CombineView({
   const [cadMergeFmt, setCadMergeFmt] = useState<"dxf" | "gerber" | "kicad-pcb" | "gcode" | "svg" | "stl" | "glb">("dxf");
   const [musicMergeFmt, setMusicMergeFmt] = useState<"midi" | "musicxml" | "mxl" | "abc" | "lilypond" | "midcsv" | "svg">("midi");
   const [archiveMergeFmt, setArchiveMergeFmt] = useState<"zip" | "tar" | "tar.gz" | "cpio" | "ar" | "deb" | "whl" | "jar" | "svg">("zip");
+  const [webMergeFmt, setWebMergeFmt] = useState<"mbox" | "eml" | "har" | "warc" | "rss" | "atom" | "jsonfeed" | "opml" | "svg">("mbox");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -363,12 +365,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-archive") {
+      if (effectiveMode === "merge-web") {
+        const res = await combineMergeWeb({ items: activeItems, targetFormat: webMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.itemCount} items · ${res.attachmentCount} attachments · ${res.piiFindings} PII · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-archive") {
         const res = await combineMergeArchives({ items: activeItems, targetFormat: archiveMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -540,6 +553,7 @@ export function CombineView({
     cadMergeFmt,
     musicMergeFmt,
     archiveMergeFmt,
+    webMergeFmt,
     animFmt,
     fps,
   ]);
@@ -606,6 +620,7 @@ export function CombineView({
             { value: "merge-cad", label: "Merge CAD" },
             { value: "merge-music", label: "Merge Music" },
             { value: "merge-archive", label: "Merge Archives" },
+            { value: "merge-web", label: "Merge Web/Mail" },
           ]}
         />
       </div>
@@ -1169,6 +1184,43 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 archive-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${archiveMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-web" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>
+                        Output Format
+                      </span>
+                      <div className="mini-toggle" role="group" aria-label="Merge Web and Mail format">
+                        {(["mbox", "eml", "har", "warc", "rss", "atom", "jsonfeed", "opml", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={webMergeFmt === f ? "active" : ""}
+                            onClick={() => setWebMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Combines selected EML, MBOX, HAR, WARC, RSS, Atom, JSON Feed, OPML, or MHTML items into one unified <code>.{webMergeFmt}</code> bundle or waterfall SVG.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 web-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${webMergeFmt}`}
                       </pre>
                     )}
                   </div>

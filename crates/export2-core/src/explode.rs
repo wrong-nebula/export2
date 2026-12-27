@@ -30,6 +30,7 @@ pub struct ExplodedBundle {
 /// # Errors
 ///
 /// Returns an error when the source asset cannot be decoded or has no splittable items.
+#[expect(clippy::too_many_lines, reason = "dispatches explode across all multi-item asset families")]
 pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedBundle> {
     let format = Format::detect(file_hint, bytes)?;
     let raw_stem = file_hint
@@ -115,6 +116,15 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Deb
         | Format::Whl
         | Format::Jar => crate::engines::archive::explode_archive(format, bytes, &stem)?,
+        Format::Eml
+        | Format::Mbox
+        | Format::Har
+        | Format::Warc
+        | Format::Rss
+        | Format::Atom
+        | Format::JsonFeed
+        | Format::Opml
+        | Format::Mhtml => crate::engines::web::explode_web(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

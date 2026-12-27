@@ -12,7 +12,7 @@ use export2_core::{
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
     measure_video_quality, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
-    merge_documents_to_pdf, merge_geo, merge_localizations, merge_music, pack_atlas,
+    merge_documents_to_pdf, merge_geo, merge_localizations, merge_music, merge_web, pack_atlas,
     probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
@@ -202,6 +202,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "music_merge" => tool_music_merge(args),
         "archive_convert" => tool_archive_convert(args),
         "archive_merge" => tool_archive_merge(args),
+        "web_convert" => tool_web_convert(args),
+        "web_merge" => tool_web_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -478,6 +480,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
         max_archive_expansion_ratio: args
             .get("max_archive_expansion_ratio")
             .and_then(Value::as_f64),
+        forbid_web_pii: args
+            .get("forbid_web_pii")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_web_tracking: args
+            .get("forbid_web_tracking")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_web_items: args
+            .get("max_web_items")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok()),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -1730,7 +1744,208 @@ fn tool_archive_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 181 formats and 137 operations in one JSON object")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps all 8 symbolic web/mail operation arguments onto export2-core"
+)]
+fn tool_web_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+
+    let mut ops = Vec::new();
+    if args
+        .get("redact_pii")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::WebRedactPii {
+            redact_emails: args
+                .get("redact_emails")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            redact_tokens: args
+                .get("redact_tokens")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            redact_ips: args
+                .get("redact_ips")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        });
+    }
+    let strip_headers: Vec<String> = args
+        .get("strip_headers")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let strip_tracking = args
+        .get("strip_tracking")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !strip_headers.is_empty() || strip_tracking {
+        ops.push(Operation::WebStripHeaders {
+            headers: strip_headers,
+            strip_tracking,
+        });
+    }
+    let keep_mime: Vec<String> = args
+        .get("keep_mime")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if args
+        .get("strip_attachments")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || !keep_mime.is_empty()
+    {
+        ops.push(Operation::WebStripAttachments { keep_mime });
+    }
+    let query = args.get("query").and_then(Value::as_str).map(str::to_owned);
+    let sender_or_domain = args
+        .get("sender_or_domain")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let min_status = args
+        .get("min_status")
+        .and_then(Value::as_u64)
+        .and_then(|n| u16::try_from(n).ok());
+    let max_status = args
+        .get("max_status")
+        .and_then(Value::as_u64)
+        .and_then(|n| u16::try_from(n).ok());
+    if query.is_some()
+        || sender_or_domain.is_some()
+        || min_status.is_some()
+        || max_status.is_some()
+    {
+        ops.push(Operation::WebFilter {
+            query,
+            sender_or_domain,
+            min_status,
+            max_status,
+        });
+    }
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::WebDedupe {
+            by_url_or_id: args
+                .get("dedupe_by_url_or_id")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        });
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        ops.push(Operation::WebSort {
+            by: by.to_owned(),
+            descending: args
+                .get("descending")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+    if args
+        .get("strip_html")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::WebStripHtml);
+    }
+    if let Some(limit) = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+    {
+        ops.push(Operation::WebLimit { limit });
+    }
+
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "web_after": res.after.web,
+    }))
+}
+
+fn tool_web_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Mbox);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("feed.rss")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_web(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 190 formats and 145 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -1868,6 +2083,14 @@ fn tool_list_formats() -> Value {
             "archive-manifest",
             "archive-rename",
             "archive-chmod",
+            "web-redact-pii",
+            "web-strip-headers",
+            "web-strip-attachments",
+            "web-filter",
+            "web-dedupe",
+            "web-sort",
+            "web-strip-html",
+            "web-limit",
             "optimize",
             "exec",
     ];
@@ -2463,6 +2686,46 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input archive or package paths." },
                     "output": { "type": "string", "description": "Destination merged archive path." },
                     "format": { "type": "string", "description": "Optional target format (default inferred from output or zip)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "web_convert",
+            "description": "Inspect, audit, transform (redact PII/tokens/IPs, strip tracking headers & utm_* params, strip MIME attachments, filter by query/sender/HTTP status, dedupe, sort, strip HTML, limit), render HTTP waterfall & privacy SVG/PNG or JSON/CSV/Markdown/HTML digest, and cross-convert 9 pure-Rust email, feed & web capture formats (eml, mbox, har, warc, rss, atom, jsonfeed, opml, mhtml).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input email, feed, or web capture file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "redact_pii": { "type": "boolean", "description": "Redact email addresses, Authorization/Cookie/Bearer/API tokens, and IPv4 addresses." },
+                    "strip_headers": { "type": "array", "items": { "type": "string" }, "description": "Explicit HTTP/MIME header names to strip." },
+                    "strip_tracking": { "type": "boolean", "description": "Strip tracking/routing headers and utm_* query parameters." },
+                    "strip_attachments": { "type": "boolean", "description": "Strip MIME attachments from email or MHTML bundles." },
+                    "keep_mime": { "type": "array", "items": { "type": "string" }, "description": "Optional MIME prefixes to keep when stripping attachments." },
+                    "query": { "type": "string", "description": "Substring query matched across title, body, URL, and tags." },
+                    "sender_or_domain": { "type": "string", "description": "Substring matched against sender/author or URL domain." },
+                    "min_status": { "type": "integer", "description": "Minimum HTTP status code (inclusive)." },
+                    "max_status": { "type": "integer", "description": "Maximum HTTP status code (inclusive)." },
+                    "dedupe": { "type": "boolean", "description": "Deduplicate items by URL/GUID/Message-ID." },
+                    "sort": { "type": "string", "description": "Sort key: date, title, duration, or size." },
+                    "descending": { "type": "boolean", "description": "Sort descending when true." },
+                    "strip_html": { "type": "boolean", "description": "Convert HTML bodies to clean plain text." },
+                    "limit": { "type": "integer", "description": "Maximum number of items to retain." }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "web_merge",
+            "description": "Merge multiple email archives, syndication feeds, or web captures (eml, mbox, har, warc, rss, atom, jsonfeed, opml, mhtml) into one unified container.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input email, feed, or web capture paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default inferred from output or mbox)." }
                 },
                 "required": ["inputs", "output"]
             }

@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1202,6 +1202,73 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "archive-chmod", pattern: "*.sh", mode: 0o755 }),
   },
   {
+    key: "web-redact-pii",
+    label: "Redact PII & Tokens",
+    desc: "Scrub email addresses, Authorization/Cookie/Bearer/API tokens, and IPv4s",
+    group: "Email & Web",
+    create: () => ({
+      op: "web-redact-pii",
+      redact_emails: true,
+      redact_tokens: true,
+      redact_ips: true,
+    }),
+  },
+  {
+    key: "web-strip-headers",
+    label: "Strip Headers & Trackers",
+    desc: "Remove Received/Cookie/Referer headers and utm_*/fbclid/gclid params",
+    group: "Email & Web",
+    create: () => ({ op: "web-strip-headers", headers: [], strip_tracking: true }),
+  },
+  {
+    key: "web-strip-attachments",
+    label: "Strip MIME Attachments",
+    desc: "Drop binary attachments from EML/MBOX/MHTML (or retain matching MIME prefixes)",
+    group: "Email & Web",
+    create: () => ({ op: "web-strip-attachments", keep_mime: [] }),
+  },
+  {
+    key: "web-filter",
+    label: "Filter Mail / Feed / HTTP",
+    desc: "Keep matching messages, feed articles, or HTTP status code ranges",
+    group: "Email & Web",
+    create: () => ({
+      op: "web-filter",
+      query: null,
+      sender_or_domain: null,
+      min_status: null,
+      max_status: null,
+    }),
+  },
+  {
+    key: "web-dedupe",
+    label: "Dedupe Messages / Items",
+    desc: "Remove duplicate emails, feed entries, or HTTP URLs by ID or title+date",
+    group: "Email & Web",
+    create: () => ({ op: "web-dedupe", by_url_or_id: true }),
+  },
+  {
+    key: "web-sort",
+    label: "Sort Mail / Feed / Capture",
+    desc: "Order items by date, title, latency duration, or payload size",
+    group: "Email & Web",
+    create: () => ({ op: "web-sort", by: "date", descending: true }),
+  },
+  {
+    key: "web-strip-html",
+    label: "HTML to Plain Text",
+    desc: "Strip HTML tags, scripts, and styles into clean readable text",
+    group: "Email & Web",
+    create: () => ({ op: "web-strip-html" }),
+  },
+  {
+    key: "web-limit",
+    label: "Limit Items",
+    desc: "Keep only the first N messages, feed articles, or capture entries",
+    group: "Email & Web",
+    create: () => ({ op: "web-limit", limit: 20 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1561,6 +1628,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   cad: ["cad-normalize-origin", "cad-optimize-toolpath", "cad-panelize", "cad-offset"],
   music: ["music-transpose", "music-tempo", "music-quantize", "music-humanize"],
   archive: ["archive-filter", "archive-normalize", "archive-dedupe", "archive-manifest"],
+  web: ["web-redact-pii", "web-strip-headers", "web-dedupe", "web-strip-html"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -2915,6 +2983,7 @@ export function App() {
       cad: ["svg", "dxf", "gcode", "gerber", "stl"],
       music: ["svg", "wav", "midi", "musicxml", "abc"],
       archive: ["zip", "tar.gz", "tar", "svg", "jsondata"],
+      web: ["svg", "markdown", "jsondata", "rss", "mbox"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -4636,6 +4705,84 @@ export function App() {
                             }
                           >
                             + Chmod 644
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.inspection.web && (
+                      <div className="dock-row">
+                        <span className="dock-label">
+                          Email &amp; Web ({selected.inspection.web.item_count} items ·{" "}
+                          {selected.inspection.web.web_kind.toUpperCase()}
+                          {selected.inspection.web.pii_findings > 0
+                            ? ` · ${selected.inspection.web.pii_findings} PII`
+                            : ""}
+                          {selected.inspection.web.tracking_findings > 0
+                            ? ` · ${selected.inspection.web.tracking_findings} trackers`
+                            : ""}
+                          )
+                        </span>
+                        <div className="pill-list">
+                          <Pill
+                            title="Redact emails, Authorization/Cookie/Bearer tokens, and IPv4s"
+                            onClick={() =>
+                              addOp({
+                                op: "web-redact-pii",
+                                redact_emails: true,
+                                redact_tokens: true,
+                                redact_ips: true,
+                              })
+                            }
+                          >
+                            + Redact PII
+                          </Pill>
+                          <Pill
+                            title="Strip tracking headers (Received, Cookie, User-Agent) and utm_* params"
+                            onClick={() =>
+                              addOp({
+                                op: "web-strip-headers",
+                                headers: [],
+                                strip_tracking: true,
+                              })
+                            }
+                          >
+                            + Strip Trackers
+                          </Pill>
+                          <Pill
+                            title="Remove MIME attachments from EML/MBOX/MHTML"
+                            onClick={() =>
+                              addOp({ op: "web-strip-attachments", keep_mime: [] })
+                            }
+                          >
+                            + Strip Attachments
+                          </Pill>
+                          <Pill
+                            title="Deduplicate messages, feed items, or URLs"
+                            onClick={() => addOp({ op: "web-dedupe", by_url_or_id: true })}
+                          >
+                            + Dedupe
+                          </Pill>
+                          <Pill
+                            title="Convert HTML bodies to clean plain text"
+                            onClick={() => addOp({ op: "web-strip-html" })}
+                          >
+                            + Strip HTML
+                          </Pill>
+                          <Pill
+                            title="Sort slowest or largest items first"
+                            onClick={() =>
+                              addOp({
+                                op: "web-sort",
+                                by:
+                                  selected.inspection.web?.web_kind === "capture"
+                                    ? "duration"
+                                    : "date",
+                                descending: true,
+                              })
+                            }
+                          >
+                            + Sort
                           </Pill>
                         </div>
                       </div>
@@ -9094,6 +9241,205 @@ function OperationEditor({
               ]}
               onChange={(next) =>
                 onChange({ ...op, mode: parseInt(next, 8) || 0o644 })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "web-redact-pii" && (
+        <div className="op-row">
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.redact_emails}
+              onChange={(e) => onChange({ ...op, redact_emails: e.target.checked })}
+            />
+            <span>Emails</span>
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.redact_tokens}
+              onChange={(e) => onChange({ ...op, redact_tokens: e.target.checked })}
+            />
+            <span>Tokens / Cookies</span>
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.redact_ips}
+              onChange={(e) => onChange({ ...op, redact_ips: e.target.checked })}
+            />
+            <span>IPv4s</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "web-strip-headers" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Headers (comma-separated)</span>
+            <Input
+              type="text"
+              placeholder="X-Forwarded-For, X-Request-ID"
+              value={op.headers.join(", ")}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  headers: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.strip_tracking}
+              onChange={(e) => onChange({ ...op, strip_tracking: e.target.checked })}
+            />
+            <span>Strip Tracking &amp; utm_*</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "web-strip-attachments" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Keep MIME Prefixes (empty = strip all)</span>
+            <Input
+              type="text"
+              placeholder="image/, application/pdf"
+              value={op.keep_mime.join(", ")}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  keep_mime: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "web-filter" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Query</span>
+            <Input
+              type="text"
+              placeholder="timeout"
+              value={op.query ?? ""}
+              onChange={(e) => onChange({ ...op, query: e.target.value.trim() || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Sender / Domain</span>
+            <Input
+              type="text"
+              placeholder="api.example.com"
+              value={op.sender_or_domain ?? ""}
+              onChange={(e) =>
+                onChange({ ...op, sender_or_domain: e.target.value.trim() || null })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Min Status</span>
+            <Input
+              type="number"
+              min={100}
+              max={599}
+              placeholder="400"
+              value={op.min_status ?? ""}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  min_status: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Status</span>
+            <Input
+              type="number"
+              min={100}
+              max={599}
+              placeholder="599"
+              value={op.max_status ?? ""}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  max_status: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "web-dedupe" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Dedupe Strategy</span>
+            <Select
+              ariaLabel="Web dedupe mode"
+              value={op.by_url_or_id ? "id" : "title"}
+              options={[
+                { value: "id", label: "By URL / GUID / Message-ID" },
+                { value: "title", label: "By Title + Date" },
+              ]}
+              onChange={(next) => onChange({ ...op, by_url_or_id: next === "id" })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "web-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort By</span>
+            <Select
+              ariaLabel="Web sort key"
+              value={op.by}
+              options={[
+                { value: "date", label: "Date" },
+                { value: "title", label: "Title / Subject" },
+                { value: "duration", label: "Latency (ms)" },
+                { value: "size", label: "Payload Size" },
+              ]}
+              onChange={(next) => onChange({ ...op, by: next })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "web-limit" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Max Items</span>
+            <Input
+              type="number"
+              min={1}
+              max={10000}
+              value={op.limit}
+              onChange={(e) =>
+                onChange({ ...op, limit: Math.max(1, Number(e.target.value) || 1) })
               }
             />
           </label>

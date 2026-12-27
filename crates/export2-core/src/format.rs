@@ -50,6 +50,8 @@ pub enum MediaKind {
     Music,
     /// Archives, tarballs, and software package containers (`ZIP`, `TAR`, `TAR.GZ`, `GZIP`, `CPIO`, `AR`, `DEB`, `WHL`, `JAR`).
     Archive,
+    /// Email, messaging, syndication feeds, and web captures (`EML`, `MBOX`, `HAR`, `WARC`, `RSS`, `ATOM`, `JSONFEED`, `OPML`, `MHTML`).
+    Web,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -427,10 +429,28 @@ pub enum Format {
     Whl,
     /// Java Archive with `META-INF/MANIFEST.MF` (`.jar`).
     Jar,
+    /// RFC 5322 / MIME internet email message (`.eml`).
+    Eml,
+    /// Unix mailbox archive of RFC 5322 messages (`.mbox`).
+    Mbox,
+    /// HTTP Archive 1.2 network waterfall capture JSON (`.har`).
+    Har,
+    /// ISO 28500 Web `ARChive` container (`.warc`).
+    Warc,
+    /// RSS 2.0 XML syndication feed (`.rss`).
+    Rss,
+    /// RFC 4287 Atom 1.0 XML syndication feed (`.atom`).
+    Atom,
+    /// JSON Feed v1.1 structured web feed (`.jsonfeed`).
+    JsonFeed,
+    /// OPML 2.0 feed subscription and outline XML (`.opml`).
+    Opml,
+    /// RFC 2557 MIME aggregate HTML web snapshot (`.mhtml`, `.mht`).
+    Mhtml,
 }
 
 impl Format {
-    /// Returns a slice of all 181 core media formats supported by `export2-core`.
+    /// Returns a slice of all 190 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -460,7 +480,8 @@ impl Format {
             Self::Dxf, Self::Gerber, Self::Excellon, Self::KicadPcb, Self::Step, Self::Iges,
             Self::Dst, Self::MusicXml, Self::Mxl, Self::Abc, Self::LilyPond, Self::ChordPro,
             Self::Rtttl, Self::Mml, Self::MidCsv, Self::Zip, Self::Tar, Self::TarGz, Self::Gzip,
-            Self::Cpio, Self::Ar, Self::Deb, Self::Whl, Self::Jar,
+            Self::Cpio, Self::Ar, Self::Deb, Self::Whl, Self::Jar, Self::Eml, Self::Mbox,
+            Self::Har, Self::Warc, Self::Rss, Self::Atom, Self::JsonFeed, Self::Opml, Self::Mhtml,
         ]
     }
 }
@@ -1032,6 +1053,24 @@ const ARCHIVE_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const WEB_EXPORT_TARGETS: &[Format] = &[
+    Format::Eml,
+    Format::Mbox,
+    Format::Har,
+    Format::Warc,
+    Format::Rss,
+    Format::Atom,
+    Format::JsonFeed,
+    Format::Opml,
+    Format::Mhtml,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1217,6 +1256,15 @@ impl Format {
             Self::Deb => "deb",
             Self::Whl => "whl",
             Self::Jar => "jar",
+            Self::Eml => "eml",
+            Self::Mbox => "mbox",
+            Self::Har => "har",
+            Self::Warc => "warc",
+            Self::Rss => "rss",
+            Self::Atom => "atom",
+            Self::JsonFeed => "jsonfeed",
+            Self::Opml => "opml",
+            Self::Mhtml => "mhtml",
         }
     }
 
@@ -1396,6 +1444,15 @@ impl Format {
             | Self::Deb
             | Self::Whl
             | Self::Jar => MediaKind::Archive,
+            Self::Eml
+            | Self::Mbox
+            | Self::Har
+            | Self::Warc
+            | Self::Rss
+            | Self::Atom
+            | Self::JsonFeed
+            | Self::Opml
+            | Self::Mhtml => MediaKind::Web,
         }
     }
 
@@ -1475,6 +1532,12 @@ impl Format {
     #[must_use]
     pub const fn is_archive(self) -> bool {
         matches!(self.kind(), MediaKind::Archive)
+    }
+
+    /// Returns `true` when this format is an email, syndication feed, outline, or web capture container.
+    #[must_use]
+    pub const fn is_web(self) -> bool {
+        matches!(self.kind(), MediaKind::Web)
     }
 
     /// Returns MIME type used for data-URI previews and browser rendering.
@@ -1654,6 +1717,15 @@ impl Format {
             Self::Deb => "application/vnd.debian.binary-package",
             Self::Whl => "application/x-wheel+zip",
             Self::Jar => "application/java-archive",
+            Self::Eml => "message/rfc822",
+            Self::Mbox => "application/mbox",
+            Self::Har => "application/har+json",
+            Self::Warc => "application/warc",
+            Self::Rss => "application/rss+xml",
+            Self::Atom => "application/atom+xml",
+            Self::JsonFeed => "application/feed+json",
+            Self::Opml => "text/x-opml",
+            Self::Mhtml => "multipart/related",
         }
     }
 
@@ -1866,6 +1938,15 @@ impl Format {
             | Self::Deb
             | Self::Whl
             | Self::Jar => ARCHIVE_EXPORT_TARGETS,
+            Self::Eml
+            | Self::Mbox
+            | Self::Har
+            | Self::Warc
+            | Self::Rss
+            | Self::Atom
+            | Self::JsonFeed
+            | Self::Opml
+            | Self::Mhtml => WEB_EXPORT_TARGETS,
         }
     }
 
@@ -1967,6 +2048,15 @@ impl Format {
                     "deb" => return Ok(Self::Deb),
                     "whl" => return Ok(Self::Whl),
                     "jar" => return Ok(Self::Jar),
+                    "eml" => return Ok(Self::Eml),
+                    "mbox" => return Ok(Self::Mbox),
+                    "har" => return Ok(Self::Har),
+                    "warc" => return Ok(Self::Warc),
+                    "rss" => return Ok(Self::Rss),
+                    "atom" => return Ok(Self::Atom),
+                    "jsonfeed" => return Ok(Self::JsonFeed),
+                    "opml" => return Ok(Self::Opml),
+                    "mhtml" | "mht" => return Ok(Self::Mhtml),
                     _ => {}
                 }
             }
@@ -2378,6 +2468,45 @@ impl Format {
         }
         if trimmed.starts_with("BEGIN:VCARD") {
             return Some(Self::Vcf);
+        }
+        if trimmed.starts_with("WARC/1.") {
+            return Some(Self::Warc);
+        }
+        if trimmed.starts_with("From ")
+            && (trimmed.contains("\nFrom:") || trimmed.contains("\r\nFrom:") || trimmed.contains("\nSubject:"))
+        {
+            return Some(Self::Mbox);
+        }
+        if (trimmed.contains("Snapshot-Content-Location:")
+            || (trimmed.contains("multipart/related") && trimmed.contains("Content-Location:")))
+            && trimmed.contains("MIME-Version:")
+        {
+            return Some(Self::Mhtml);
+        }
+        if (trimmed.starts_with("From:")
+            || trimmed.starts_with("Return-Path:")
+            || trimmed.starts_with("Received:")
+            || trimmed.starts_with("Message-ID:"))
+            && (trimmed.contains("\nSubject:") || trimmed.contains("\r\nSubject:") || trimmed.contains("\nTo:"))
+        {
+            return Some(Self::Eml);
+        }
+        if trimmed.contains("<rss") && trimmed.contains("<channel") {
+            return Some(Self::Rss);
+        }
+        if trimmed.contains("<feed") && trimmed.contains("http://www.w3.org/2005/Atom") {
+            return Some(Self::Atom);
+        }
+        if trimmed.contains("<opml") && trimmed.contains("<outline") {
+            return Some(Self::Opml);
+        }
+        if trimmed.starts_with('{') {
+            if trimmed.contains("\"https://jsonfeed.org/version/") {
+                return Some(Self::JsonFeed);
+            }
+            if trimmed.contains("\"log\"") && trimmed.contains("\"entries\"") && trimmed.contains("\"request\"") {
+                return Some(Self::Har);
+            }
         }
         if looks_like_bio_vcf(trimmed) {
             return Some(Self::BioVcf);
@@ -3235,6 +3364,15 @@ impl fmt::Display for Format {
             Self::Deb => "deb",
             Self::Whl => "whl",
             Self::Jar => "jar",
+            Self::Eml => "eml",
+            Self::Mbox => "mbox",
+            Self::Har => "har",
+            Self::Warc => "warc",
+            Self::Rss => "rss",
+            Self::Atom => "atom",
+            Self::JsonFeed => "jsonfeed",
+            Self::Opml => "opml",
+            Self::Mhtml => "mhtml",
         })
     }
 }
@@ -3433,6 +3571,15 @@ impl FromStr for Format {
             "deb" => Ok(Self::Deb),
             "whl" | "wheel" => Ok(Self::Whl),
             "jar" => Ok(Self::Jar),
+            "eml" | "email" => Ok(Self::Eml),
+            "mbox" => Ok(Self::Mbox),
+            "har" => Ok(Self::Har),
+            "warc" => Ok(Self::Warc),
+            "rss" => Ok(Self::Rss),
+            "atom" => Ok(Self::Atom),
+            "jsonfeed" | "feed.json" => Ok(Self::JsonFeed),
+            "opml" => Ok(Self::Opml),
+            "mhtml" | "mht" => Ok(Self::Mhtml),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

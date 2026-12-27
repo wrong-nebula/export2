@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 181);
+    assert_eq!(Format::all().len(), 190);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -3918,4 +3918,193 @@ fn wave16_archives_packages_roundtrip_ops_audit_merge_and_explode() {
     let exec_chk = check_bytes("v2.tar", &renamed_exec.bytes, &exec_pol, true).expect("check + fix exec");
     assert!(exec_chk.fixed);
     assert_eq!(exec_chk.violations.len(), 0);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 17 email, syndication feed, and web capture roundtrip, ops, audit, merge, and explode test"
+)]
+fn wave17_email_feeds_web_captures_roundtrip_ops_audit_merge_and_explode() {
+    use export2_core::{AssetPolicy, check_bytes, compile_natural_language_recipe, explode_bytes, merge_web};
+    use std::path::Path;
+
+    let eml = concat!(
+        "From: ops-lead@example.com\r\n",
+        "To: security@example.com\r\n",
+        "Subject: Staging Alert 503\r\n",
+        "Date: Fri, 26 Dec 2026 14:20:00 +0000\r\n",
+        "Message-ID: <alert-503@example.com>\r\n",
+        "Received: from relay.internal (10.24.18.92) by mx.example.com\r\n",
+        "Authorization: Bearer sk_live_demo994411223344\r\n",
+        "MIME-Version: 1.0\r\n",
+        "Content-Type: multipart/mixed; boundary=\"e2-test\"\r\n",
+        "\r\n",
+        "--e2-test\r\n",
+        "Content-Type: text/html; charset=\"utf-8\"\r\n",
+        "\r\n",
+        "<html><body><h1>Alert</h1><p>Notify bob@example.com at 192.168.10.42 <a href=\"https://status.example.com/inc?utm_source=mail\">link</a></p></body></html>\r\n",
+        "--e2-test\r\n",
+        "Content-Type: text/plain; name=\"trace.log\"\r\n",
+        "Content-Disposition: attachment; filename=\"trace.log\"\r\n",
+        "Content-Transfer-Encoding: base64\r\n",
+        "\r\n",
+        "RVJST1IgNTAzIHRpbWVvdXQK\r\n",
+        "--e2-test--\r\n",
+    )
+    .as_bytes();
+
+    // 1. Inspect EML: PII, trackers, and attachment detected
+    let eml_info = inspect_bytes(eml, Some(Path::new("alert.eml"))).expect("inspect eml");
+    assert_eq!(eml_info.format, Format::Eml);
+    let web = eml_info.web.as_ref().expect("web info");
+    assert_eq!(web.item_count, 1);
+    assert_eq!(web.attachment_count, 1);
+    assert!(web.pii_findings > 0);
+    assert!(web.tracking_findings > 0);
+
+    // 2. Cross-convert across all 9 Wave 17 formats + structured & visual exports
+    for target in [
+        Format::Eml,
+        Format::Mbox,
+        Format::Har,
+        Format::Warc,
+        Format::Rss,
+        Format::Atom,
+        Format::JsonFeed,
+        Format::Opml,
+        Format::Mhtml,
+        Format::JsonData,
+        Format::Csv,
+        Format::Markdown,
+        Format::Html,
+        Format::Svg,
+        Format::Png,
+    ] {
+        let out = process_bytes(eml, Some(Path::new("alert.eml")), &[], Some(target), None)
+            .unwrap_or_else(|e| panic!("eml -> {target} failed: {e}"));
+        assert_ne!(out.bytes.len(), 0);
+        if target.is_web() {
+            let hint_name = format!("out.{}", target.extension());
+            let reinsp = inspect_bytes(&out.bytes, Some(Path::new(&hint_name)))
+                .unwrap_or_else(|e| panic!("re-inspect {target} failed: {e}"));
+            assert_eq!(reinsp.format, target);
+            assert!(reinsp.web.as_ref().expect("re-inspected web info").item_count >= 1);
+        } else if target == Format::Svg {
+            let s = String::from_utf8_lossy(&out.bytes);
+            assert!(s.contains("id=\"web-waterfall\""));
+            assert!(s.contains("id=\"web-privacy-bar\""));
+        } else if target == Format::Png {
+            assert!(out.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
+    }
+
+    // 3. Apply privacy redaction + tracker stripping + attachment strip + HTML strip
+    let cleaned = process_bytes(
+        eml,
+        Some(Path::new("alert.eml")),
+        &[
+            Operation::WebRedactPii {
+                redact_emails: true,
+                redact_tokens: true,
+                redact_ips: true,
+            },
+            Operation::WebStripHeaders {
+                headers: vec!["X-Custom".to_owned()],
+                strip_tracking: true,
+            },
+            Operation::WebStripAttachments { keep_mime: vec![] },
+            Operation::WebStripHtml,
+        ],
+        Some(Format::Eml),
+        None,
+    )
+    .expect("clean eml");
+    let clean_web = cleaned.after.web.as_ref().expect("cleaned web info");
+    assert_eq!(clean_web.pii_findings, 0);
+    assert_eq!(clean_web.tracking_findings, 0);
+    assert_eq!(clean_web.attachment_count, 0);
+    let clean_txt = String::from_utf8_lossy(&cleaned.bytes);
+    assert!(!clean_txt.contains("bob@example.com"));
+    assert!(!clean_txt.contains("sk_live_demo994411223344"));
+    assert!(!clean_txt.contains("192.168.10.42"));
+    assert!(!clean_txt.contains("utm_source"));
+
+    // 4. HAR status filtering, sorting, dedupe, and limit
+    let har = br#"{
+      "log": {
+        "version": "1.2",
+        "entries": [
+          {
+            "startedDateTime": "2026-12-26T10:00:00Z",
+            "time": 40.0,
+            "request": { "method": "GET", "url": "https://api.example.com/ok", "headers": [] },
+            "response": { "status": 200, "headers": [], "content": { "size": 10, "mimeType": "application/json", "text": "{}" } }
+          },
+          {
+            "startedDateTime": "2026-12-26T10:00:01Z",
+            "time": 210.0,
+            "request": { "method": "POST", "url": "https://api.example.com/fail", "headers": [{ "name": "Authorization", "value": "Bearer tok_1234567890" }] },
+            "response": { "status": 502, "headers": [], "content": { "size": 20, "mimeType": "application/json", "text": "{\"err\":1}" } }
+          },
+          {
+            "startedDateTime": "2026-12-26T10:00:02Z",
+            "time": 120.0,
+            "request": { "method": "POST", "url": "https://api.example.com/fail", "headers": [] },
+            "response": { "status": 500, "headers": [], "content": { "size": 20, "mimeType": "application/json", "text": "{\"err\":2}" } }
+          }
+        ]
+      }
+    }"#;
+    let har_filtered = process_bytes(
+        har,
+        Some(Path::new("trace.har")),
+        &[
+            Operation::WebFilter {
+                query: None,
+                sender_or_domain: Some("api.example.com".to_owned()),
+                min_status: Some(500),
+                max_status: Some(599),
+            },
+            Operation::WebSort {
+                by: "duration".to_owned(),
+                descending: true,
+            },
+            Operation::WebDedupe { by_url_or_id: true },
+            Operation::WebLimit { limit: 1 },
+        ],
+        Some(Format::Warc),
+        None,
+    )
+    .expect("filter + sort + dedupe + limit har -> warc");
+    let har_w = har_filtered.after.web.as_ref().expect("warc web info");
+    assert_eq!(har_w.item_count, 1);
+    assert_eq!(har_w.error_status_count, 1);
+
+    // 5. Merge EML + RSS -> unified MBOX + explode EML
+    let rss = br#"<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title><item><title>Post One</title><link>https://blog.example.com/1</link><guid>p1</guid><description>Hello RSS</description></item></channel></rss>"#;
+    let merged = merge_web(&[("alert.eml", eml), ("blog.rss", rss)], Format::Mbox).expect("merge web");
+    let merged_info = inspect_bytes(&merged, Some(Path::new("merged.mbox"))).expect("inspect merged mbox");
+    assert_eq!(merged_info.web.as_ref().expect("merged web").item_count, 2);
+
+    let exploded = explode_bytes(eml, Some(Path::new("alert.eml"))).expect("explode eml");
+    assert_eq!(exploded.source_format, Format::Eml);
+    assert!(exploded.receipt.file_count >= 2);
+
+    // 6. Policy check + auto-fix for web-pii, web-tracking, max-web-items
+    let policy = AssetPolicy {
+        forbid_web_pii: true,
+        forbid_web_tracking: true,
+        max_web_items: Some(1),
+        ..Default::default()
+    };
+    let chk = check_bytes("alert.eml", eml, &policy, true).expect("check + fix eml");
+    assert!(chk.fixed);
+    assert_eq!(chk.violations.len(), 0);
+
+    // 7. Natural language compiler emits web-* ops
+    let compiled = compile_natural_language_recipe("redact pii and strip tracking from har export to warc");
+    assert_eq!(compiled.recipe.rules[0].export.format, Some(Format::Warc));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::WebRedactPii { .. })));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::WebStripHeaders { .. })));
 }

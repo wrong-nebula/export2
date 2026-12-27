@@ -184,7 +184,16 @@ export type Format =
   | "ar"
   | "deb"
   | "whl"
-  | "jar";
+  | "jar"
+  | "eml"
+  | "mbox"
+  | "har"
+  | "warc"
+  | "rss"
+  | "atom"
+  | "jsonfeed"
+  | "opml"
+  | "mhtml";
 
 export type MediaKind =
   | "raster"
@@ -204,7 +213,8 @@ export type MediaKind =
   | "bio"
   | "cad"
   | "music"
-  | "archive";
+  | "archive"
+  | "web";
 
 export interface LayerInfo {
   name: string;
@@ -474,6 +484,30 @@ export interface ArchiveInfo {
   entries: ArchiveEntryPreview[];
 }
 
+export interface WebItemPreview {
+  title: string;
+  author_or_host?: string | null;
+  date?: string | null;
+  status?: number | null;
+  duration_ms?: number | null;
+  size_bytes: number;
+  attachments: number;
+}
+
+export interface WebInfo {
+  web_kind: string;
+  title?: string | null;
+  item_count: number;
+  attachment_count: number;
+  total_body_bytes: number;
+  total_duration_ms: number;
+  error_status_count: number;
+  pii_findings: number;
+  tracking_findings: number;
+  domains: string[];
+  preview_items: WebItemPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -495,6 +529,7 @@ export interface AssetInspection {
   cad?: CadInfo | null;
   music?: MusicInfo | null;
   archive?: ArchiveInfo | null;
+  web?: WebInfo | null;
   export_targets: Format[];
 }
 
@@ -768,6 +803,25 @@ export type Operation =
   | { op: "archive-manifest"; include_sha256: boolean }
   | { op: "archive-rename"; from: string; to: string }
   | { op: "archive-chmod"; pattern?: string | null; mode: number }
+  | {
+      op: "web-redact-pii";
+      redact_emails: boolean;
+      redact_tokens: boolean;
+      redact_ips: boolean;
+    }
+  | { op: "web-strip-headers"; headers: string[]; strip_tracking: boolean }
+  | { op: "web-strip-attachments"; keep_mime: string[] }
+  | {
+      op: "web-filter";
+      query?: string | null;
+      sender_or_domain?: string | null;
+      min_status?: number | null;
+      max_status?: number | null;
+    }
+  | { op: "web-dedupe"; by_url_or_id: boolean }
+  | { op: "web-sort"; by: string; descending: boolean }
+  | { op: "web-strip-html" }
+  | { op: "web-limit"; limit: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {

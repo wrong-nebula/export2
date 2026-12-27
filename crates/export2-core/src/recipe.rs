@@ -702,6 +702,23 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: format!("archive-chmod requires mode <= 0o7777, got {mode:#o}"),
                 });
             }
+            Operation::WebLimit { limit } if *limit == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "web-limit requires limit >= 1".to_owned(),
+                });
+            }
+            Operation::WebSort { by, .. }
+                if !matches!(
+                    by.trim().to_ascii_lowercase().as_str(),
+                    "date" | "title" | "subject" | "duration" | "time" | "size"
+                ) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "web-sort requires `by` in date|title|duration|size, got `{by}`"
+                    ),
+                });
+            }
             _ => {}
         }
     }
@@ -2107,6 +2124,70 @@ pub enum Operation {
         #[serde(default = "default_archive_chmod_mode")]
         mode: u32,
     },
+    /// Redact emails, auth/cookie tokens, and IPv4 addresses across email, feed, or HAR/WARC captures.
+    WebRedactPii {
+        /// Replace email addresses with `[REDACTED_EMAIL]`.
+        #[serde(default = "default_true")]
+        redact_emails: bool,
+        /// Replace Authorization/Cookie/Bearer/API tokens with `[REDACTED_TOKEN]`.
+        #[serde(default = "default_true")]
+        redact_tokens: bool,
+        /// Replace IPv4 addresses with `[REDACTED_IP]`.
+        #[serde(default = "default_true")]
+        redact_ips: bool,
+    },
+    /// Strip explicit HTTP/MIME headers and optionally strip tracking headers and `utm_*` query params.
+    WebStripHeaders {
+        /// Explicit header names to strip (case-insensitive).
+        #[serde(default)]
+        headers: Vec<String>,
+        /// Also strip tracking/routing headers (`Received`, `Cookie`, `User-Agent`, `Referer`) and `utm_*` params.
+        #[serde(default = "default_true")]
+        strip_tracking: bool,
+    },
+    /// Remove MIME attachments from email or MHTML bundles (optionally keeping matching MIME prefixes).
+    WebStripAttachments {
+        /// Optional MIME prefixes to retain (e.g. `["image/"]`; empty strips all attachments).
+        #[serde(default)]
+        keep_mime: Vec<String>,
+    },
+    /// Filter email messages, feed articles, or HAR/WARC HTTP captures by text, sender/domain, or status range.
+    WebFilter {
+        /// Substring query matched across title, body, URL, and tags.
+        #[serde(default)]
+        query: Option<String>,
+        /// Substring matched against sender/author or URL domain.
+        #[serde(default)]
+        sender_or_domain: Option<String>,
+        /// Minimum HTTP status code (inclusive, e.g. `400`).
+        #[serde(default)]
+        min_status: Option<u16>,
+        /// Maximum HTTP status code (inclusive, e.g. `599`).
+        #[serde(default)]
+        max_status: Option<u16>,
+    },
+    /// Deduplicate messages, feed items, or captures by URL/Message-ID or title+date.
+    WebDedupe {
+        /// Deduplicate by URL/GUID/Message-ID when `true`, else by title+date.
+        #[serde(default = "default_true")]
+        by_url_or_id: bool,
+    },
+    /// Sort messages, feed articles, or captures by `"date"`, `"title"`, `"duration"`, or `"size"`.
+    WebSort {
+        /// Sort key (`"date"`, `"title"`, `"duration"`, or `"size"`).
+        #[serde(default = "default_web_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Convert HTML email, feed, or MHTML bodies into clean plain text (stripping tags, scripts, styles).
+    WebStripHtml,
+    /// Cap the number of messages, feed items, or capture entries kept.
+    WebLimit {
+        /// Maximum items to retain (`>= 1`).
+        limit: usize,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2165,6 +2246,10 @@ const fn default_archive_comp_level() -> u8 {
 
 const fn default_archive_chmod_mode() -> u32 {
     0o644
+}
+
+fn default_web_sort_by() -> String {
+    "date".to_owned()
 }
 
 const fn default_music_swing_grid() -> u16 {
@@ -2581,6 +2666,14 @@ impl Operation {
             Self::ArchiveManifest { .. } => "archive-manifest",
             Self::ArchiveRename { .. } => "archive-rename",
             Self::ArchiveChmod { .. } => "archive-chmod",
+            Self::WebRedactPii { .. } => "web-redact-pii",
+            Self::WebStripHeaders { .. } => "web-strip-headers",
+            Self::WebStripAttachments { .. } => "web-strip-attachments",
+            Self::WebFilter { .. } => "web-filter",
+            Self::WebDedupe { .. } => "web-dedupe",
+            Self::WebSort { .. } => "web-sort",
+            Self::WebStripHtml => "web-strip-html",
+            Self::WebLimit { .. } => "web-limit",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

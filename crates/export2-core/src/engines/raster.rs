@@ -566,6 +566,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         cad: None,
         music: None,
         archive: None,
+        web: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1250,6 +1251,14 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::ArchiveManifest { .. }
             | Operation::ArchiveRename { .. }
             | Operation::ArchiveChmod { .. }
+            | Operation::WebRedactPii { .. }
+            | Operation::WebStripHeaders { .. }
+            | Operation::WebStripAttachments { .. }
+            | Operation::WebFilter { .. }
+            | Operation::WebDedupe { .. }
+            | Operation::WebSort { .. }
+            | Operation::WebStripHtml
+            | Operation::WebLimit { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

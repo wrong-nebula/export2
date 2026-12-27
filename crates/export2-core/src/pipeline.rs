@@ -20,7 +20,7 @@ use walkdir::WalkDir;
 
 use crate::engines::{
     archive, audio, bio, cad, codegen, data, document, font, formats_ext, geo, glb, localization,
-    lottie, mesh_pro, music, palette, photo, psd, raster, subtitle, svg, video,
+    lottie, mesh_pro, music, palette, photo, psd, raster, subtitle, svg, video, web,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -244,6 +244,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Deb
         | Format::Whl
         | Format::Jar => archive::inspect(format, bytes),
+        Format::Eml
+        | Format::Mbox
+        | Format::Har
+        | Format::Warc
+        | Format::Rss
+        | Format::Atom
+        | Format::JsonFeed
+        | Format::Opml
+        | Format::Mhtml => web::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -731,6 +740,15 @@ pub fn process_bytes_with_options(
         | Format::Deb
         | Format::Whl
         | Format::Jar => archive::process(source_format, bytes, output_format, ops, quality)?,
+        Format::Eml
+        | Format::Mbox
+        | Format::Har
+        | Format::Warc
+        | Format::Rss
+        | Format::Atom
+        | Format::JsonFeed
+        | Format::Opml
+        | Format::Mhtml => web::process(source_format, bytes, output_format, ops, quality)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

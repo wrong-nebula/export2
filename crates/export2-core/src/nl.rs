@@ -851,6 +851,39 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             mode: 0o644,
         });
     }
+    if lower.contains("redact email")
+        || lower.contains("scrub har")
+        || lower.contains("redact har")
+        || (lower.contains("redact")
+            && (lower.contains("eml")
+                || lower.contains("mbox")
+                || lower.contains("har")
+                || lower.contains("warc")
+                || lower.contains("mail")))
+    {
+        ops.push(Operation::WebRedactPii {
+            redact_emails: true,
+            redact_tokens: true,
+            redact_ips: true,
+        });
+    }
+    if lower.contains("strip tracking") || lower.contains("strip utm") || lower.contains("strip cookie") {
+        ops.push(Operation::WebStripHeaders {
+            headers: Vec::new(),
+            strip_tracking: true,
+        });
+    }
+    if lower.contains("strip attachment") || lower.contains("remove attachment") {
+        ops.push(Operation::WebStripAttachments {
+            keep_mime: Vec::new(),
+        });
+    }
+    if lower.contains("strip html") || lower.contains("plain text mail") {
+        ops.push(Operation::WebStripHtml);
+    }
+    if lower.contains("dedupe feed") || lower.contains("dedupe mail") || lower.contains("dedupe rss") {
+        ops.push(Operation::WebDedupe { by_url_or_id: true });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1128,6 +1161,18 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("whl", Format::Whl),
         ("wheel", Format::Whl),
         ("jar", Format::Jar),
+        ("eml", Format::Eml),
+        ("email", Format::Eml),
+        ("mbox", Format::Mbox),
+        ("mailbox", Format::Mbox),
+        ("har", Format::Har),
+        ("warc", Format::Warc),
+        ("rss", Format::Rss),
+        ("atom", Format::Atom),
+        ("jsonfeed", Format::JsonFeed),
+        ("opml", Format::Opml),
+        ("mhtml", Format::Mhtml),
+        ("mht", Format::Mhtml),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

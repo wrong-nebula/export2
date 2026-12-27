@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Email, Feeds & Web"
     | "Archives & Packages"
     | "Music & Notation"
     | "CAD, PCB & CAM"
@@ -42,6 +43,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Email, Feeds & Web Captures (9)
+  { format: "eml", ext: ".eml", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "RFC 5322 / MIME email (multipart, Base64/QP, attachments): redact PII/tokens, strip trackers/attachments <-> MBOX/MD/HTML/SVG", sampleId: "sample-eml" },
+  { format: "mbox", ext: ".mbox", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "Unix mailbox archive (multi-message threads with >From escaping): dedupe, filter by sender/query, explode to EML & Markdown digest", sampleId: "sample-mbox" },
+  { format: "har", ext: ".har", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "HTTP Archive 1.2 JSON trace: redact auth/cookies/IPs, filter 4xx/5xx status, latency waterfall SVG/PNG <-> WARC/CSV/JSON", sampleId: "sample-har" },
+  { format: "warc", ext: ".warc", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "ISO 28500 Web ARChive (WARC/1.0 & 1.1 records + HTTP payloads): privacy audit, strip tracking headers <-> HAR/MHTML/SVG", sampleId: "sample-warc" },
+  { format: "rss", ext: ".rss", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "RSS 2.0 XML syndication feed: strip utm_* trackers, dedupe GUIDs, sort by date, strip HTML <-> Atom/JSON Feed/OPML/Markdown", sampleId: "sample-rss" },
+  { format: "atom", ext: ".atom", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "RFC 4287 Atom 1.0 XML feed with entries, authors, links & categories <-> RSS 2.0, JSON Feed 1.1, OPML & HTML digest", sampleId: "sample-atom" },
+  { format: "jsonfeed", ext: ".jsonfeed", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "JSON Feed v1.1 modern syndication schema (items, tags, content_html/text) <-> RSS, Atom, OPML, CSV & Markdown", sampleId: "sample-jsonfeed" },
+  { format: "opml", ext: ".opml", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "OPML 2.0 feed subscription outline with nested folder hierarchy <-> RSS, Atom, JSON Feed, CSV & Markdown directory", sampleId: "sample-opml" },
+  { format: "mhtml", ext: ".mhtml", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "RFC 2557 MIME aggregate web page snapshot (HTML + embedded subresources): strip HTML/attachments & explode assets <-> EML/WARC", sampleId: "sample-mhtml" },
+
   // Archives, Packages & Container Bundles (9)
   { format: "zip", ext: ".zip", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "PKZIP archive (Store/DEFLATE): strip OS junk, reproducible normalize, SHA-256 dedupe, treemap SVG/PNG & cross-pack", sampleId: "sample-zip" },
   { format: "tar", ext: ".tar", category: "Archives & Packages", io: "Read / Write", engine: "export2-wasm", summary: "POSIX USTAR / PAX tape archive: strip/add prefix, reproducible zero-mtime sort, manifest injection <-> ZIP/TGZ/CPIO", sampleId: "sample-tar" },
@@ -273,6 +285,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Email, Feeds & Web",
   "Archives & Packages",
   "Music & Notation",
   "CAD, PCB & CAM",

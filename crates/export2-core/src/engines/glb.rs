@@ -93,6 +93,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         cad: None,
         music: None,
         archive: None,
+        web: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -513,6 +514,14 @@ fn apply_3d_op(
         | Operation::ArchiveManifest { .. }
         | Operation::ArchiveRename { .. }
         | Operation::ArchiveChmod { .. }
+        | Operation::WebRedactPii { .. }
+        | Operation::WebStripHeaders { .. }
+        | Operation::WebStripAttachments { .. }
+        | Operation::WebFilter { .. }
+        | Operation::WebDedupe { .. }
+        | Operation::WebSort { .. }
+        | Operation::WebStripHtml
+        | Operation::WebLimit { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1184,6 +1193,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         cad: None,
         music: None,
         archive: None,
+        web: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1221,6 +1231,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         cad: None,
         music: None,
         archive: None,
+        web: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

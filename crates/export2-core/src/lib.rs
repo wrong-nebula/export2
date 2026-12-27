@@ -51,6 +51,7 @@ pub use crate::engines::document::{merge_documents_to_pdf, merge_pdfs};
 pub use crate::engines::geo::merge_geo;
 pub use crate::engines::localization::merge_localizations;
 pub use crate::engines::music::merge_music;
+pub use crate::engines::web::merge_web;
 pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};
 pub use crate::format::{Format, MediaKind};
@@ -59,6 +60,7 @@ pub use crate::inspect::{
     CadInfo, CadLayerPreview, CatalogPreviewRow, DataColumnInfo, DataInfo, DocumentInfo,
     GeoFeaturePreview, GeoInfo, LayerInfo, LocalizationInfo, MaterialInfo, MusicInfo,
     MusicTrackPreview, PhotoInfo, Scene3dInfo, SubtitleCuePreview, SubtitleInfo, VideoInfo,
+    WebInfo, WebItemPreview,
 };
 pub use crate::macos::{
     AneInferResult, AppleMlProbe, MacOsCapabilities, VisionClassifyResult, VisionLabel,

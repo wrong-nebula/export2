@@ -6,7 +6,7 @@
 
 Convert and edit creative files in one step.
 
-Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 181 image, photo/RAW, document/office, data/spreadsheet, localization/config, geospatial/GIS, scientific/bio, 2D CAD/PCB/CAM, music/MIDI/notation, archive/package, vector, animation, video, subtitle, 3D, audio, font, and palette formats (186 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, iOS/Android/Flutter localization sync & `.env` secret scrubbing, GPS/GeoJSON simplification, bbox clipping & Mercator SVG/PNG mapping, FASTA/FASTQ revcomp, translate & Phred QC trimming, PDB water stripping & 3D centering, CAD/PCB origin normalization, TSP toolpath optimization, kerf offset & panelization, MIDI/MusicXML transposition, tempo scaling, quantization, humanization & polyphonic WAV synth, ZIP/TAR/DEB/WHL/JAR junk stripping, SHA-256 deduplication, reproducible normalization & treemap visualization, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
+Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 190 image, photo/RAW, document/office, data/spreadsheet, localization/config, geospatial/GIS, scientific/bio, 2D CAD/PCB/CAM, music/MIDI/notation, archive/package, email/feed/web capture, vector, animation, video, subtitle, 3D, audio, font, and palette formats (195 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, iOS/Android/Flutter localization sync & `.env` secret scrubbing, GPS/GeoJSON simplification, bbox clipping & Mercator SVG/PNG mapping, FASTA/FASTQ revcomp, translate & Phred QC trimming, PDB water stripping & 3D centering, CAD/PCB origin normalization, TSP toolpath optimization, kerf offset & panelization, MIDI/MusicXML transposition, tempo scaling, quantization, humanization & polyphonic WAV synth, ZIP/TAR/DEB/WHL/JAR junk stripping, SHA-256 deduplication, reproducible normalization & treemap visualization, EML/MBOX/HAR/WARC/RSS/Atom/JSON Feed/OPML/MHTML PII/token redaction, tracker stripping & waterfall rendering, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
 
 ![Export² multi-format pipeline preview](./docs/preview.png)
 
@@ -90,6 +90,11 @@ export2 archive release.zip -o clean.tar.gz --strip-junk --dedupe-content --norm
 export2 archive pkg.deb -o treemap.svg
 export2 archive-merge core.tar.gz plugins.zip -o bundle.tar.gz
 
+# Email, Feeds & Web Captures: EML/MBOX/HAR/WARC/RSS/Atom/JSON Feed/OPML/MHTML PII redaction, trackers & waterfall
+export2 web checkout.har -o sanitized.warc --redact-pii --strip-tracking --min-status 400 --sort duration --desc
+export2 web inbox.mbox -o digest.md --redact-pii --strip-attachments --dedupe --strip-html
+export2 web-merge blog.rss releases.atom -o unified.jsonfeed
+
 # Run a recipe across a folder (bounded workers, atomic writes, resumable), or watch for incoming files
 export2 run examples/design-pipeline.yaml ./raw -o ./dist --jobs 4 --atomic --skip-existing
 export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
@@ -115,6 +120,7 @@ bun run tauri dev  # Native Tauri v2 app
 | :--- | :--- | :--- |
 | **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
+| **Email, Feeds & Web Captures** | EML (RFC 5322/MIME), MBOX, HAR 1.2, WARC 1.0/1.1 (ISO 28500), RSS 2.0, Atom 1.0, JSON Feed 1.1, OPML 2.0, MHTML (RFC 2557) | Pure-Rust MIME multipart + Base64/QP decoding, HTTP latency/status/error inspection, PII & credential scanning (emails, Authorization/Cookie/Bearer/API tokens, IPv4s), tracking header & `utm_*`/`fbclid`/`gclid` stripping, MIME attachment stripping (`--keep-mime`), query/sender/domain/HTTP status filtering, GUID/URL/Message-ID deduplication, date/title/duration/size sorting, HTML-to-plain-text scrubbing, item limiting, dark-slate HTTP waterfall & privacy SVG/PNG + JSON/CSV/Markdown/HTML digests, multi-feed/thread merge (`web-merge`), and per-message/attachment explode |
 | **Archives & Packages** | ZIP, TAR (USTAR/PAX/GNU), TAR.GZ/TGZ, GZIP (RFC 1952 `FNAME`), CPIO (`newc`/`crc`/`odc`), AR (GNU/BSD), DEB, WHL (PEP 427), JAR | Pure-Rust entry, compression/expansion ratio (zip-bomb guard), executable-bit, duplicate SHA-256, unsafe path traversal/symlink, OS junk & package metadata inspection (`DEBIAN/control`, `METADATA`/`WHEEL`/`RECORD`, `META-INF/MANIFEST.MF`), Merkle `root_sha256` content parity, cross-format entry-level SHA-256 diff (`export2 diff`), glob filtering + OS junk stripping, prefix strip/add, path rename (`--rename`), POSIX `chmod` (`--chmod`), path & SHA-256 deduplication, reproducible normalization (sorted entries, zeroed timestamps, sanitized paths), compression level 0..9 repack, directory flattening, CycloneDX-1.5-lite SBOM `export2-manifest.json` injection, dark-slate size treemap SVG/PNG with security bar & JSON/CSV/Markdown/HTML reports, multi-archive merge (`archive-merge`), and path-safe explode |
 | **Music, MIDI & Notation** | MIDI (`.mid`/`.kar`), MusicXML 4.0 (`<tie>` merge), MXL (compressed), ABC v2.1, GNU LilyPond (`\relative` + absolute `.ly`), ChordPro (`.cho`), RTTTL, Chiptune MML, Midicsv | Pure-Rust tempo-map duration, polyphony, key/meter, auto-detected chord progression & GM instrument inspection, semitone transpose (with circle-of-fifths key & chord shift), tempo BPM/scale, rhythmic quantization (`1/4`..`1/32`), swing/shuffle groove (`--swing`), chord arpeggiation (`--arpeggiate`), velocity normalization, track/percussion filtering, beat-range trim, deterministic humanization, track merge, dark-studio Piano-Roll SVG/PNG/PDF with velocity strip, polyphonic additive/ADSR WAV/FLAC/AIFF/CAF synth, synchronized LRC/SRT/VTT lyric extraction, multi-score merge (`music-merge`), and per-track explode |
 | **2D CAD, PCB & CAM** | DXF (`BLOCKS`/`INSERT` + `ELLIPSE`), G-Code (`I`/`J` + `R` arcs), HP-GL, Gerber X2 (`%LPD*%`/`%LPC*%`), Excellon, KiCad PCB, STEP AP214, IGES 5.3, Tajima DST | Pure-Rust workpiece dimensions, cut/rapid path length, machining time & DRC min-feature inspection, unit scaling, origin normalization, mirror (`--mirror x|y`), rotate (`--rotate`), layer filter/flatten, nearest-neighbor + 2-opt TSP toolpath optimization, RDP polyline simplification, kerf/cutter offset, `cols x rows` PCB panelization, 3D extrusion (`OBJ`/`STL`/`PLY`/`GLB`), dark blueprint SVG/PNG/PDF with `(0,0)` datum crosshair & cut efficiency, manufacturing BOM (`JSON`/`CSV`/`Markdown`), stackup merge (`cad-merge`), and per-layer explode |
@@ -138,6 +144,7 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 
 - **Video & Streaming:** `mp4`, `mov`, `mkv`, `webm`, `avi`, `m4v`, `3gp`, `flv`, `ts`, `ogv`, `y4m`, `mjpeg`, `m3u8`
 - **Subtitles & Lyrics:** `srt`, `vtt`, `ass`, `ssa`, `sbv`, `sub`, `lrc`, `ttml`, `scc`, `subjson`
+- **Email, Feeds & Web Captures:** `eml`, `mbox`, `har`, `warc`, `rss`, `atom`, `jsonfeed`, `opml`, `mhtml`, `mht`
 - **Archives & Packages:** `zip`, `tar`, `tar.gz`, `tgz`, `gz`, `cpio`, `ar`, `a`, `deb`, `whl`, `jar`
 - **Music, MIDI & Notation:** `midi` (`.mid`, `.kar`), `musicxml`, `mxl`, `abc`, `lilypond` (`.ly`), `chordpro` (`.cho`), `rtttl`, `mml`, `midcsv`
 - **2D CAD, PCB & CAM:** `dxf`, `gcode`, `nc`, `hpgl`, `plt`, `gerber` (`.gbr`), `excellon` (`.drl`), `kicad-pcb` (`.kicad_pcb`), `step`, `iges`, `dst`
@@ -180,7 +187,7 @@ Export² is engineered for speed without downgrading output quality (every optim
 | Path | Role |
 | :--- | :--- |
 | `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
-| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 33-tool MCP server |
+| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 35-tool MCP server |
 | `docker/` | Production CPU (`Dockerfile`) and NVIDIA NVENC (`Dockerfile.nvidia`) container images |
 | `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
 | `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision, Core ML (ANE), and AVFoundation |
@@ -201,7 +208,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (138 tests across 25 suites) and 14 concurrent stateful Tear MBT suites
+# Property-based (147 tests across 26 suites) and 15 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear

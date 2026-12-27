@@ -302,6 +302,24 @@ function summarizeOp(op: Operation): string {
       return `rename ${op.from} -> ${op.to || "∅"}`;
     case "archive-chmod":
       return `chmod ${op.mode.toString(8).padStart(3, "0")}${op.pattern ? ` (${op.pattern})` : ""}`;
+    case "web-redact-pii":
+      return "redact PII / tokens / IPs";
+    case "web-strip-headers":
+      return op.strip_tracking ? "strip tracking + headers" : `strip ${op.headers.length} headers`;
+    case "web-strip-attachments":
+      return op.keep_mime.length > 0 ? `keep ${op.keep_mime.join(",")}` : "strip attachments";
+    case "web-filter":
+      return op.min_status != null
+        ? `HTTP ${op.min_status}..${op.max_status ?? 599}`
+        : op.sender_or_domain || op.query || "filter web/mail";
+    case "web-dedupe":
+      return op.by_url_or_id ? "dedupe ID/URL" : "dedupe title+date";
+    case "web-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "web-strip-html":
+      return "HTML -> plain text";
+    case "web-limit":
+      return `limit ${op.limit} items`;
     case "optimize":
       return "compact output";
   }

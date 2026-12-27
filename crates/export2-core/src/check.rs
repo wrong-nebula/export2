@@ -109,6 +109,15 @@ pub struct AssetPolicy {
     /// Maximum allowed decompression expansion ratio (`uncompressed / compressed`, zip-bomb guard).
     #[serde(default)]
     pub max_archive_expansion_ratio: Option<f64>,
+    /// Flag email, feed, or web capture files containing unredacted PII (emails, tokens, cookies, IPs).
+    #[serde(default)]
+    pub forbid_web_pii: bool,
+    /// Flag email, feed, or web capture files containing tracking headers or `utm_*`/`fbclid`/`gclid` parameters.
+    #[serde(default)]
+    pub forbid_web_tracking: bool,
+    /// Maximum allowed messages, feed items, or HTTP capture entries.
+    #[serde(default)]
+    pub max_web_items: Option<usize>,
 }
 
 /// A single budget violation detected on an asset.
@@ -327,7 +336,8 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                 || info.format.is_bio()
                 || info.format.is_cad()
                 || info.format.is_music()
-                || info.format.is_archive(),
+                || info.format.is_archive()
+                || info.format.is_web(),
         });
     }
     if !matches!(
@@ -340,6 +350,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Cad
             | crate::format::MediaKind::Music
             | crate::format::MediaKind::Archive
+            | crate::format::MediaKind::Web
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -361,6 +372,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Cad
             | crate::format::MediaKind::Music
             | crate::format::MediaKind::Archive
+            | crate::format::MediaKind::Web
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -699,6 +711,45 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: false,
         });
     }
+    if policy.forbid_web_pii
+        && let Some(web) = &info.web
+        && web.pii_findings > 0
+    {
+        out.push(PolicyViolation {
+            code: "web-pii".to_owned(),
+            message: format!(
+                "web/mail capture contains {} unredacted PII finding(s)",
+                web.pii_findings
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_web_tracking
+        && let Some(web) = &info.web
+        && web.tracking_findings > 0
+    {
+        out.push(PolicyViolation {
+            code: "web-tracking".to_owned(),
+            message: format!(
+                "web/mail capture contains {} tracking header(s) or parameter(s)",
+                web.tracking_findings
+            ),
+            fixable: true,
+        });
+    }
+    if let Some(max_items) = policy.max_web_items
+        && let Some(web) = &info.web
+        && web.item_count > max_items
+    {
+        out.push(PolicyViolation {
+            code: "max-web-items".to_owned(),
+            message: format!(
+                "web/mail item count ({}) exceeds budget ({max_items})",
+                web.item_count
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -813,6 +864,24 @@ fn build_fix_ops(
             pattern: None,
             mode: 0o644,
         });
+    }
+    if has("web-pii") {
+        ops.push(Operation::WebRedactPii {
+            redact_emails: true,
+            redact_tokens: true,
+            redact_ips: true,
+        });
+    }
+    if has("web-tracking") {
+        ops.push(Operation::WebStripHeaders {
+            headers: Vec::new(),
+            strip_tracking: true,
+        });
+    }
+    if has("max-web-items")
+        && let Some(limit) = policy.max_web_items
+    {
+        ops.push(Operation::WebLimit { limit });
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

@@ -52,6 +52,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         cad: None,
         music: None,
         archive: None,
+        web: None,
         export_targets: Format::Psd.export_targets().to_vec(),
     })
 }

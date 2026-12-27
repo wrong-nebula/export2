@@ -78,6 +78,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         cad: None,
         music: None,
         archive: None,
+        web: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -350,6 +351,14 @@ pub(crate) fn process(
             | Operation::ArchiveManifest { .. }
             | Operation::ArchiveRename { .. }
             | Operation::ArchiveChmod { .. }
+            | Operation::WebRedactPii { .. }
+            | Operation::WebStripHeaders { .. }
+            | Operation::WebStripAttachments { .. }
+            | Operation::WebFilter { .. }
+            | Operation::WebDedupe { .. }
+            | Operation::WebSort { .. }
+            | Operation::WebStripHtml
+            | Operation::WebLimit { .. }
             | Operation::Exec { .. } => {}
         }
     }

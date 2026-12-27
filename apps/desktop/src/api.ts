@@ -18,6 +18,7 @@ import {
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
+  wasmWebMerge,
 } from "./export2Wasm";
 import {
   base64ToUint8Array,
@@ -287,6 +288,15 @@ const FORMAT_MIME: Record<Format, string> = {
   deb: "application/vnd.debian.binary-package",
   whl: "application/x-wheel+zip",
   jar: "application/java-archive",
+  eml: "message/rfc822",
+  mbox: "application/mbox",
+  har: "application/json",
+  warc: "application/warc",
+  rss: "application/rss+xml",
+  atom: "application/atom+xml",
+  jsonfeed: "application/feed+json",
+  opml: "text/x-opml",
+  mhtml: "multipart/related",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1472,6 +1482,38 @@ export async function combineMergeArchives(params: {
   };
 }
 
+export async function combineMergeWeb(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  itemCount: number;
+  attachmentCount: number;
+  piiFindings: number;
+  trackingFindings: number;
+  totalDurationMs: number;
+}> {
+  const res = await wasmWebMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    itemCount: res.itemCount,
+    attachmentCount: res.attachmentCount,
+    piiFindings: res.piiFindings,
+    trackingFindings: res.trackingFindings,
+    totalDurationMs: res.totalDurationMs,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1599,6 +1641,17 @@ export function buildCliCommand(
     !hasCadOp &&
     !hasMusicOp &&
     ops.some((o) => o.op.startsWith("archive-"));
+  const hasWebOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    ops.some((o) => o.op.startsWith("web-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1609,6 +1662,7 @@ export function buildCliCommand(
     !hasCadOp &&
     !hasMusicOp &&
     !hasArchiveOp &&
+    !hasWebOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1635,9 +1689,11 @@ export function buildCliCommand(
                   ? "music"
                   : hasArchiveOp
                     ? "archive"
-                    : hasPhotoOp
-                      ? "photo"
-                      : "convert";
+                    : hasWebOp
+                      ? "web"
+                      : hasPhotoOp
+                        ? "photo"
+                        : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -1720,6 +1776,41 @@ export function buildCliCommand(
         case "archive-chmod":
           parts.push(`--chmod ${op.mode.toString(8).padStart(3, "0")}`);
           if (op.pattern) parts.push(`--chmod-pattern ${shellQuote(op.pattern)}`);
+          break;
+      }
+      continue;
+    }
+    if (hasWebOp) {
+      switch (op.op) {
+        case "web-redact-pii":
+          parts.push("--redact-pii");
+          break;
+        case "web-strip-headers":
+          for (const h of op.headers) parts.push(`--strip-header ${shellQuote(h)}`);
+          if (op.strip_tracking) parts.push("--strip-tracking");
+          break;
+        case "web-strip-attachments":
+          parts.push("--strip-attachments");
+          for (const m of op.keep_mime) parts.push(`--keep-mime ${shellQuote(m)}`);
+          break;
+        case "web-filter":
+          if (op.query) parts.push(`--query ${shellQuote(op.query)}`);
+          if (op.sender_or_domain) parts.push(`--sender-or-domain ${shellQuote(op.sender_or_domain)}`);
+          if (op.min_status != null) parts.push(`--min-status ${op.min_status}`);
+          if (op.max_status != null) parts.push(`--max-status ${op.max_status}`);
+          break;
+        case "web-dedupe":
+          parts.push("--dedupe");
+          break;
+        case "web-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
+          break;
+        case "web-strip-html":
+          parts.push("--strip-html");
+          break;
+        case "web-limit":
+          parts.push(`--limit ${op.limit}`);
           break;
       }
       continue;
@@ -2572,6 +2663,27 @@ export function buildYamlRecipe(
       } else if (op.op === "archive-chmod") {
         if (op.pattern) lines.push(`        pattern: ${JSON.stringify(op.pattern)}`);
         lines.push(`        mode: ${op.mode}`);
+      } else if (op.op === "web-redact-pii") {
+        lines.push(`        redact_emails: ${op.redact_emails}`);
+        lines.push(`        redact_tokens: ${op.redact_tokens}`);
+        lines.push(`        redact_ips: ${op.redact_ips}`);
+      } else if (op.op === "web-strip-headers") {
+        if (op.headers.length > 0) lines.push(`        headers: ${JSON.stringify(op.headers)}`);
+        lines.push(`        strip_tracking: ${op.strip_tracking}`);
+      } else if (op.op === "web-strip-attachments") {
+        if (op.keep_mime.length > 0) lines.push(`        keep_mime: ${JSON.stringify(op.keep_mime)}`);
+      } else if (op.op === "web-filter") {
+        if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
+        if (op.sender_or_domain) lines.push(`        sender_or_domain: ${JSON.stringify(op.sender_or_domain)}`);
+        if (op.min_status != null) lines.push(`        min_status: ${op.min_status}`);
+        if (op.max_status != null) lines.push(`        max_status: ${op.max_status}`);
+      } else if (op.op === "web-dedupe") {
+        lines.push(`        by_url_or_id: ${op.by_url_or_id}`);
+      } else if (op.op === "web-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "web-limit") {
+        lines.push(`        limit: ${op.limit}`);
       }
     }
   }
