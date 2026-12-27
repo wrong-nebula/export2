@@ -202,7 +202,25 @@ export type Format =
   | "otlp"
   | "ctrace"
   | "folded"
-  | "prom";
+  | "prom"
+  | "pem"
+  | "der"
+  | "csr"
+  | "jwk"
+  | "jwks"
+  | "jwt"
+  | "sshkey"
+  | "pgp"
+  | "sbom"
+  | "pcap"
+  | "pcapng"
+  | "zone"
+  | "hosts"
+  | "netflow"
+  | "zeek"
+  | "iptables"
+  | "haproxy"
+  | "nginx";
 
 export type MediaKind =
   | "raster"
@@ -224,7 +242,9 @@ export type MediaKind =
   | "music"
   | "archive"
   | "web"
-  | "log";
+  | "log"
+  | "security"
+  | "network";
 
 export interface LayerInfo {
   name: string;
@@ -551,6 +571,47 @@ export interface LogInfo {
   preview_entries: LogEntryPreview[];
 }
 
+export interface SecurityItemPreview {
+  name: string;
+  item_kind: string;
+  algorithm?: string | null;
+  fingerprint?: string | null;
+  expires_at?: string | null;
+  expired: boolean;
+  is_private: boolean;
+}
+
+export interface SecurityInfo {
+  sec_kind: string;
+  item_count: number;
+  private_key_count: number;
+  expired_count: number;
+  weak_findings: string[];
+  algorithms: string[];
+  preview_items: SecurityItemPreview[];
+}
+
+export interface NetworkRecordPreview {
+  timestamp?: string | null;
+  protocol: string;
+  src: string;
+  dst?: string | null;
+  port?: number | null;
+  bytes?: number | null;
+  summary: string;
+}
+
+export interface NetworkInfo {
+  net_kind: string;
+  record_count: number;
+  total_bytes: number;
+  endpoints: string[];
+  protocols: [string, number][];
+  ip_findings: number;
+  insecure_findings: string[];
+  preview_records: NetworkRecordPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -574,6 +635,8 @@ export interface AssetInspection {
   archive?: ArchiveInfo | null;
   web?: WebInfo | null;
   log?: LogInfo | null;
+  security?: SecurityInfo | null;
+  network?: NetworkInfo | null;
   export_targets: Format[];
 }
 
@@ -891,6 +954,24 @@ export type Operation =
   | { op: "log-anonymize-ip"; ipv4_prefix_bits: number }
   | { op: "log-correlate-trace"; trace_id?: string | null }
   | { op: "log-cluster-patterns"; min_count: number }
+  | { op: "sec-strip-private-keys" }
+  | { op: "sec-filter-expired"; now_epoch_secs?: number | null }
+  | { op: "sec-redact-claims" }
+  | { op: "sec-dedupe" }
+  | { op: "sec-sort"; by: string; descending: boolean }
+  | { op: "sec-normalize" }
+  | {
+      op: "net-filter";
+      protocol?: string | null;
+      port?: number | null;
+      ip_or_host?: string | null;
+      action?: string | null;
+    }
+  | { op: "net-anonymize-ip"; ipv4_prefix_bits: number }
+  | { op: "net-dedupe" }
+  | { op: "net-sort"; by: string; descending: boolean }
+  | { op: "net-strip-payload" }
+  | { op: "net-limit"; limit: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1011,6 +1092,24 @@ export interface AssetDiff {
     p95_delta_ms?: number | null;
     new_patterns?: string[];
     resolved_patterns?: string[];
+  } | null;
+  security_diff?: {
+    item_count_before: number;
+    item_count_after: number;
+    private_key_delta: number;
+    expired_delta: number;
+    weak_findings_delta: number;
+    added_items: string[];
+    removed_items: string[];
+  } | null;
+  network_diff?: {
+    record_count_before: number;
+    record_count_after: number;
+    bytes_delta: number;
+    ip_findings_delta: number;
+    insecure_delta: number;
+    added_endpoints: string[];
+    removed_endpoints: string[];
   } | null;
 }
 

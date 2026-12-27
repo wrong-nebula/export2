@@ -20,7 +20,8 @@ use walkdir::WalkDir;
 
 use crate::engines::{
     archive, audio, bio, cad, codegen, data, document, font, formats_ext, geo, glb, localization,
-    logs, lottie, mesh_pro, music, palette, photo, psd, raster, subtitle, svg, video, web,
+    logs, lottie, mesh_pro, music, network, palette, photo, psd, raster, security, subtitle, svg,
+    video, web,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -262,6 +263,24 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::ChromeTrace
         | Format::Folded
         | Format::Prom => logs::inspect(format, bytes),
+        Format::Pem
+        | Format::Der
+        | Format::Csr
+        | Format::Jwk
+        | Format::Jwks
+        | Format::Jwt
+        | Format::SshKey
+        | Format::Pgp
+        | Format::Sbom => security::inspect(format, bytes),
+        Format::Pcap
+        | Format::Pcapng
+        | Format::DnsZone
+        | Format::Hosts
+        | Format::Netflow
+        | Format::Zeek
+        | Format::Iptables
+        | Format::Haproxy
+        | Format::Nginx => network::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -767,6 +786,24 @@ pub fn process_bytes_with_options(
         | Format::ChromeTrace
         | Format::Folded
         | Format::Prom => logs::process(source_format, bytes, ops, output_format)?,
+        Format::Pem
+        | Format::Der
+        | Format::Csr
+        | Format::Jwk
+        | Format::Jwks
+        | Format::Jwt
+        | Format::SshKey
+        | Format::Pgp
+        | Format::Sbom => security::process(source_format, bytes, ops, output_format)?,
+        Format::Pcap
+        | Format::Pcapng
+        | Format::DnsZone
+        | Format::Hosts
+        | Format::Netflow
+        | Format::Zeek
+        | Format::Iptables
+        | Format::Haproxy
+        | Format::Nginx => network::process(source_format, bytes, ops, output_format)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

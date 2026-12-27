@@ -92,6 +92,8 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         archive: None,
         web: None,
         log: None,
+        security: None,
+        network: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -543,6 +545,18 @@ fn apply_single_svg_op(
         | Operation::LogAnonymizeIp { .. }
         | Operation::LogCorrelateTrace { .. }
         | Operation::LogClusterPatterns { .. }
+        | Operation::SecStripPrivateKeys
+        | Operation::SecFilterExpired { .. }
+        | Operation::SecRedactClaims
+        | Operation::SecDedupe
+        | Operation::SecSort { .. }
+        | Operation::SecNormalize
+        | Operation::NetFilter { .. }
+        | Operation::NetAnonymizeIp { .. }
+        | Operation::NetDedupe
+        | Operation::NetSort { .. }
+        | Operation::NetStripPayload
+        | Operation::NetLimit { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

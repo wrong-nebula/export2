@@ -741,6 +741,18 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: "log-cluster-patterns requires min_count >= 1".to_owned(),
                 });
             }
+            Operation::NetAnonymizeIp { ipv4_prefix_bits }
+                if !matches!(ipv4_prefix_bits, 8 | 16 | 24) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "net-anonymize-ip requires ipv4_prefix_bits of 8, 16, or 24".to_owned(),
+                });
+            }
+            Operation::NetLimit { limit } if *limit == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "net-limit requires limit >= 1".to_owned(),
+                });
+            }
             Operation::LogSort { by, .. }
                 if !matches!(
                     by.trim().to_ascii_lowercase().as_str(),
@@ -2320,6 +2332,68 @@ pub enum Operation {
         #[serde(default = "default_log_cluster_min")]
         min_count: usize,
     },
+    /// Strip private key blocks (`PRIVATE KEY`, `OPENSSH PRIVATE KEY`, `PGP PRIVATE KEY`) and private JWK parameters (`d`, `p`, `q`, `k`).
+    SecStripPrivateKeys,
+    /// Filter out expired certificates or JWTs relative to `now_epoch_secs` (defaults to audit reference clock).
+    SecFilterExpired {
+        /// Optional Unix epoch timestamp in seconds for expiry comparison.
+        #[serde(default)]
+        now_epoch_secs: Option<i64>,
+    },
+    /// Redact sensitive JWT claims (`sub`, `email`, `secret`, `token`) and personal subject fields.
+    SecRedactClaims,
+    /// Deduplicate repeated certificates, keys, tokens, or SBOM components by SHA-256 fingerprint.
+    SecDedupe,
+    /// Sort security items by `"name"`, `"expiry"`, `"kind"`, or `"fingerprint"`.
+    SecSort {
+        /// Sort key (`"name"`, `"expiry"`, `"kind"`, or `"fingerprint"`).
+        #[serde(default = "default_sec_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Canonicalize PEM line wrapping, uppercase labels, deduplicate, and sort keys/SBOM components.
+    SecNormalize,
+    /// Filter packets, flows, DNS records, firewall rules, or proxy routes by protocol, port, IP/host, or action.
+    NetFilter {
+        /// Protocol or DNS record type filter (e.g. `tcp`, `udp`, `a`, `mx`, `https`).
+        #[serde(default)]
+        protocol: Option<String>,
+        /// Match source or destination port.
+        #[serde(default)]
+        port: Option<u16>,
+        /// Substring matched against source, destination, or summary.
+        #[serde(default)]
+        ip_or_host: Option<String>,
+        /// Substring matched against firewall action or directive (`ACCEPT`, `DROP`, `BIND`).
+        #[serde(default)]
+        action: Option<String>,
+    },
+    /// Subnet-preserving IPv4 anonymization across text records and binary PCAP/PCAPNG Ethernet/IPv4 headers.
+    NetAnonymizeIp {
+        /// Network prefix length in bits (`8`, `16`, or `24`; defaults to `24`).
+        #[serde(default = "default_ipv4_prefix_bits")]
+        ipv4_prefix_bits: u8,
+    },
+    /// Deduplicate DNS/firewall records or aggregate identical 5-tuple network flows by summing bytes & packets.
+    NetDedupe,
+    /// Sort network records by `"timestamp"`, `"bytes"`, `"port"`, or `"name"`.
+    NetSort {
+        /// Sort key (`"timestamp"`, `"bytes"`, `"port"`, or `"name"`).
+        #[serde(default = "default_log_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Strip L7 packet payloads (truncating PCAP/PCAPNG frames to L3/L4 headers) and scrub inline proxy secrets.
+    NetStripPayload,
+    /// Cap retained packets, flows, DNS records, firewall rules, or proxy routes.
+    NetLimit {
+        /// Maximum records to retain (`>= 1`).
+        limit: usize,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2394,6 +2468,10 @@ const fn default_ipv4_prefix_bits() -> u8 {
 
 const fn default_log_cluster_min() -> usize {
     1
+}
+
+fn default_sec_sort_by() -> String {
+    "name".to_owned()
 }
 
 const fn default_music_swing_grid() -> u16 {
@@ -2831,6 +2909,18 @@ impl Operation {
             Self::LogAnonymizeIp { .. } => "log-anonymize-ip",
             Self::LogCorrelateTrace { .. } => "log-correlate-trace",
             Self::LogClusterPatterns { .. } => "log-cluster-patterns",
+            Self::SecStripPrivateKeys => "sec-strip-private-keys",
+            Self::SecFilterExpired { .. } => "sec-filter-expired",
+            Self::SecRedactClaims => "sec-redact-claims",
+            Self::SecDedupe => "sec-dedupe",
+            Self::SecSort { .. } => "sec-sort",
+            Self::SecNormalize => "sec-normalize",
+            Self::NetFilter { .. } => "net-filter",
+            Self::NetAnonymizeIp { .. } => "net-anonymize-ip",
+            Self::NetDedupe => "net-dedupe",
+            Self::NetSort { .. } => "net-sort",
+            Self::NetStripPayload => "net-strip-payload",
+            Self::NetLimit { .. } => "net-limit",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

@@ -95,6 +95,8 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         archive: None,
         web: None,
         log: None,
+        security: None,
+        network: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -536,6 +538,18 @@ fn apply_3d_op(
         | Operation::LogAnonymizeIp { .. }
         | Operation::LogCorrelateTrace { .. }
         | Operation::LogClusterPatterns { .. }
+        | Operation::SecStripPrivateKeys
+        | Operation::SecFilterExpired { .. }
+        | Operation::SecRedactClaims
+        | Operation::SecDedupe
+        | Operation::SecSort { .. }
+        | Operation::SecNormalize
+        | Operation::NetFilter { .. }
+        | Operation::NetAnonymizeIp { .. }
+        | Operation::NetDedupe
+        | Operation::NetSort { .. }
+        | Operation::NetStripPayload
+        | Operation::NetLimit { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1209,6 +1223,8 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         archive: None,
         web: None,
         log: None,
+        security: None,
+        network: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1248,6 +1264,8 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         archive: None,
         web: None,
         log: None,
+        security: None,
+        network: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

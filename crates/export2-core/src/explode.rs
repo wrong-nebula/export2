@@ -134,6 +134,24 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::ChromeTrace
         | Format::Folded
         | Format::Prom => crate::engines::logs::explode_logs(format, bytes, &stem)?,
+        Format::Pem
+        | Format::Der
+        | Format::Csr
+        | Format::Jwk
+        | Format::Jwks
+        | Format::Jwt
+        | Format::SshKey
+        | Format::Pgp
+        | Format::Sbom => crate::engines::security::explode_security(format, bytes, &stem)?,
+        Format::Pcap
+        | Format::Pcapng
+        | Format::DnsZone
+        | Format::Hosts
+        | Format::Netflow
+        | Format::Zeek
+        | Format::Iptables
+        | Format::Haproxy
+        | Format::Nginx => crate::engines::network::explode_network(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

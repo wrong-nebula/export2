@@ -7,6 +7,8 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Security & PKI"
+    | "Networking & Packets"
     | "Logs & Telemetry"
     | "Email, Feeds & Web"
     | "Archives & Packages"
@@ -44,6 +46,28 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Crypto, PKI, Certificates & SBOM (9)
+  { format: "pem", ext: ".pem", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "PEM X.509 certificates, chains, CSRs & keys: ASN.1 expiry/CN audit, strip private keys, normalize <-> DER/JWKS/SVG", sampleId: "sample-pem" },
+  { format: "der", ext: ".der", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "Binary ASN.1 DER X.509 certificate or key container: parse OIDs/validity/fingerprints <-> PEM, CSR, JSON & SVG", sampleId: "sample-der" },
+  { format: "csr", ext: ".csr", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "PKCS#10 Certificate Signing Request (PEM or DER): inspect subject DN, key algorithm & fingerprint <-> PEM/DER", sampleId: "sample-csr" },
+  { format: "jwk", ext: ".jwk", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "RFC 7517 JSON Web Key (RSA, EC, OKP, oct): detect & strip private params (d/p/q/k) <-> JWKS, PEM, SSH & SVG", sampleId: "sample-jwk" },
+  { format: "jwks", ext: ".jwks", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "JSON Web Key Set ({keys:[...]}): dedupe by fingerprint, strip private fields, sort by kid & explode to JWK", sampleId: "sample-jwks" },
+  { format: "jwt", ext: ".jwt", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "JSON Web Token (header.payload.signature): Base64URL decode, alg=none & expiry audit, redact sensitive claims", sampleId: "sample-jwt" },
+  { format: "sshkey", ext: ".pub", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "OpenSSH public/private keys (Ed25519, RSA, ECDSA): SHA-256 fingerprint, private key leak guard <-> PEM/JWK", sampleId: "sample-sshkey" },
+  { format: "pgp", ext: ".asc", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "OpenPGP ASCII Armor key blocks & signed messages: detect private blocks, audit comments <-> JSON/Markdown/SVG", sampleId: "sample-pgp" },
+  { format: "sbom", ext: ".sbom", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "CycloneDX & SPDX Software Bill of Materials JSON: license/component inventory, dedupe, merge & SVG diagram", sampleId: "sample-sbom" },
+
+  // Networking & Packet Captures (9)
+  { format: "pcap", ext: ".pcap", category: "Networking & Packets", io: "Read / Write", engine: "export2-wasm", summary: "Classic libpcap binary capture (Ethernet/IPv4/TCP/UDP): subnet IP masking, L7 payload strip <-> PCAPNG/NetFlow/Zeek", sampleId: "sample-pcap" },
+  { format: "pcapng", ext: ".pcapng", category: "Networking & Packets", io: "Read / Write", engine: "export2-wasm", summary: "Next-Gen PCAPNG binary capture (SHB/IDB/EPB): protocol histogram, IP anonymization & payload strip <-> PCAP/Zeek", sampleId: "sample-pcapng" },
+  { format: "zone", ext: ".zone", category: "Networking & Packets", io: "Read / Write", engine: "export2-wasm", summary: "BIND / RFC 1035 DNS Zone file ($ORIGIN, $TTL, SOA/A/AAAA/MX/TXT): dedupe, filter by record type <-> Hosts/JSON/CSV", sampleId: "sample-zone" },
+  { format: "hosts", ext: ".hosts", category: "Networking & Packets", io: "Read / Write", engine: "export2-wasm", summary: "/etc/hosts IP-to-hostname mapping table: deduplicate, anonymize IPv4 subnets <-> DNS Zone, JSON, CSV & SVG", sampleId: "sample-hosts" },
+  { format: "netflow", ext: ".netflow", category: "Networking & Packets", io: "Read / Write", engine: "export2-wasm", summary: "NetFlow / IPFIX JSON & CSV flow records: aggregate 5-tuple bytes/packets, sort top talkers <-> PCAP/Zeek/SVG", sampleId: "sample-netflow" },
+  { format: "zeek", ext: ".zeek", category: "Networking & Packets", io: "Read / Write", engine: "export2-wasm", summary: "Zeek/Bro TSV connection logs (#separator, #fields): filter protocol/port, mask IPs, aggregate flows <-> NetFlow/PCAP", sampleId: "sample-zeek" },
+  { format: "iptables", ext: ".iptables", category: "Networking & Packets", io: "Read / Write", engine: "export2-wasm", summary: "Linux iptables-save firewall ruleset: audit open cleartext ports (21/23/80), filter chains/actions <-> JSON/MD/SVG", sampleId: "sample-iptables" },
+  { format: "haproxy", ext: ".haproxy", category: "Networking & Packets", io: "Read / Write", engine: "export2-wasm", summary: "HAProxy frontend/backend load-balancer config: inspect TLS vs HTTP bindings & upstream servers <-> Nginx/JSON/SVG", sampleId: "sample-haproxy" },
+  { format: "nginx", ext: ".nginx", category: "Networking & Packets", io: "Read / Write", engine: "export2-wasm", summary: "Nginx server/location/proxy_pass config: audit cleartext listeners, route topology diagram <-> HAProxy/JSON/SVG", sampleId: "sample-nginx" },
+
   // Logs, Telemetry & Traces (9)
   { format: "syslog", ext: ".syslog", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "RFC 5424 & RFC 3164 Syslog stream: severity filter, PII/IP redaction, clock shift, timeline SVG/PNG <-> Logfmt/CEF/OTLP", sampleId: "sample-syslog" },
   { format: "cef", ext: ".cef", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "ArcSight Common Event Format (CEF:0) SIEM security events: scrub IPs/tokens, filter severity <-> LEEF/Syslog/CSV/JSON", sampleId: "sample-cef" },
@@ -297,6 +321,8 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Security & PKI",
+  "Networking & Packets",
   "Logs & Telemetry",
   "Email, Feeds & Web",
   "Archives & Packages",

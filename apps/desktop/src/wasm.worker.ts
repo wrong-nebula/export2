@@ -42,6 +42,8 @@ interface Export2WasmExports extends WebAssembly.Exports {
   export2_archive_merge(ptr: number, len: number): void;
   export2_web_merge(ptr: number, len: number): void;
   export2_log_merge(ptr: number, len: number): void;
+  export2_sec_merge(ptr: number, len: number): void;
+  export2_net_merge(ptr: number, len: number): void;
 }
 
 type JsonFnName =
@@ -65,7 +67,9 @@ type JsonFnName =
   | "export2_music_merge"
   | "export2_archive_merge"
   | "export2_web_merge"
-  | "export2_log_merge";
+  | "export2_log_merge"
+  | "export2_sec_merge"
+  | "export2_net_merge";
 
 type WorkerRequest =
   | { id: number; kind: "json"; fnName: JsonFnName; payload: unknown }

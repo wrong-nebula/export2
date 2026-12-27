@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1376,6 +1376,96 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "log-cluster-patterns", min_count: 1 }),
   },
   {
+    key: "sec-strip-private-keys",
+    label: "Strip Private Keys",
+    desc: "Remove exposed PRIVATE KEY blocks and secret JWK parameters (d, p, q, k)",
+    group: "Security & PKI",
+    create: () => ({ op: "sec-strip-private-keys" }),
+  },
+  {
+    key: "sec-filter-expired",
+    label: "Filter Expired Certs / JWTs",
+    desc: "Drop expired X.509 certificates and JWT tokens while preserving valid items",
+    group: "Security & PKI",
+    create: () => ({ op: "sec-filter-expired", now_epoch_secs: null }),
+  },
+  {
+    key: "sec-redact-claims",
+    label: "Redact Sensitive Claims",
+    desc: "Scrub personal emails, subjects, and secrets from JWT claims and subjects",
+    group: "Security & PKI",
+    create: () => ({ op: "sec-redact-claims" }),
+  },
+  {
+    key: "sec-dedupe",
+    label: "Dedupe Keys / Components",
+    desc: "Deduplicate repeated certificates, JWKs, SSH keys, or SBOM components by SHA-256",
+    group: "Security & PKI",
+    create: () => ({ op: "sec-dedupe" }),
+  },
+  {
+    key: "sec-sort",
+    label: "Sort Security Items",
+    desc: "Order certificates, keys, or SBOM components by name, expiry, kind, or fingerprint",
+    group: "Security & PKI",
+    create: () => ({ op: "sec-sort", by: "name", descending: false }),
+  },
+  {
+    key: "sec-normalize",
+    label: "Normalize PEM / JWK / SBOM",
+    desc: "Canonicalize PEM labels, line wrapping, deduplicate, and sort deterministically",
+    group: "Security & PKI",
+    create: () => ({ op: "sec-normalize" }),
+  },
+  {
+    key: "net-filter",
+    label: "Filter Packets / DNS / Rules",
+    desc: "Keep network records matching protocol, port, IP/host substring, or action",
+    group: "Networking & Packets",
+    create: () => ({
+      op: "net-filter",
+      protocol: null,
+      port: null,
+      ip_or_host: null,
+      action: null,
+    }),
+  },
+  {
+    key: "net-anonymize-ip",
+    label: "Mask Network IPv4 Subnets",
+    desc: "Subnet-preserving IPv4 anonymization (/24, /16, /8) across text and binary PCAP frames",
+    group: "Networking & Packets",
+    create: () => ({ op: "net-anonymize-ip", ipv4_prefix_bits: 24 }),
+  },
+  {
+    key: "net-dedupe",
+    label: "Dedupe / Aggregate Flows",
+    desc: "Collapse duplicate DNS/firewall rules or sum bytes & packets for identical 5-tuple flows",
+    group: "Networking & Packets",
+    create: () => ({ op: "net-dedupe" }),
+  },
+  {
+    key: "net-sort",
+    label: "Sort Network Records",
+    desc: "Order packets, flows, DNS records, or routes by timestamp, bytes, port, or name",
+    group: "Networking & Packets",
+    create: () => ({ op: "net-sort", by: "bytes", descending: true }),
+  },
+  {
+    key: "net-strip-payload",
+    label: "Strip L7 Packet Payloads",
+    desc: "Truncate PCAP/PCAPNG packets to L3/L4 headers and scrub inline proxy secrets",
+    group: "Networking & Packets",
+    create: () => ({ op: "net-strip-payload" }),
+  },
+  {
+    key: "net-limit",
+    label: "Limit Network Records",
+    desc: "Retain at most N packets, flows, DNS records, firewall rules, or routes",
+    group: "Networking & Packets",
+    create: () => ({ op: "net-limit", limit: 100 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1737,6 +1827,8 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   archive: ["archive-filter", "archive-normalize", "archive-dedupe", "archive-manifest"],
   web: ["web-redact-pii", "web-strip-headers", "web-dedupe", "web-strip-html"],
   log: ["log-redact-pii", "log-filter", "log-dedupe", "log-sort"],
+  security: ["sec-strip-private-keys", "sec-filter-expired", "sec-redact-claims", "sec-normalize"],
+  network: ["net-anonymize-ip", "net-strip-payload", "net-dedupe", "net-sort"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -3093,6 +3185,8 @@ export function App() {
       archive: ["zip", "tar.gz", "tar", "svg", "jsondata"],
       web: ["svg", "markdown", "jsondata", "rss", "mbox"],
       log: ["svg", "logfmt", "otlp", "csv", "jsondata"],
+      security: ["svg", "pem", "jwks", "jsondata", "markdown"],
+      network: ["svg", "pcapng", "netflow", "zeek", "jsondata"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -5031,6 +5125,72 @@ export function App() {
                             }
                           >
                             + Cluster Patterns
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.inspection.security && (
+                      <div className="dock-row">
+                        <span className="dock-label">
+                          Security ({selected.inspection.security.sec_kind.toUpperCase()} ·{" "}
+                          {selected.inspection.security.item_count} items
+                          {selected.inspection.security.private_key_count > 0
+                            ? ` · ${selected.inspection.security.private_key_count} priv`
+                            : ""}
+                          {selected.inspection.security.expired_count > 0
+                            ? ` · ${selected.inspection.security.expired_count} expired`
+                            : ""}
+                          {selected.inspection.security.weak_findings.length > 0
+                            ? ` · ${selected.inspection.security.weak_findings.length} weak`
+                            : ""}
+                          )
+                        </span>
+                        <div className="pill-list">
+                          <Pill onClick={() => addOp({ op: "sec-strip-private-keys" })}>
+                            + Strip Private Keys
+                          </Pill>
+                          <Pill onClick={() => addOp({ op: "sec-filter-expired", now_epoch_secs: null })}>
+                            + Drop Expired
+                          </Pill>
+                          <Pill onClick={() => addOp({ op: "sec-redact-claims" })}>
+                            + Redact Claims
+                          </Pill>
+                          <Pill onClick={() => addOp({ op: "sec-normalize" })}>
+                            + Normalize
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.inspection.network && (
+                      <div className="dock-row">
+                        <span className="dock-label">
+                          Network ({selected.inspection.network.net_kind.toUpperCase()} ·{" "}
+                          {selected.inspection.network.record_count} records
+                          {selected.inspection.network.total_bytes > 0
+                            ? ` · ${selected.inspection.network.total_bytes} B`
+                            : ""}
+                          {selected.inspection.network.ip_findings > 0
+                            ? ` · ${selected.inspection.network.ip_findings} IPs`
+                            : ""}
+                          {selected.inspection.network.insecure_findings.length > 0
+                            ? ` · ${selected.inspection.network.insecure_findings.length} insecure`
+                            : ""}
+                          )
+                        </span>
+                        <div className="pill-list">
+                          <Pill onClick={() => addOp({ op: "net-anonymize-ip", ipv4_prefix_bits: 24 })}>
+                            + Mask /24 IPs
+                          </Pill>
+                          <Pill onClick={() => addOp({ op: "net-strip-payload" })}>
+                            + Strip L7 Payload
+                          </Pill>
+                          <Pill onClick={() => addOp({ op: "net-dedupe" })}>
+                            + Aggregate Flows
+                          </Pill>
+                          <Pill onClick={() => addOp({ op: "net-sort", by: "bytes", descending: true })}>
+                            + Largest First
                           </Pill>
                         </div>
                       </div>
@@ -9964,6 +10124,131 @@ function OperationEditor({
               value={op.min_count}
               onChange={(e) =>
                 onChange({ ...op, min_count: Math.max(1, Number(e.target.value) || 1) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "sec-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort By</span>
+            <Select
+              ariaLabel="Security sort key"
+              value={op.by}
+              options={[
+                { value: "name", label: "Name / Subject" },
+                { value: "expiry", label: "Expiry" },
+                { value: "kind", label: "Kind" },
+                { value: "fingerprint", label: "Fingerprint" },
+              ]}
+              onChange={(next) => onChange({ ...op, by: next })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "net-filter" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Protocol / Type</span>
+            <Input
+              type="text"
+              placeholder="tcp / a / mx"
+              value={op.protocol ?? ""}
+              onChange={(e) => onChange({ ...op, protocol: e.target.value.trim() || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Port</span>
+            <Input
+              type="number"
+              min={1}
+              max={65535}
+              placeholder="443"
+              value={op.port ?? ""}
+              onChange={(e) =>
+                onChange({ ...op, port: e.target.value ? Number(e.target.value) : null })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>IP / Host</span>
+            <Input
+              type="text"
+              placeholder="203.0.113"
+              value={op.ip_or_host ?? ""}
+              onChange={(e) => onChange({ ...op, ip_or_host: e.target.value.trim() || null })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "net-anonymize-ip" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>IPv4 Prefix Bits</span>
+            <Select
+              ariaLabel="Network IPv4 prefix length"
+              value={String(op.ipv4_prefix_bits)}
+              options={[
+                { value: "24", label: "/24 (keep 3 octets)" },
+                { value: "16", label: "/16 (keep 2 octets)" },
+                { value: "8", label: "/8 (keep 1 octet)" },
+              ]}
+              onChange={(next) => onChange({ ...op, ipv4_prefix_bits: Number(next) || 24 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "net-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort By</span>
+            <Select
+              ariaLabel="Network sort key"
+              value={op.by}
+              options={[
+                { value: "bytes", label: "Bytes" },
+                { value: "timestamp", label: "Timestamp" },
+                { value: "port", label: "Port" },
+                { value: "name", label: "Host / Source" },
+              ]}
+              onChange={(next) => onChange({ ...op, by: next })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "net-limit" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Max Records</span>
+            <Input
+              type="number"
+              min={1}
+              max={16384}
+              value={op.limit}
+              onChange={(e) =>
+                onChange({ ...op, limit: Math.max(1, Number(e.target.value) || 1) })
               }
             />
           </label>

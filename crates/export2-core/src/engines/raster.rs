@@ -568,6 +568,8 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         archive: None,
         web: None,
         log: None,
+        security: None,
+        network: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1273,6 +1275,18 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::LogAnonymizeIp { .. }
             | Operation::LogCorrelateTrace { .. }
             | Operation::LogClusterPatterns { .. }
+            | Operation::SecStripPrivateKeys
+            | Operation::SecFilterExpired { .. }
+            | Operation::SecRedactClaims
+            | Operation::SecDedupe
+            | Operation::SecSort { .. }
+            | Operation::SecNormalize
+            | Operation::NetFilter { .. }
+            | Operation::NetAnonymizeIp { .. }
+            | Operation::NetDedupe
+            | Operation::NetSort { .. }
+            | Operation::NetStripPayload
+            | Operation::NetLimit { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

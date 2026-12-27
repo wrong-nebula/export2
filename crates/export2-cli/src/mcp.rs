@@ -12,7 +12,8 @@ use export2_core::{
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
     measure_video_quality, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
-    merge_documents_to_pdf, merge_geo, merge_localizations, merge_logs, merge_music, merge_web, pack_atlas,
+    merge_documents_to_pdf, merge_geo, merge_localizations, merge_logs, merge_music, merge_network,
+    merge_security, merge_web, pack_atlas,
     probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
@@ -206,6 +207,10 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "web_merge" => tool_web_merge(args),
         "log_convert" => tool_log_convert(args),
         "log_merge" => tool_log_merge(args),
+        "sec_convert" => tool_sec_convert(args),
+        "sec_merge" => tool_sec_merge(args),
+        "net_convert" => tool_net_convert(args),
+        "net_merge" => tool_net_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -510,6 +515,30 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
         max_log_p95_ms: args.get("max_log_p95_ms").and_then(Value::as_f64),
         max_log_entries: args
             .get("max_log_entries")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok()),
+        forbid_private_keys: args
+            .get("forbid_private_keys")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_expired_certs: args
+            .get("forbid_expired_certs")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_weak_alg: args
+            .get("forbid_weak_alg")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_insecure_ports: args
+            .get("forbid_insecure_ports")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_net_ips: args
+            .get("forbid_net_ips")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_net_records: args
+            .get("max_net_records")
             .and_then(Value::as_u64)
             .and_then(|n| usize::try_from(n).ok()),
     };
@@ -2234,7 +2263,270 @@ fn tool_log_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 199 formats and 158 operations in one JSON object")]
+fn tool_sec_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+    let mut ops = Vec::new();
+    if args
+        .get("strip_private_keys")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::SecStripPrivateKeys);
+    }
+    if args
+        .get("filter_expired")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::SecFilterExpired {
+            now_epoch_secs: args.get("now_epoch_secs").and_then(Value::as_i64),
+        });
+    }
+    if args
+        .get("redact_claims")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::SecRedactClaims);
+    }
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::SecDedupe);
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        ops.push(Operation::SecSort {
+            by: by.to_owned(),
+            descending: args
+                .get("descending")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+    if args
+        .get("normalize")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::SecNormalize);
+    }
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "security_after": res.after.security,
+    }))
+}
+
+fn tool_sec_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Pem);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("bundle.pem")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_security(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+fn tool_net_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+    let mut ops = Vec::new();
+    let protocol = args
+        .get("protocol")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let port = args
+        .get("port")
+        .and_then(Value::as_u64)
+        .and_then(|n| u16::try_from(n).ok());
+    let ip_or_host = args
+        .get("ip_or_host")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if protocol.is_some() || port.is_some() || ip_or_host.is_some() || action.is_some() {
+        ops.push(Operation::NetFilter {
+            protocol,
+            port,
+            ip_or_host,
+            action,
+        });
+    }
+    if let Some(bits) = args
+        .get("anonymize_ip")
+        .and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
+    {
+        ops.push(Operation::NetAnonymizeIp {
+            ipv4_prefix_bits: bits,
+        });
+    }
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::NetDedupe);
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        ops.push(Operation::NetSort {
+            by: by.to_owned(),
+            descending: args
+                .get("descending")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+    if args
+        .get("strip_payload")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::NetStripPayload);
+    }
+    if let Some(limit) = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+    {
+        ops.push(Operation::NetLimit { limit });
+    }
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "network_after": res.after.network,
+    }))
+}
+
+fn tool_net_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Pcap);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("capture.pcap")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_network(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 217 formats and 170 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -2393,6 +2685,18 @@ fn tool_list_formats() -> Value {
             "log-anonymize-ip",
             "log-correlate-trace",
             "log-cluster-patterns",
+            "sec-strip-private-keys",
+            "sec-filter-expired",
+            "sec-redact-claims",
+            "sec-dedupe",
+            "sec-sort",
+            "sec-normalize",
+            "net-filter",
+            "net-anonymize-ip",
+            "net-dedupe",
+            "net-sort",
+            "net-strip-payload",
+            "net-limit",
             "optimize",
             "exec",
     ];
@@ -3077,6 +3381,76 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input log/telemetry paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default inferred from output or logfmt)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "sec_convert",
+            "description": "Inspect, audit, transform (strip private keys, filter expired certs/JWTs, redact sensitive claims, dedupe, sort, normalize), render security SVG/PNG diagrams or JSON/CSV/Markdown/HTML reports, and cross-convert 9 pure-Rust security/PKI/SBOM formats (pem, der, csr, jwk, jwks, jwt, sshkey, pgp, sbom).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input security/PKI/SBOM file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "strip_private_keys": { "type": "boolean", "description": "Strip private key blocks and private JWK parameters." },
+                    "filter_expired": { "type": "boolean", "description": "Drop expired certificates or JWTs." },
+                    "now_epoch_secs": { "type": "integer", "description": "Optional Unix epoch seconds reference clock." },
+                    "redact_claims": { "type": "boolean", "description": "Redact sensitive JWT claims and personal subjects." },
+                    "dedupe": { "type": "boolean", "description": "Deduplicate items by SHA-256 fingerprint." },
+                    "sort": { "type": "string", "description": "Sort key: name, expiry, kind, or fingerprint." },
+                    "descending": { "type": "boolean" },
+                    "normalize": { "type": "boolean", "description": "Canonicalize PEM labels, dedupe, and sort." }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "sec_merge",
+            "description": "Merge multiple PEM cert chains, JWKs, SSH keys, PGP blocks, or CycloneDX/SPDX SBOMs into one unified bundle.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input security artifact paths." },
+                    "output": { "type": "string", "description": "Destination merged bundle path." },
+                    "format": { "type": "string", "description": "Optional target format (default pem)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "net_convert",
+            "description": "Inspect, audit, transform (filter by protocol/port/IP/action, GDPR subnet-preserving IPv4 anonymization including binary PCAP headers, dedupe/aggregate flows, sort, strip L7 payloads, limit), render network SVG/PNG diagrams or JSON/CSV/Markdown/HTML reports, and cross-convert 9 pure-Rust networking formats (pcap, pcapng, zone, hosts, netflow, zeek, iptables, haproxy, nginx).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input packet capture, flow log, DNS zone, or proxy config." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "protocol": { "type": "string", "description": "Filter by protocol or DNS record type." },
+                    "port": { "type": "integer", "description": "Filter by source or destination port." },
+                    "ip_or_host": { "type": "string", "description": "Filter by IP or hostname substring." },
+                    "action": { "type": "string", "description": "Filter by firewall action or proxy directive." },
+                    "anonymize_ip": { "type": "integer", "description": "IPv4 anonymization prefix bits (8, 16, or 24)." },
+                    "dedupe": { "type": "boolean", "description": "Deduplicate records or aggregate identical 5-tuple flows." },
+                    "sort": { "type": "string", "description": "Sort key: timestamp, bytes, port, or name." },
+                    "descending": { "type": "boolean" },
+                    "strip_payload": { "type": "boolean", "description": "Truncate PCAP/PCAPNG packets to L3/L4 headers and scrub proxy secrets." },
+                    "limit": { "type": "integer", "description": "Maximum records to retain." }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "net_merge",
+            "description": "Merge multiple PCAP/PCAPNG captures, NetFlow/Zeek logs, DNS zones, hosts files, or firewall/proxy configs into one unified output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input network file paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default pcap)." }
                 },
                 "required": ["inputs", "output"]
             }

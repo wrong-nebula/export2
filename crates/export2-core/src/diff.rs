@@ -91,6 +91,48 @@ pub struct LogDiff {
     pub resolved_patterns: Vec<String>,
 }
 
+/// Structural, expiry, and private-key leak diff between two PKI, key, token, or SBOM files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityDiff {
+    /// Item count in `before`.
+    pub item_count_before: usize,
+    /// Item count in `after`.
+    pub item_count_after: usize,
+    /// Change in private-key findings (`after - before`).
+    pub private_key_delta: i64,
+    /// Change in expired items (`after - before`).
+    pub expired_delta: i64,
+    /// Change in weak-algorithm findings (`after - before`).
+    pub weak_findings_delta: i64,
+    /// Items added in `after` (up to 16).
+    #[serde(default)]
+    pub added_items: Vec<String>,
+    /// Items removed from `before` (up to 16).
+    #[serde(default)]
+    pub removed_items: Vec<String>,
+}
+
+/// Structural, volume, endpoint, and security-finding diff between two packet, flow, DNS, or proxy files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkDiff {
+    /// Record count in `before`.
+    pub record_count_before: usize,
+    /// Record count in `after`.
+    pub record_count_after: usize,
+    /// Change in total observed bytes (`after - before`).
+    pub bytes_delta: i64,
+    /// Change in detected unmasked `IPv4` findings (`after - before`).
+    pub ip_findings_delta: i64,
+    /// Change in insecure port/rule findings (`after - before`).
+    pub insecure_delta: i64,
+    /// Endpoints present in `after` but not `before` (up to 16).
+    #[serde(default)]
+    pub added_endpoints: Vec<String>,
+    /// Endpoints present in `before` but not `after` (up to 16).
+    #[serde(default)]
+    pub removed_endpoints: Vec<String>,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -131,6 +173,12 @@ pub struct AssetDiff {
     /// Structural, severity, privacy, and latency diff when comparing two log, trace, or metric streams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_diff: Option<LogDiff>,
+    /// Structural, expiry, and private-key leak diff when comparing two security/PKI/SBOM files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_diff: Option<SecurityDiff>,
+    /// Structural, volume, endpoint, and security diff when comparing two packet/flow/DNS/proxy files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_diff: Option<NetworkDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -224,6 +272,18 @@ pub fn diff_bytes(
         None
     };
 
+    let security_diff = if before.format.is_security() && after.format.is_security() {
+        crate::engines::security::diff_security(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
+    let network_diff = if before.format.is_network() && after.format.is_network() {
+        crate::engines::network::diff_network(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -248,6 +308,8 @@ pub fn diff_bytes(
             archive_diff,
             web_diff,
             log_diff,
+            security_diff,
+            network_diff,
         },
         heatmap_png,
     })

@@ -51,6 +51,8 @@ interface Export2WasmExports extends WebAssembly.Exports {
   export2_archive_merge(ptr: number, len: number): void;
   export2_web_merge(ptr: number, len: number): void;
   export2_log_merge(ptr: number, len: number): void;
+  export2_sec_merge(ptr: number, len: number): void;
+  export2_net_merge(ptr: number, len: number): void;
 }
 
 type JsonFnName =
@@ -74,7 +76,9 @@ type JsonFnName =
   | "export2_music_merge"
   | "export2_archive_merge"
   | "export2_web_merge"
-  | "export2_log_merge";
+  | "export2_log_merge"
+  | "export2_sec_merge"
+  | "export2_net_merge";
 
 interface WorkerResponse {
   id: number;
@@ -708,4 +712,39 @@ export function wasmLogMerge(params: {
   targetFormat?: Format;
 }): Promise<WasmLogMergeResult> {
   return callWasmJson<WasmLogMergeResult>("export2_log_merge", params);
+}
+
+export interface WasmSecMergeResult {
+  format: Format;
+  outputBase64: string;
+  previewPngBase64: string | null;
+  byteSize: number;
+  inputCount: number;
+  itemCount: number;
+  privateKeyCount: number;
+  expiredCount: number;
+}
+
+export function wasmSecMerge(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<WasmSecMergeResult> {
+  return callWasmJson<WasmSecMergeResult>("export2_sec_merge", params);
+}
+
+export interface WasmNetMergeResult {
+  format: Format;
+  outputBase64: string;
+  previewPngBase64: string | null;
+  byteSize: number;
+  inputCount: number;
+  recordCount: number;
+  totalBytes: number;
+}
+
+export function wasmNetMerge(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<WasmNetMergeResult> {
+  return callWasmJson<WasmNetMergeResult>("export2_net_merge", params);
 }

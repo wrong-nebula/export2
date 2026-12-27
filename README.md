@@ -6,7 +6,7 @@
 
 Convert and edit creative files in one step.
 
-Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 199 image, photo/RAW, document/office, data/spreadsheet, localization/config, geospatial/GIS, scientific/bio, 2D CAD/PCB/CAM, music/MIDI/notation, archive/package, email/feed/web capture, logs/telemetry/traces, vector, animation, video, subtitle, 3D, audio, font, and palette formats (204 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, iOS/Android/Flutter localization sync & `.env` secret scrubbing, GPS/GeoJSON simplification, bbox clipping & Mercator SVG/PNG mapping, FASTA/FASTQ revcomp, translate & Phred QC trimming, PDB water stripping & 3D centering, CAD/PCB origin normalization, TSP toolpath optimization, kerf offset & panelization, MIDI/MusicXML transposition, tempo scaling, quantization, humanization & polyphonic WAV synth, ZIP/TAR/DEB/WHL/JAR junk stripping, SHA-256 deduplication, reproducible normalization & treemap visualization, EML/MBOX/HAR/WARC/RSS/Atom/JSON Feed/OPML/MHTML PII/token redaction, tracker stripping & waterfall rendering, Syslog/CEF/LEEF/CLF/Logfmt/OTLP/Chrome Trace/Folded/Prometheus PII scrubbing, severity filtering, clock shift, stack collapsing & flamegraph/timeline SVG/PNG, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
+Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 217 image, photo/RAW, document/office, data/spreadsheet, localization/config, geospatial/GIS, scientific/bio, 2D CAD/PCB/CAM, music/MIDI/notation, archive/package, email/feed/web capture, logs/telemetry/traces, security/PKI/SBOM, networking/packet captures, vector, animation, video, subtitle, 3D, audio, font, and palette formats (222 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, iOS/Android/Flutter localization sync & `.env` secret scrubbing, GPS/GeoJSON simplification, bbox clipping & Mercator SVG/PNG mapping, FASTA/FASTQ revcomp, translate & Phred QC trimming, PDB water stripping & 3D centering, CAD/PCB origin normalization, TSP toolpath optimization, kerf offset & panelization, MIDI/MusicXML transposition, tempo scaling, quantization, humanization & polyphonic WAV synth, ZIP/TAR/DEB/WHL/JAR junk stripping, SHA-256 deduplication, reproducible normalization & treemap visualization, EML/MBOX/HAR/WARC/RSS/Atom/JSON Feed/OPML/MHTML PII/token redaction, tracker stripping & waterfall rendering, Syslog/CEF/LEEF/CLF/Logfmt/OTLP/Chrome Trace/Folded/Prometheus PII scrubbing, severity filtering, clock shift, stack collapsing & flamegraph/timeline SVG/PNG, PEM/DER/CSR/JWK/JWKS/JWT/SSH/PGP/SBOM private-key stripping, expiry filtering, claim redaction & audit diagrams, PCAP/PCAPNG/BIND Zone/Hosts/NetFlow/Zeek/iptables/HAProxy/Nginx IP anonymization, payload stripping, flow dedupe & topology SVG/PNG, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
 
 ![Export² multi-format pipeline preview](./docs/preview.png)
 
@@ -100,13 +100,23 @@ export2 log edge.syslog -o clean.otlp --redact-pii --min-severity warn --time-sh
 export2 log cpu.folded -o flamegraph.svg --dedupe --sort value --desc
 export2 log-merge edge.syslog waf.cef -o merged.logfmt
 
+# Security, PKI, Certificates & SBOM: PEM/DER/CSR/JWK/JWKS/JWT/SSH/PGP/SBOM strip keys, audit & merge
+export2 sec bundle.pem -o public.pem --strip-private-keys --filter-expired --normalize
+export2 sec token.jwt -o audit.svg --redact-claims
+export2 sec-merge app.sbom root-ca.pem -o trust-audit.json
+
+# Networking & Packet Captures: PCAP/PCAPNG/Zone/Hosts/NetFlow/Zeek/iptables/HAProxy/Nginx scrub & merge
+export2 net capture.pcap -o safe.pcapng --anonymize-ip 24 --strip-payload --protocol tcp --port 443
+export2 net example.zone -o topology.svg --dedupe --sort bytes --desc
+export2 net-merge edge.pcapng firewall.iptables -o merged.netflow
+
 # Run a recipe across a folder (bounded workers, atomic writes, resumable), or watch for incoming files
 export2 run examples/design-pipeline.yaml ./raw -o ./dist --jobs 4 --atomic --skip-existing
 export2 watch examples/design-pipeline.yaml ./inbox -o ./dist
 
-# Perceptual diff heatmap, policy audit with auto-fix (PII, secrets, missing locales, geo coords, bio QC/HOH, CAD DRC/bed, rows, pages), or MCP stdio server
+# Perceptual diff heatmap, policy audit with auto-fix (PII, secrets, private keys, weak crypto, insecure ports, geo coords, bio QC/HOH, CAD DRC/bed), or MCP stdio server
 export2 diff before.png after.png --heatmap diff.png
-export2 check ./assets --forbid-pii --forbid-secrets --forbid-missing-translations --forbid-invalid-coords --min-bio-quality 20 --forbid-water-hetatm --max-cad-width-mm 300 --min-cad-feature-mm 0.15 --fix
+export2 check ./assets --forbid-pii --forbid-secrets --forbid-private-keys --forbid-expired-certs --forbid-weak-alg --forbid-insecure-ports --forbid-net-ips --fix
 export2 mcp
 ```
 
@@ -125,6 +135,8 @@ bun run tauri dev  # Native Tauri v2 app
 | :--- | :--- | :--- |
 | **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
+| **Security, PKI & SBOM** | PEM (`.pem`/`.crt`/`.cer`), ASN.1 DER (`.der`), CSR (`.csr`), JWK (`.jwk`), JWKS (`.jwks`), JWT (`.jwt`), SSH Public Keys (`.pub`/`.sshkey`), OpenPGP ASCII Armor (`.asc`/`.pgp`), SBOM (CycloneDX & SPDX `.sbom`/`.cdx`/`.spdx`) | Pure-Rust ASN.1 DER/X.509 certificate parser (subject/issuer CN, OIDs, UTCTime/GeneralizedTime expiry, SHA-256 fingerprint), private-key exposure & weak-algorithm detection (`alg=none`, MD5, SHA-1, `<2048`-bit RSA), private-key/secret JWK stripping (`--strip-private-keys`), expired cert/token filtering (`--filter-expired`), JWT claim redaction (`--redact-claims`), SHA-256 deduplication, sorting, PEM canonicalization (`--normalize`), cross-format `SecurityDiff` (`export2 diff`), policy audit (`--forbid-private-keys`, `--forbid-expired-certs`, `--forbid-weak-alg`), dark-slate audit SVG/PNG + JSON/CSV/Markdown/HTML reports, multi-artifact merge (`sec-merge`), and per-item explode |
+| **Networking & Packet Captures** | Libpcap (`.pcap`, LE/BE micro/nano), PCAPNG (`.pcapng`, SHB/IDB/EPB), BIND DNS Zone (`.zone`), Hosts (`.hosts`), NetFlow (`.netflow`), Zeek TSV (`.zeek`), iptables (`iptables-save` `.iptables`), HAProxy (`.haproxy`), Nginx (`.nginx`) | Pure-Rust Ethernet/IPv4/IPv6/TCP/UDP/ICMP packet header dissection, protocol/port/IP/action filtering (`--protocol`, `--port`, `--ip`, `--action`), GDPR subnet-preserving IPv4 anonymization in both text records and binary PCAP/PCAPNG Ethernet/IPv4 headers (`--anonymize-ip 24|16|8`), L3/L4 payload truncation & proxy secret scrubbing (`--strip-payload`), 5-tuple flow aggregation (`--dedupe`), record sorting & limiting, cross-format `NetworkDiff` (`export2 diff`), policy audit (`--forbid-insecure-ports`, `--forbid-net-ips`, `--max-net-records`), dark-slate topology SVG/PNG + JSON/CSV/Markdown/HTML reports, multi-capture merge (`net-merge`), and per-protocol explode |
 | **Logs, Telemetry & Traces** | Syslog (RFC 5424/3164), CEF (`ArcSight`), LEEF (`QRadar`), CLF/Combined (Apache/Nginx timestamps), Logfmt, OTLP JSON (`resourceSpans`/`resourceLogs`/`resourceMetrics`), Chrome Trace (`.ctrace`), Folded Flamegraph (`.folded`), Prometheus / OpenMetrics (`.prom` + `_bucket` histograms) | Pure-Rust severity histogram, P50/P95/P99 span latency & Prometheus histogram quantile estimation, critical-path trace analysis, Drain-style pattern clustering & PII inspection, severity/service/query/HTTP status filtering (`--min-severity`), email/token/IPv4 redaction (`--redact-pii`), GDPR subnet-preserving IPv4 anonymization (`--anonymize-ip 24|16|8`), parent-child trace tree correlation (`--correlate-trace`), Drain-style log template clustering (`--cluster-patterns`), entry deduplication & flamegraph stack collapsing (`--dedupe`), timestamp/severity/duration/value sorting, signed clock-skew shifting (`--time-shift-ms`), inline `key=value` field extraction (`--extract-fields`), deterministic 1/N error-preserving sampling (`--sample`), entry limiting, cross-format `LogDiff` with added/resolved patterns (`export2 diff`), policy audit (`--forbid-log-pii`, `--max-log-errors`, `--max-log-p95-ms`), stacked SVG flamegraph icicle chart & parent-child trace waterfall SVG/PNG + JSON/CSV/Markdown/HTML reports, chronological multi-stream merge (`log-merge`), and per-service explode |
 | **Email, Feeds & Web Captures** | EML (RFC 5322/MIME + RFC 2047), MBOX, HAR 1.2, WARC 1.0/1.1 (ISO 28500), RSS 2.0, Atom 1.0, JSON Feed 1.1, OPML 2.0, MHTML (RFC 2557) | Pure-Rust MIME multipart + Base64/QP + RFC 2047 header decoding, SPF/DKIM/DMARC email auth auditing (`--forbid-web-auth-fail`), HTTP latency P50/P95/P99 inspection & budget checking, cross-format structural/privacy/latency diff (`export2 diff`), PII & credential scanning (emails, Authorization/Cookie/Bearer/API tokens, IPv4s), tracking header & `utm_*`/`fbclid`/`gclid` stripping, URL canonicalization (`--canonicalize-urls`, `--force-https`, `--strip-fragments`), link inventory extraction (`--extract-links`), MIME attachment stripping, query/sender/domain/HTTP status filtering, GUID/URL/Message-ID deduplication, date/title/duration/size sorting, HTML-to-plain-text scrubbing, item limiting, dark-slate HTTP waterfall & metrics SVG/PNG + JSON/CSV/Markdown/HTML digests, multi-feed/thread merge (`web-merge`), and per-message/attachment explode |
 | **Archives & Packages** | ZIP, TAR (USTAR/PAX/GNU), TAR.GZ/TGZ, GZIP (RFC 1952 `FNAME`), CPIO (`newc`/`crc`/`odc`), AR (GNU/BSD), DEB, WHL (PEP 427), JAR | Pure-Rust entry, compression/expansion ratio (zip-bomb guard), executable-bit, duplicate SHA-256, unsafe path traversal/symlink, OS junk & package metadata inspection (`DEBIAN/control`, `METADATA`/`WHEEL`/`RECORD`, `META-INF/MANIFEST.MF`), Merkle `root_sha256` content parity, cross-format entry-level SHA-256 diff (`export2 diff`), glob filtering + OS junk stripping, prefix strip/add, path rename (`--rename`), POSIX `chmod` (`--chmod`), path & SHA-256 deduplication, reproducible normalization (sorted entries, zeroed timestamps, sanitized paths), compression level 0..9 repack, directory flattening, CycloneDX-1.5-lite SBOM `export2-manifest.json` injection, dark-slate size treemap SVG/PNG with security bar & JSON/CSV/Markdown/HTML reports, multi-archive merge (`archive-merge`), and path-safe explode |
@@ -150,6 +162,8 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 
 - **Video & Streaming:** `mp4`, `mov`, `mkv`, `webm`, `avi`, `m4v`, `3gp`, `flv`, `ts`, `ogv`, `y4m`, `mjpeg`, `m3u8`
 - **Subtitles & Lyrics:** `srt`, `vtt`, `ass`, `ssa`, `sbv`, `sub`, `lrc`, `ttml`, `scc`, `subjson`
+- **Security, PKI & SBOM:** `pem` (`.pem`, `.crt`, `.cer`), `der`, `csr`, `jwk`, `jwks`, `jwt`, `sshkey` (`.pub`, `.sshkey`), `pgp` (`.asc`, `.pgp`), `sbom` (`.sbom`, `.cdx`, `.spdx`)
+- **Networking & Packet Captures:** `pcap`, `pcapng`, `zone` (`.zone`), `hosts`, `netflow`, `zeek`, `iptables`, `haproxy`, `nginx`
 - **Logs, Telemetry & Traces:** `syslog`, `cef`, `leef`, `clf`, `accesslog`, `logfmt`, `otlp`, `ctrace`, `trace`, `folded`, `prom`, `openmetrics`
 - **Email, Feeds & Web Captures:** `eml`, `mbox`, `har`, `warc`, `rss`, `atom`, `jsonfeed`, `opml`, `mhtml`, `mht`
 - **Archives & Packages:** `zip`, `tar`, `tar.gz`, `tgz`, `gz`, `cpio`, `ar`, `a`, `deb`, `whl`, `jar`
@@ -194,7 +208,7 @@ Export² is engineered for speed without downgrading output quality (every optim
 | Path | Role |
 | :--- | :--- |
 | `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
-| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 37-tool MCP server |
+| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 41-tool MCP server |
 | `docker/` | Production CPU (`Dockerfile`) and NVIDIA NVENC (`Dockerfile.nvidia`) container images |
 | `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
 | `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision, Core ML (ANE), and AVFoundation |
@@ -215,7 +229,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (161 tests across 27 suites) and 16 concurrent stateful Tear MBT suites
+# Property-based (177 tests across 29 suites) and 18 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear

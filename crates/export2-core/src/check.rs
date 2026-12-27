@@ -136,6 +136,24 @@ pub struct AssetPolicy {
     /// Maximum allowed entry count in a log, trace, flamegraph, or metric file.
     #[serde(default)]
     pub max_log_entries: Option<usize>,
+    /// Flag PEM/JWK/SSH/PGP files containing exposed private key blocks or secret JWK components.
+    #[serde(default)]
+    pub forbid_private_keys: bool,
+    /// Flag expired X.509 certificates or JWTs.
+    #[serde(default)]
+    pub forbid_expired_certs: bool,
+    /// Flag weak cryptographic algorithms (`alg=none`, `MD5`, `SHA1`, `<2048`-bit RSA).
+    #[serde(default)]
+    pub forbid_weak_alg: bool,
+    /// Flag insecure cleartext ports (`21`, `23`, `80`) in packet captures, firewalls, or proxy configs.
+    #[serde(default)]
+    pub forbid_insecure_ports: bool,
+    /// Flag unmasked `IPv4` addresses in network captures, flows, DNS, or proxy files.
+    #[serde(default)]
+    pub forbid_net_ips: bool,
+    /// Maximum allowed record count in a network capture, flow, DNS, or config file.
+    #[serde(default)]
+    pub max_net_records: Option<usize>,
 }
 
 /// A single budget violation detected on an asset.
@@ -842,6 +860,85 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if policy.forbid_private_keys
+        && let Some(sec) = &info.security
+        && sec.private_key_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "sec-private-key".to_owned(),
+            message: format!(
+                "security artifact exposes {} private/secret key(s)",
+                sec.private_key_count
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_expired_certs
+        && let Some(sec) = &info.security
+        && sec.expired_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "sec-expired".to_owned(),
+            message: format!(
+                "security artifact contains {} expired certificate(s) or token(s)",
+                sec.expired_count
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_weak_alg
+        && let Some(sec) = &info.security
+        && !sec.weak_findings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "sec-weak-alg".to_owned(),
+            message: format!(
+                "security artifact has {} weak algorithm finding(s): {}",
+                sec.weak_findings.len(),
+                sec.weak_findings.first().map_or("", String::as_str)
+            ),
+            fixable: false,
+        });
+    }
+    if policy.forbid_insecure_ports
+        && let Some(net) = &info.network
+        && !net.insecure_findings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "net-insecure-ports".to_owned(),
+            message: format!(
+                "network artifact exposes {} insecure cleartext port finding(s)",
+                net.insecure_findings.len()
+            ),
+            fixable: false,
+        });
+    }
+    if policy.forbid_net_ips
+        && let Some(net) = &info.network
+        && net.ip_findings > 0
+    {
+        out.push(PolicyViolation {
+            code: "net-unmasked-ips".to_owned(),
+            message: format!(
+                "network artifact contains {} unmasked IPv4 address(es)",
+                net.ip_findings
+            ),
+            fixable: true,
+        });
+    }
+    if let Some(max_rec) = policy.max_net_records
+        && let Some(net) = &info.network
+        && net.record_count > max_rec
+    {
+        out.push(PolicyViolation {
+            code: "max-net-records".to_owned(),
+            message: format!(
+                "network record count ({}) exceeds budget ({max_rec})",
+                net.record_count
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -986,6 +1083,24 @@ fn build_fix_ops(
         && let Some(limit) = policy.max_log_entries
     {
         ops.push(Operation::LogLimit { limit });
+    }
+    if has("sec-private-key") {
+        ops.push(Operation::SecStripPrivateKeys);
+    }
+    if has("sec-expired") {
+        ops.push(Operation::SecFilterExpired {
+            now_epoch_secs: None,
+        });
+    }
+    if has("net-unmasked-ips") {
+        ops.push(Operation::NetAnonymizeIp {
+            ipv4_prefix_bits: 24,
+        });
+    }
+    if has("max-net-records")
+        && let Some(limit) = policy.max_net_records
+    {
+        ops.push(Operation::NetLimit { limit });
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

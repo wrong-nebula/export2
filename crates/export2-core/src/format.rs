@@ -54,6 +54,10 @@ pub enum MediaKind {
     Web,
     /// Logs, security events, distributed traces, flamegraphs, and metrics (`Syslog`, `CEF`, `LEEF`, `CLF`, `Logfmt`, `OTLP`, `ChromeTrace`, `Folded`, `Prom`).
     Log,
+    /// Crypto, PKI, X.509 certificates, keys, JWTs, `OpenPGP`, and SBOM artifacts (`PEM`, `DER`, `CSR`, `JWK`, `JWKS`, `JWT`, `SSH`, `PGP`, `SBOM`).
+    Security,
+    /// Networking, packet captures, flows, DNS zones, firewalls, and reverse-proxy configs (`PCAP`, `PCAPNG`, `Zone`, `Hosts`, `NetFlow`, `Zeek`, `iptables`, `HAProxy`, `Nginx`).
+    Network,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -468,10 +472,48 @@ pub enum Format {
     Folded,
     /// Prometheus / `OpenMetrics` exposition format (`.prom`, `.openmetrics`).
     Prom,
+    /// PEM-encoded X.509 certificate, chain, CSR, or key (`.pem`, `.crt`, `.cer`).
+    Pem,
+    /// Binary ASN.1 DER X.509 certificate or key (`.der`).
+    Der,
+    /// PKCS#10 Certificate Signing Request (`.csr`).
+    Csr,
+    /// RFC 7517 JSON Web Key (`.jwk`).
+    Jwk,
+    /// JSON Web Key Set (`.jwks`).
+    Jwks,
+    /// JSON Web Token (`.jwt`).
+    Jwt,
+    /// OpenSSH public or private key (`.pub`, `.sshkey`).
+    #[serde(rename = "sshkey")]
+    SshKey,
+    /// `OpenPGP` ASCII Armor key block or signed message (`.asc`, `.pgp`).
+    Pgp,
+    /// `CycloneDX` or SPDX Software Bill of Materials JSON (`.sbom`, `.cdx`, `.spdx`).
+    Sbom,
+    /// Classic libpcap binary packet capture (`.pcap`).
+    Pcap,
+    /// Next-Generation PCAPNG binary packet capture (`.pcapng`).
+    Pcapng,
+    /// BIND / RFC 1035 DNS Zone file (`.zone`).
+    #[serde(rename = "zone")]
+    DnsZone,
+    /// `/etc/hosts` IP-to-hostname table (`.hosts`).
+    Hosts,
+    /// `NetFlow` / IPFIX JSON or CSV flow records (`.netflow`).
+    Netflow,
+    /// Zeek/Bro TSV network connection log (`.zeek`).
+    Zeek,
+    /// Linux `iptables-save` firewall ruleset (`.iptables`).
+    Iptables,
+    /// `HAProxy` frontend/backend load-balancer config (`.haproxy`).
+    Haproxy,
+    /// Nginx server/upstream/location reverse-proxy config (`.nginx`).
+    Nginx,
 }
 
 impl Format {
-    /// Returns a slice of all 199 core media formats supported by `export2-core`.
+    /// Returns a slice of all 217 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -505,6 +547,10 @@ impl Format {
             Self::Har, Self::Warc, Self::Rss, Self::Atom, Self::JsonFeed, Self::Opml, Self::Mhtml,
             Self::Syslog, Self::Cef, Self::Leef, Self::Clf, Self::Logfmt, Self::Otlp,
             Self::ChromeTrace, Self::Folded, Self::Prom,
+            Self::Pem, Self::Der, Self::Csr, Self::Jwk, Self::Jwks, Self::Jwt,
+            Self::SshKey, Self::Pgp, Self::Sbom,
+            Self::Pcap, Self::Pcapng, Self::DnsZone, Self::Hosts, Self::Netflow,
+            Self::Zeek, Self::Iptables, Self::Haproxy, Self::Nginx,
         ]
     }
 }
@@ -1112,6 +1158,42 @@ const LOG_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const SECURITY_EXPORT_TARGETS: &[Format] = &[
+    Format::Pem,
+    Format::Der,
+    Format::Csr,
+    Format::Jwk,
+    Format::Jwks,
+    Format::Jwt,
+    Format::SshKey,
+    Format::Pgp,
+    Format::Sbom,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
+const NETWORK_EXPORT_TARGETS: &[Format] = &[
+    Format::Pcap,
+    Format::Pcapng,
+    Format::DnsZone,
+    Format::Hosts,
+    Format::Netflow,
+    Format::Zeek,
+    Format::Iptables,
+    Format::Haproxy,
+    Format::Nginx,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1315,6 +1397,24 @@ impl Format {
             Self::ChromeTrace => "ctrace",
             Self::Folded => "folded",
             Self::Prom => "prom",
+            Self::Pem => "pem",
+            Self::Der => "der",
+            Self::Csr => "csr",
+            Self::Jwk => "jwk",
+            Self::Jwks => "jwks",
+            Self::Jwt => "jwt",
+            Self::SshKey => "sshkey",
+            Self::Pgp => "pgp",
+            Self::Sbom => "sbom",
+            Self::Pcap => "pcap",
+            Self::Pcapng => "pcapng",
+            Self::DnsZone => "zone",
+            Self::Hosts => "hosts",
+            Self::Netflow => "netflow",
+            Self::Zeek => "zeek",
+            Self::Iptables => "iptables",
+            Self::Haproxy => "haproxy",
+            Self::Nginx => "nginx",
         }
     }
 
@@ -1512,6 +1612,24 @@ impl Format {
             | Self::ChromeTrace
             | Self::Folded
             | Self::Prom => MediaKind::Log,
+            Self::Pem
+            | Self::Der
+            | Self::Csr
+            | Self::Jwk
+            | Self::Jwks
+            | Self::Jwt
+            | Self::SshKey
+            | Self::Pgp
+            | Self::Sbom => MediaKind::Security,
+            Self::Pcap
+            | Self::Pcapng
+            | Self::DnsZone
+            | Self::Hosts
+            | Self::Netflow
+            | Self::Zeek
+            | Self::Iptables
+            | Self::Haproxy
+            | Self::Nginx => MediaKind::Network,
         }
     }
 
@@ -1605,6 +1723,18 @@ impl Format {
         matches!(self.kind(), MediaKind::Log)
     }
 
+    /// Returns `true` when this format is a security, PKI, key, token, or SBOM format.
+    #[must_use]
+    pub const fn is_security(self) -> bool {
+        matches!(self.kind(), MediaKind::Security)
+    }
+
+    /// Returns `true` when this format is a networking, packet capture, DNS, or proxy config format.
+    #[must_use]
+    pub const fn is_network(self) -> bool {
+        matches!(self.kind(), MediaKind::Network)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -1652,7 +1782,8 @@ impl Format {
             | Self::Xcstrings
             | Self::Arb
             | Self::Otlp
-            | Self::ChromeTrace => "application/json",
+            | Self::ChromeTrace
+            | Self::Netflow => "application/json",
             Self::Css => "text/css",
             Self::DotLottie | Self::Zip => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -1705,7 +1836,12 @@ impl Format {
             | Self::Leef
             | Self::Clf
             | Self::Logfmt
-            | Self::Folded => "text/plain",
+            | Self::Folded
+            | Self::SshKey
+            | Self::Hosts
+            | Self::Iptables
+            | Self::Haproxy
+            | Self::Nginx => "text/plain",
             Self::MusicXml => "application/vnd.recordare.musicxml+xml",
             Self::Mxl => "application/vnd.recordare.musicxml",
             Self::Dxf => "image/vnd.dxf",
@@ -1771,7 +1907,7 @@ impl Format {
             Self::Epub => "application/epub+zip",
             Self::Rtf => "application/rtf",
             Self::Csv | Self::MidCsv => "text/csv",
-            Self::Tsv => "text/tab-separated-values",
+            Self::Tsv | Self::Zeek => "text/tab-separated-values",
             Self::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             Self::Jsonl => "application/x-ndjson",
             Self::Yaml => "application/yaml",
@@ -1800,6 +1936,17 @@ impl Format {
             Self::Opml => "text/x-opml",
             Self::Mhtml => "multipart/related",
             Self::Prom => "text/plain; version=0.0.4",
+            Self::Pem => "application/x-pem-file",
+            Self::Der => "application/pkix-cert",
+            Self::Csr => "application/pkcs10",
+            Self::Jwk => "application/jwk+json",
+            Self::Jwks => "application/jwk-set+json",
+            Self::Jwt => "application/jwt",
+            Self::Pgp => "application/pgp-keys",
+            Self::Sbom => "application/vnd.cyclonedx+json",
+            Self::Pcap => "application/vnd.tcpdump.pcap",
+            Self::Pcapng => "application/x-pcapng",
+            Self::DnsZone => "text/dns",
         }
     }
 
@@ -2030,6 +2177,24 @@ impl Format {
             | Self::ChromeTrace
             | Self::Folded
             | Self::Prom => LOG_EXPORT_TARGETS,
+            Self::Pem
+            | Self::Der
+            | Self::Csr
+            | Self::Jwk
+            | Self::Jwks
+            | Self::Jwt
+            | Self::SshKey
+            | Self::Pgp
+            | Self::Sbom => SECURITY_EXPORT_TARGETS,
+            Self::Pcap
+            | Self::Pcapng
+            | Self::DnsZone
+            | Self::Hosts
+            | Self::Netflow
+            | Self::Zeek
+            | Self::Iptables
+            | Self::Haproxy
+            | Self::Nginx => NETWORK_EXPORT_TARGETS,
         }
     }
 
@@ -2149,6 +2314,24 @@ impl Format {
                     "ctrace" | "trace" => return Ok(Self::ChromeTrace),
                     "folded" => return Ok(Self::Folded),
                     "prom" | "openmetrics" => return Ok(Self::Prom),
+                    "pem" | "crt" | "cer" => return Ok(Self::Pem),
+                    "der" => return Ok(Self::Der),
+                    "csr" => return Ok(Self::Csr),
+                    "jwk" => return Ok(Self::Jwk),
+                    "jwks" => return Ok(Self::Jwks),
+                    "jwt" => return Ok(Self::Jwt),
+                    "pub" | "sshkey" => return Ok(Self::SshKey),
+                    "asc" | "pgp" => return Ok(Self::Pgp),
+                    "sbom" | "cdx" | "spdx" => return Ok(Self::Sbom),
+                    "pcap" => return Ok(Self::Pcap),
+                    "pcapng" => return Ok(Self::Pcapng),
+                    "zone" => return Ok(Self::DnsZone),
+                    "hosts" => return Ok(Self::Hosts),
+                    "netflow" => return Ok(Self::Netflow),
+                    "zeek" => return Ok(Self::Zeek),
+                    "iptables" => return Ok(Self::Iptables),
+                    "haproxy" => return Ok(Self::Haproxy),
+                    "nginx" => return Ok(Self::Nginx),
                     _ => {}
                 }
             }
@@ -2208,6 +2391,26 @@ impl Format {
         }
         if bytes.len() >= 14 && bytes.starts_with(b"MThd") {
             return Some(Self::Midi);
+        }
+        if bytes.len() >= 24
+            && matches!(
+                &bytes[0..4],
+                [0xd4, 0xc3, 0xb2, 0xa1]
+                    | [0x4d, 0x3c, 0xb2, 0xa1]
+                    | [0xa1, 0xb2, 0xc3, 0xd4]
+                    | [0xa1, 0xb2, 0x3c, 0x4d]
+            )
+        {
+            return Some(Self::Pcap);
+        }
+        if bytes.len() >= 28
+            && bytes[0..4] == [0x0a, 0x0d, 0x0d, 0x0a]
+            && matches!(
+                bytes.get(8..12),
+                Some([0x4d, 0x3c, 0x2b, 0x1a] | [0x1a, 0x2b, 0x3c, 0x4d])
+            )
+        {
+            return Some(Self::Pcapng);
         }
         if bytes.len() >= 10 && bytes.starts_with(b"YUV4MPEG2 ") {
             return Some(Self::Y4m);
@@ -2599,12 +2802,61 @@ impl Format {
             if trimmed.contains("\"log\"") && trimmed.contains("\"entries\"") && trimmed.contains("\"request\"") {
                 return Some(Self::Har);
             }
-            if trimmed.contains("\"resourceSpans\"") || trimmed.contains("\"resourceLogs\"") {
+            if trimmed.contains("\"resourceSpans\"")
+                || trimmed.contains("\"resourceLogs\"")
+                || trimmed.contains("\"resourceMetrics\"")
+            {
                 return Some(Self::Otlp);
             }
             if trimmed.contains("\"traceEvents\"") {
                 return Some(Self::ChromeTrace);
             }
+            if (trimmed.contains("\"bomFormat\"") && trimmed.contains("\"CycloneDX\""))
+                || trimmed.contains("\"spdxVersion\"")
+            {
+                return Some(Self::Sbom);
+            }
+            if trimmed.contains("\"keys\"") && trimmed.contains("\"kty\"") {
+                return Some(Self::Jwks);
+            }
+            if trimmed.contains("\"kty\"")
+                && (trimmed.contains("\"crv\"") || trimmed.contains("\"n\"") || trimmed.contains("\"k\""))
+            {
+                return Some(Self::Jwk);
+            }
+            if trimmed.contains("\"flows\"") && trimmed.contains("\"src_ip\"") {
+                return Some(Self::Netflow);
+            }
+        }
+        if trimmed.contains("-----BEGIN PGP ") {
+            return Some(Self::Pgp);
+        }
+        if trimmed.contains("-----BEGIN CERTIFICATE REQUEST-----") {
+            return Some(Self::Csr);
+        }
+        if trimmed.contains("-----BEGIN ") && trimmed.contains("-----END ") {
+            return Some(Self::Pem);
+        }
+        if trimmed.starts_with("ssh-ed25519 ")
+            || trimmed.starts_with("ssh-rsa ")
+            || trimmed.starts_with("ecdsa-sha2-")
+        {
+            return Some(Self::SshKey);
+        }
+        if trimmed.starts_with("#separator") && trimmed.contains("#fields") {
+            return Some(Self::Zeek);
+        }
+        if trimmed.starts_with("$ORIGIN ") || (trimmed.starts_with("$TTL ") && trimmed.contains(" IN ")) {
+            return Some(Self::DnsZone);
+        }
+        if trimmed.starts_with("*filter") && (trimmed.contains("-A ") || trimmed.contains("COMMIT")) {
+            return Some(Self::Iptables);
+        }
+        if trimmed.contains("frontend ") && trimmed.contains("backend ") && trimmed.contains("bind ") {
+            return Some(Self::Haproxy);
+        }
+        if trimmed.contains("server {") && trimmed.contains("listen ") && trimmed.contains("proxy_pass") {
+            return Some(Self::Nginx);
         }
         if trimmed.starts_with("CEF:0|") || trimmed.contains(" CEF:0|") {
             return Some(Self::Cef);
@@ -3502,6 +3754,24 @@ impl fmt::Display for Format {
             Self::ChromeTrace => "ctrace",
             Self::Folded => "folded",
             Self::Prom => "prom",
+            Self::Pem => "pem",
+            Self::Der => "der",
+            Self::Csr => "csr",
+            Self::Jwk => "jwk",
+            Self::Jwks => "jwks",
+            Self::Jwt => "jwt",
+            Self::SshKey => "sshkey",
+            Self::Pgp => "pgp",
+            Self::Sbom => "sbom",
+            Self::Pcap => "pcap",
+            Self::Pcapng => "pcapng",
+            Self::DnsZone => "zone",
+            Self::Hosts => "hosts",
+            Self::Netflow => "netflow",
+            Self::Zeek => "zeek",
+            Self::Iptables => "iptables",
+            Self::Haproxy => "haproxy",
+            Self::Nginx => "nginx",
         })
     }
 }
@@ -3718,6 +3988,24 @@ impl FromStr for Format {
             "ctrace" | "trace" | "chrometrace" => Ok(Self::ChromeTrace),
             "folded" | "flamegraph" => Ok(Self::Folded),
             "prom" | "openmetrics" | "prometheus" => Ok(Self::Prom),
+            "pem" | "crt" | "cer" | "x509" => Ok(Self::Pem),
+            "der" => Ok(Self::Der),
+            "csr" | "pkcs10" => Ok(Self::Csr),
+            "jwk" => Ok(Self::Jwk),
+            "jwks" => Ok(Self::Jwks),
+            "jwt" => Ok(Self::Jwt),
+            "pub" | "sshkey" | "ssh-key" | "openssh" => Ok(Self::SshKey),
+            "asc" | "pgp" | "gpg" => Ok(Self::Pgp),
+            "sbom" | "cdx" | "cyclonedx" | "spdx" => Ok(Self::Sbom),
+            "pcap" => Ok(Self::Pcap),
+            "pcapng" => Ok(Self::Pcapng),
+            "zone" | "dns" | "dnszone" => Ok(Self::DnsZone),
+            "hosts" => Ok(Self::Hosts),
+            "netflow" | "ipfix" => Ok(Self::Netflow),
+            "zeek" | "bro" => Ok(Self::Zeek),
+            "iptables" => Ok(Self::Iptables),
+            "haproxy" => Ok(Self::Haproxy),
+            "nginx" => Ok(Self::Nginx),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

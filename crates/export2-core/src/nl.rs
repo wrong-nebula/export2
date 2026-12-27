@@ -934,6 +934,31 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("cluster log") || lower.contains("log pattern") || lower.contains("log template") {
         ops.push(Operation::LogClusterPatterns { min_count: 1 });
     }
+    if lower.contains("strip private key") || lower.contains("remove private key") || lower.contains("public key only") {
+        ops.push(Operation::SecStripPrivateKeys);
+    }
+    if lower.contains("filter expired") || lower.contains("drop expired") || lower.contains("valid certs") {
+        ops.push(Operation::SecFilterExpired {
+            now_epoch_secs: None,
+        });
+    }
+    if lower.contains("redact claim") || lower.contains("scrub jwt") {
+        ops.push(Operation::SecRedactClaims);
+    }
+    if lower.contains("normalize pem") || lower.contains("normalize sbom") || lower.contains("normalize jwks") {
+        ops.push(Operation::SecNormalize);
+    }
+    if lower.contains("strip payload") || lower.contains("header only pcap") || lower.contains("truncate packet") {
+        ops.push(Operation::NetStripPayload);
+    }
+    if lower.contains("anonymize pcap") || lower.contains("mask netflow") || lower.contains("mask pcap") {
+        ops.push(Operation::NetAnonymizeIp {
+            ipv4_prefix_bits: 24,
+        });
+    }
+    if lower.contains("dedupe flow") || lower.contains("aggregate flow") || lower.contains("dedupe dns") {
+        ops.push(Operation::NetDedupe);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1237,6 +1262,27 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("prom", Format::Prom),
         ("openmetrics", Format::Prom),
         ("prometheus", Format::Prom),
+        ("pem", Format::Pem),
+        ("der", Format::Der),
+        ("csr", Format::Csr),
+        ("jwks", Format::Jwks),
+        ("jwk", Format::Jwk),
+        ("jwt", Format::Jwt),
+        ("sshkey", Format::SshKey),
+        ("pgp", Format::Pgp),
+        ("sbom", Format::Sbom),
+        ("cyclonedx", Format::Sbom),
+        ("spdx", Format::Sbom),
+        ("pcapng", Format::Pcapng),
+        ("pcap", Format::Pcap),
+        ("dnszone", Format::DnsZone),
+        ("zone", Format::DnsZone),
+        ("hosts", Format::Hosts),
+        ("netflow", Format::Netflow),
+        ("zeek", Format::Zeek),
+        ("iptables", Format::Iptables),
+        ("haproxy", Format::Haproxy),
+        ("nginx", Format::Nginx),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

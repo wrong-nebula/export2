@@ -16,6 +16,8 @@ import {
   wasmInspect,
   wasmLocMerge,
   wasmLogMerge,
+  wasmSecMerge,
+  wasmNetMerge,
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
@@ -307,6 +309,24 @@ const FORMAT_MIME: Record<Format, string> = {
   ctrace: "application/json",
   folded: "text/plain",
   prom: "text/plain",
+  pem: "application/x-pem-file",
+  der: "application/pkix-cert",
+  csr: "application/pkcs10",
+  jwk: "application/jwk+json",
+  jwks: "application/jwk-set+json",
+  jwt: "application/jwt",
+  sshkey: "text/plain",
+  pgp: "application/pgp-keys",
+  sbom: "application/vnd.cyclonedx+json",
+  pcap: "application/vnd.tcpdump.pcap",
+  pcapng: "application/x-pcapng",
+  zone: "text/dns",
+  hosts: "text/plain",
+  netflow: "application/json",
+  zeek: "text/tab-separated-values",
+  iptables: "text/plain",
+  haproxy: "text/plain",
+  nginx: "text/plain",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1554,6 +1574,60 @@ export async function combineMergeLogs(params: {
   };
 }
 
+export async function combineMergeSecurity(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  itemCount: number;
+  privateKeyCount: number;
+  expiredCount: number;
+}> {
+  const res = await wasmSecMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    itemCount: res.itemCount,
+    privateKeyCount: res.privateKeyCount,
+    expiredCount: res.expiredCount,
+  };
+}
+
+export async function combineMergeNetwork(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  recordCount: number;
+  totalBytes: number;
+}> {
+  const res = await wasmNetMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    recordCount: res.recordCount,
+    totalBytes: res.totalBytes,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1704,6 +1778,33 @@ export function buildCliCommand(
     !hasArchiveOp &&
     !hasWebOp &&
     ops.some((o) => o.op.startsWith("log-"));
+  const hasSecOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    !hasLogOp &&
+    ops.some((o) => o.op.startsWith("sec-"));
+  const hasNetOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    !hasLogOp &&
+    !hasSecOp &&
+    ops.some((o) => o.op.startsWith("net-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1716,6 +1817,8 @@ export function buildCliCommand(
     !hasArchiveOp &&
     !hasWebOp &&
     !hasLogOp &&
+    !hasSecOp &&
+    !hasNetOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1746,9 +1849,13 @@ export function buildCliCommand(
                       ? "web"
                       : hasLogOp
                         ? "log"
-                        : hasPhotoOp
-                          ? "photo"
-                          : "convert";
+                        : hasSecOp
+                          ? "sec"
+                          : hasNetOp
+                            ? "net"
+                            : hasPhotoOp
+                              ? "photo"
+                              : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -1920,6 +2027,57 @@ export function buildCliCommand(
           break;
         case "log-cluster-patterns":
           parts.push(`--cluster-patterns ${op.min_count}`);
+          break;
+      }
+      continue;
+    }
+    if (hasSecOp) {
+      switch (op.op) {
+        case "sec-strip-private-keys":
+          parts.push("--strip-private-keys");
+          break;
+        case "sec-filter-expired":
+          parts.push("--filter-expired");
+          break;
+        case "sec-redact-claims":
+          parts.push("--redact-claims");
+          break;
+        case "sec-dedupe":
+          parts.push("--dedupe");
+          break;
+        case "sec-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
+          break;
+        case "sec-normalize":
+          parts.push("--normalize");
+          break;
+      }
+      continue;
+    }
+    if (hasNetOp) {
+      switch (op.op) {
+        case "net-filter":
+          if (op.protocol) parts.push(`--protocol ${shellQuote(op.protocol)}`);
+          if (op.port != null) parts.push(`--port ${op.port}`);
+          if (op.ip_or_host) parts.push(`--ip-or-host ${shellQuote(op.ip_or_host)}`);
+          if (op.action) parts.push(`--action ${shellQuote(op.action)}`);
+          break;
+        case "net-anonymize-ip":
+          parts.push(`--anonymize-ip ${op.ipv4_prefix_bits}`);
+          break;
+        case "net-dedupe":
+          parts.push("--dedupe");
+          break;
+        case "net-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
+          break;
+        case "net-strip-payload":
+          parts.push("--strip-payload");
+          break;
+        case "net-limit":
+          parts.push(`--limit ${op.limit}`);
           break;
       }
       continue;
@@ -2826,6 +2984,23 @@ export function buildYamlRecipe(
         if (op.trace_id) lines.push(`        trace_id: ${JSON.stringify(op.trace_id)}`);
       } else if (op.op === "log-cluster-patterns") {
         lines.push(`        min_count: ${op.min_count}`);
+      } else if (op.op === "sec-filter-expired") {
+        if (op.now_epoch_secs != null) lines.push(`        now_epoch_secs: ${op.now_epoch_secs}`);
+      } else if (op.op === "sec-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "net-filter") {
+        if (op.protocol) lines.push(`        protocol: ${JSON.stringify(op.protocol)}`);
+        if (op.port != null) lines.push(`        port: ${op.port}`);
+        if (op.ip_or_host) lines.push(`        ip_or_host: ${JSON.stringify(op.ip_or_host)}`);
+        if (op.action) lines.push(`        action: ${JSON.stringify(op.action)}`);
+      } else if (op.op === "net-anonymize-ip") {
+        lines.push(`        ipv4_prefix_bits: ${op.ipv4_prefix_bits}`);
+      } else if (op.op === "net-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "net-limit") {
+        lines.push(`        limit: ${op.limit}`);
       }
     }
   }

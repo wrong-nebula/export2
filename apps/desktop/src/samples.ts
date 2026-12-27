@@ -2162,6 +2162,280 @@ export function getSampleAssets(): SampleAsset[] {
           "# EOF\n",
       ),
     },
+    {
+      id: "sample-pem",
+      label: "PEM Cert + Key",
+      name: "edge-tls.pem",
+      kindLabel: "PEM · X.509 Chain + PrivKey",
+      bytesBase64: utf8ToBase64(buildSamplePemText()),
+    },
+    {
+      id: "sample-der",
+      label: "DER X.509 Cert",
+      name: "api-leaf.der",
+      kindLabel: "DER · Binary ASN.1 X.509",
+      bytesBase64: bytesToBase64(buildMinimalDerCert("api.export2.dev", "Export2 Root CA", "280101000000Z")),
+    },
+    {
+      id: "sample-csr",
+      label: "PKCS#10 CSR",
+      name: "staging.csr",
+      kindLabel: "CSR · Certificate Request",
+      bytesBase64: utf8ToBase64(
+        "-----BEGIN CERTIFICATE REQUEST-----\n" +
+          bytesToBase64(buildMinimalDerCert("staging.export2.dev", "PKCS10 CSR", "280101000000Z")) +
+          "\n-----END CERTIFICATE REQUEST-----\n",
+      ),
+    },
+    {
+      id: "sample-jwk",
+      label: "JWK Key (Priv)",
+      name: "signing-key.jwk",
+      kindLabel: "JWK · Ed25519 + Private d",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            kty: "OKP",
+            crv: "Ed25519",
+            use: "sig",
+            alg: "EdDSA",
+            kid: "edge-sig-2026",
+            x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+            d: "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-jwks",
+      label: "JWKS Key Set",
+      name: "jwks.jwks",
+      kindLabel: "JWKS · 2 Signing Keys",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            keys: [
+              {
+                kty: "OKP",
+                crv: "Ed25519",
+                use: "sig",
+                alg: "EdDSA",
+                kid: "key-2026-a",
+                x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+                d: "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
+              },
+              {
+                kty: "EC",
+                crv: "P-256",
+                use: "sig",
+                alg: "ES256",
+                kid: "key-2026-b",
+                x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+                y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-jwt",
+      label: "JWT Token",
+      name: "session.jwt",
+      kindLabel: "JWT · Claims + alg=none Audit",
+      bytesBase64: utf8ToBase64(buildSampleJwtText()),
+    },
+    {
+      id: "sample-sshkey",
+      label: "SSH Public Key",
+      name: "deploy_ed25519.pub",
+      kindLabel: "SSH · OpenSSH Ed25519 Keys",
+      bytesBase64: utf8ToBase64(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl deploy@ci.export2.dev\n" +
+          "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2xPort2StudIoEd25519FixtureKeyData01234567 ops@edge.export2.dev\n",
+      ),
+    },
+    {
+      id: "sample-pgp",
+      label: "OpenPGP Armor",
+      name: "release-key.asc",
+      kindLabel: "PGP · ASCII Armor Key Block",
+      bytesBase64: utf8ToBase64(
+        "-----BEGIN PGP PUBLIC KEY BLOCK-----\n" +
+          "Comment: Export2 Release Signing Key\n\n" +
+          "mQENBF6export2SamplePublicKeyBlockPayload0123456789ABCDEF\n" +
+          "=ABCD\n" +
+          "-----END PGP PUBLIC KEY BLOCK-----\n",
+      ),
+    },
+    {
+      id: "sample-sbom",
+      label: "CycloneDX SBOM",
+      name: "service.sbom",
+      kindLabel: "SBOM · CycloneDX 1.5 JSON",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            bomFormat: "CycloneDX",
+            specVersion: "1.5",
+            version: 1,
+            metadata: { component: { type: "application", name: "export2-api" } },
+            components: [
+              {
+                type: "library",
+                name: "serde",
+                version: "1.0.230",
+                purl: "pkg:cargo/serde@1.0.230",
+                licenses: [{ license: { id: "MIT" } }],
+              },
+              {
+                type: "library",
+                name: "flate2",
+                version: "1.1.11",
+                purl: "pkg:cargo/flate2@1.1.11",
+                licenses: [{ license: { id: "Apache-2.0" } }],
+              },
+              {
+                type: "library",
+                name: "quick-xml",
+                version: "0.37.5",
+                purl: "pkg:cargo/quick-xml@0.37.5",
+                licenses: [{ license: { id: "MIT" } }],
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-pcap",
+      label: "PCAP Capture",
+      name: "edge-capture.pcap",
+      kindLabel: "PCAP · Binary Ethernet/IPv4",
+      bytesBase64: bytesToBase64(buildSamplePcapBytes()),
+    },
+    {
+      id: "sample-pcapng",
+      label: "PCAPNG Capture",
+      name: "api-trace.pcapng",
+      kindLabel: "PCAPNG · Next-Gen Capture",
+      bytesBase64: bytesToBase64(buildSamplePcapngBytes()),
+    },
+    {
+      id: "sample-zone",
+      label: "DNS Zone File",
+      name: "export2.zone",
+      kindLabel: "ZONE · BIND RFC 1035",
+      bytesBase64: utf8ToBase64(
+        "$ORIGIN export2.dev.\n" +
+          "$TTL 3600\n" +
+          "@ 3600 IN SOA ns1.export2.dev. hostmaster.export2.dev. 2026122701 7200 900 1209600 300\n" +
+          "@ 3600 IN NS ns1.export2.dev.\n" +
+          "api 300 IN A 203.0.113.10\n" +
+          "api 300 IN A 203.0.113.11\n" +
+          "mail 3600 IN MX 10 mx1.export2.dev.\n" +
+          "@ 3600 IN TXT \"v=spf1 include:_spf.export2.dev -all\"\n",
+      ),
+    },
+    {
+      id: "sample-hosts",
+      label: "Hosts Table",
+      name: "cluster.hosts",
+      kindLabel: "HOSTS · /etc/hosts Mapping",
+      bytesBase64: utf8ToBase64(
+        "# Production edge hosts\n" +
+          "203.0.113.10 api.internal edge-01\n" +
+          "203.0.113.11 api.internal edge-02\n" +
+          "10.0.4.20 db-primary.internal\n",
+      ),
+    },
+    {
+      id: "sample-netflow",
+      label: "NetFlow JSON",
+      name: "border-flows.netflow",
+      kindLabel: "NETFLOW · IPFIX Flow Records",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            flows: [
+              { ts_ms: 1766829600000, src_ip: "203.0.113.20", dst_ip: "10.0.1.5", src_port: 54120, dst_port: 443, proto: "TCP", bytes: 18420, packets: 16 },
+              { ts_ms: 1766829601000, src_ip: "203.0.113.20", dst_ip: "10.0.1.5", src_port: 54120, dst_port: 443, proto: "TCP", bytes: 9210, packets: 8 },
+              { ts_ms: 1766829602000, src_ip: "198.51.100.8", dst_ip: "10.0.1.8", src_port: 49200, dst_port: 80, proto: "TCP", bytes: 1420, packets: 4 },
+              { ts_ms: 1766829603000, src_ip: "10.0.1.5", dst_ip: "1.1.1.1", src_port: 53100, dst_port: 53, proto: "UDP", bytes: 240, packets: 2 },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-zeek",
+      label: "Zeek Conn Log",
+      name: "conn.zeek",
+      kindLabel: "ZEEK · TSV Network Flows",
+      bytesBase64: utf8ToBase64(
+        "#separator \\x09\n" +
+          "#fields\tts\tuid\tid.orig_h\tid.orig_p\tid.resp_h\tid.resp_p\tproto\torig_bytes\tresp_bytes\n" +
+          "1766829600.120\tC0001\t203.0.113.42\t51234\t10.0.2.10\t443\ttcp\t1240\t8820\n" +
+          "1766829601.450\tC0002\t198.51.100.19\t53210\t10.0.2.12\t53\tudp\t64\t180\n" +
+          "1766829602.900\tC0003\t192.0.2.55\t44110\t10.0.2.15\t23\ttcp\t92\t0\n",
+      ),
+    },
+    {
+      id: "sample-iptables",
+      label: "iptables Rules",
+      name: "firewall.iptables",
+      kindLabel: "IPTABLES · Firewall Ruleset",
+      bytesBase64: utf8ToBase64(
+        "*filter\n" +
+          ":INPUT DROP [0:0]\n" +
+          "-A INPUT -p tcp -s 203.0.113.0/24 --dport 443 -j ACCEPT\n" +
+          "-A INPUT -p tcp -s 0.0.0.0/0 --dport 80 -j ACCEPT\n" +
+          "-A INPUT -p tcp -s 198.51.100.5 --dport 23 -j DROP\n" +
+          "COMMIT\n",
+      ),
+    },
+    {
+      id: "sample-haproxy",
+      label: "HAProxy Config",
+      name: "edge.haproxy",
+      kindLabel: "HAPROXY · Load Balancer",
+      bytesBase64: utf8ToBase64(
+        "frontend https_in\n" +
+          "    bind *:443 ssl crt /etc/ssl/edge.pem\n" +
+          "    bind *:80\n" +
+          "    default_backend api_pool\n\n" +
+          "backend api_pool\n" +
+          "    server api1 10.0.3.11:8080 check\n" +
+          "    server api2 10.0.3.12:8080 check\n",
+      ),
+    },
+    {
+      id: "sample-nginx",
+      label: "Nginx Proxy",
+      name: "gateway.nginx",
+      kindLabel: "NGINX · Reverse Proxy Config",
+      bytesBase64: utf8ToBase64(
+        "server {\n" +
+          "    listen 443 ssl;\n" +
+          "    listen 80;\n" +
+          "    server_name api.export2.dev;\n" +
+          "    location /v1 {\n" +
+          "        proxy_pass http://10.0.5.20:8080;\n" +
+          "    }\n" +
+          "    location /metrics {\n" +
+          "        proxy_pass http://10.0.5.21:9090;\n" +
+          "    }\n" +
+          "}\n",
+      ),
+    },
   ];
   return cachedSamples;
 }
@@ -2567,4 +2841,130 @@ function buildSampleJarBase64(): string {
       },
     ]),
   );
+}
+
+function derTlv(tag: number, payload: Uint8Array): Uint8Array {
+  const hdr =
+    payload.length < 128
+      ? new Uint8Array([tag, payload.length])
+      : new Uint8Array([tag, 0x81, payload.length]);
+  const out = new Uint8Array(hdr.length + payload.length);
+  out.set(hdr, 0);
+  out.set(payload, hdr.length);
+  return out;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+}
+
+function buildMinimalDerCert(cn: string, issuer: string, notAfterUtc: string): Uint8Array {
+  const enc = new TextEncoder();
+  const cnRdn = (val: string) =>
+    derTlv(0x30, derTlv(0x31, derTlv(0x30, concatBytes([derTlv(0x06, new Uint8Array([0x55, 0x04, 0x03])), derTlv(0x0c, enc.encode(val))]))));
+  const serial = derTlv(0x02, new Uint8Array([0x01, 0x02, 0x03, 0x04]));
+  const alg = derTlv(0x30, derTlv(0x06, new Uint8Array([0x2b, 0x65, 0x70])));
+  const validity = derTlv(0x30, concatBytes([derTlv(0x17, enc.encode("240101000000Z")), derTlv(0x17, enc.encode(notAfterUtc))]));
+  const tbs = derTlv(0x30, concatBytes([serial, alg, cnRdn(issuer), validity, cnRdn(cn)]));
+  return derTlv(0x30, concatBytes([tbs, alg, derTlv(0x03, new Uint8Array(33))]));
+}
+
+function buildSamplePemText(): string {
+  const validDer = bytesToBase64(buildMinimalDerCert("api.export2.dev", "Export2 Root CA", "280101000000Z"));
+  const expDer = bytesToBase64(buildMinimalDerCert("legacy.export2.dev", "Export2 Root CA", "250101000000Z"));
+  const keyStub = bytesToBase64(new Uint8Array([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70]));
+  return (
+    `-----BEGIN CERTIFICATE-----\n${validDer}\n-----END CERTIFICATE-----\n` +
+    `-----BEGIN CERTIFICATE-----\n${expDer}\n-----END CERTIFICATE-----\n` +
+    `-----BEGIN PRIVATE KEY-----\n${keyStub}\n-----END PRIVATE KEY-----\n`
+  );
+}
+
+function buildSampleJwtText(): string {
+  const b64url = (obj: object) =>
+    utf8ToBase64(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const t1 = `${b64url({ alg: "RS256", typ: "JWT" })}.${b64url({ iss: "auth.export2.dev", sub: "alice@example.com", exp: 1893456000 })}.sigValidDemo`;
+  const t2 = `${b64url({ alg: "none", typ: "JWT" })}.${b64url({ iss: "legacy.export2.dev", sub: "bob@example.com", exp: 1700000000 })}.`;
+  return `${t1}\n${t2}\n`;
+}
+
+function buildEthIpv4Frame(srcIp: [number, number, number, number], dstIp: [number, number, number, number], proto: number, sport: number, dport: number, payloadLen: number): Uint8Array {
+  const frame = new Uint8Array(54 + payloadLen);
+  frame[12] = 0x08;
+  frame[13] = 0x00;
+  frame[14] = 0x45;
+  frame[22] = 64;
+  frame[23] = proto;
+  frame.set(srcIp, 26);
+  frame.set(dstIp, 30);
+  frame[34] = (sport >> 8) & 0xff;
+  frame[35] = sport & 0xff;
+  frame[36] = (dport >> 8) & 0xff;
+  frame[37] = dport & 0xff;
+  frame[46] = 0x50;
+  return frame;
+}
+
+function buildSamplePcapBytes(): Uint8Array {
+  const hdr = new Uint8Array(24);
+  const dv = new DataView(hdr.buffer);
+  hdr.set([0xd4, 0xc3, 0xb2, 0xa1], 0);
+  dv.setUint16(4, 2, true);
+  dv.setUint16(6, 4, true);
+  dv.setUint32(16, 65535, true);
+  dv.setUint32(20, 1, true);
+  const frames = [
+    buildEthIpv4Frame([203, 0, 113, 42], [10, 0, 1, 5], 6, 51200, 443, 64),
+    buildEthIpv4Frame([198, 51, 100, 17], [10, 0, 1, 8], 6, 52300, 80, 48),
+    buildEthIpv4Frame([10, 0, 1, 5], [1, 1, 1, 1], 17, 53100, 53, 24),
+  ];
+  const parts: Uint8Array[] = [hdr];
+  frames.forEach((f, idx) => {
+    const rec = new Uint8Array(16);
+    const rdv = new DataView(rec.buffer);
+    rdv.setUint32(0, 1766829600 + idx, true);
+    rdv.setUint32(4, idx * 1000, true);
+    rdv.setUint32(8, f.length, true);
+    rdv.setUint32(12, f.length, true);
+    parts.push(rec, f);
+  });
+  return concatBytes(parts);
+}
+
+function buildSamplePcapngBytes(): Uint8Array {
+  const shb = new Uint8Array(28);
+  const sdv = new DataView(shb.buffer);
+  sdv.setUint32(0, 0x0a0d0d0a, true);
+  sdv.setUint32(4, 28, true);
+  sdv.setUint32(8, 0x1a2b3c4d, true);
+  sdv.setUint16(12, 1, true);
+  sdv.setUint32(16, 0xffffffff, true);
+  sdv.setUint32(20, 0xffffffff, true);
+  sdv.setUint32(24, 28, true);
+  const idb = new Uint8Array(20);
+  const idv = new DataView(idb.buffer);
+  idv.setUint32(0, 1, true);
+  idv.setUint32(4, 20, true);
+  idv.setUint16(8, 1, true);
+  idv.setUint32(12, 65535, true);
+  idv.setUint32(16, 20, true);
+  const f1 = buildEthIpv4Frame([203, 0, 113, 88], [10, 0, 2, 10], 6, 54000, 443, 60);
+  const pad = (4 - (f1.length % 4)) % 4;
+  const blen = 32 + f1.length + pad;
+  const epb = new Uint8Array(blen);
+  const edv = new DataView(epb.buffer);
+  edv.setUint32(0, 6, true);
+  edv.setUint32(4, blen, true);
+  edv.setUint32(20, f1.length, true);
+  edv.setUint32(24, f1.length, true);
+  epb.set(f1, 28);
+  edv.setUint32(blen - 4, blen, true);
+  return concatBytes([shb, idb, epb]);
 }

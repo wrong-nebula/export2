@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 199);
+    assert_eq!(Format::all().len(), 217);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -4444,4 +4444,262 @@ ts=2026-12-27T10:00:02Z level=info service=pay msg=\"health check ok\"\n";
     .expect("cluster patterns");
     assert_eq!(clustered.after.log.as_ref().expect("clustered").entry_count, 1);
     assert!(String::from_utf8_lossy(&clustered.bytes).contains("[2x] order <NUM> failed for <EMAIL>"));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 19 Security/PKI/SBOM and Networking/Packet Captures test"
+)]
+fn wave19_security_pki_sbom_and_networking_packets() {
+    use export2_core::{
+        AssetPolicy, check_bytes, compile_natural_language_recipe, diff_bytes, explode_bytes,
+        merge_network, merge_security,
+    };
+    use std::path::Path;
+
+    // 1. Security & PKI: PEM bundle (valid cert + private key) -> inspect, strip private key, DER, SVG, PNG, JSON
+    let pem_bundle = b"-----BEGIN CERTIFICATE-----\n\
+MIIBXzCCAQegAwIBAgIBATANBgkqhkiG9w0BAQsFADAXMRUwEwYDVQQDDAxleHBv\n\
+cnQyLmRldjEwHhcNMjYwMTAxMDAwMDAwWhcNMjgwMTAxMDAwMDAwWjAXMRUwEwYD\n\
+VQQDDAxleHBvcnQyLmRldjEwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARAAAAA\n\
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n\
+AAAAAAAAAAAAAAAAAA==\n\
+-----END CERTIFICATE-----\n\
+-----BEGIN PRIVATE KEY-----\n\
+MC4CAQAwBQYDK2VwBCIEIHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\n\
+-----END PRIVATE KEY-----\n";
+    let pem_info = inspect_bytes(pem_bundle, Some(Path::new("bundle.pem"))).expect("inspect pem");
+    assert_eq!(pem_info.format, Format::Pem);
+    let sec = pem_info.security.as_ref().expect("security info");
+    assert_eq!(sec.item_count, 2);
+    assert!(sec.private_key_count >= 1);
+
+    let stripped = process_bytes(
+        pem_bundle,
+        Some(Path::new("bundle.pem")),
+        &[Operation::SecStripPrivateKeys, Operation::SecNormalize],
+        Some(Format::Pem),
+        None,
+    )
+    .expect("strip private keys");
+    let stripped_txt = String::from_utf8_lossy(&stripped.bytes);
+    assert!(!stripped_txt.contains("PRIVATE KEY"));
+    assert!(stripped_txt.contains("BEGIN CERTIFICATE"));
+    assert_eq!(stripped.after.security.as_ref().expect("after sec").private_key_count, 0);
+
+    let der_out = process_bytes(
+        &stripped.bytes,
+        Some(Path::new("public.pem")),
+        &[],
+        Some(Format::Der),
+        None,
+    )
+    .expect("pem -> der");
+    assert!(der_out.bytes.len() > 8);
+    let der_info = inspect_bytes(&der_out.bytes, Some(Path::new("cert.der"))).expect("inspect der");
+    assert_eq!(der_info.format, Format::Der);
+    assert_eq!(der_info.security.as_ref().expect("der sec").item_count, 1);
+
+    // 2. JWT with weak alg + expired claim + email -> inspect, redact claims, check policy
+    let jwt = b"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyXzEyMyIsImVtYWlsIjoiYWxpY2VAZXhhbXBsZS5jb20iLCJleHAiOjE1MDAwMDAwMDB9.sig";
+    let jwt_info = inspect_bytes(jwt, Some(Path::new("token.jwt"))).expect("inspect jwt");
+    assert_eq!(jwt_info.format, Format::Jwt);
+    let jwt_sec = jwt_info.security.as_ref().expect("jwt sec");
+    assert_ne!(jwt_sec.weak_findings.len(), 0);
+    assert!(jwt_sec.expired_count >= 1);
+
+    let redacted_jwt = process_bytes(
+        jwt,
+        Some(Path::new("token.jwt")),
+        &[Operation::SecRedactClaims],
+        Some(Format::JsonData),
+        None,
+    )
+    .expect("redact jwt -> json");
+    let redacted_json = String::from_utf8_lossy(&redacted_jwt.bytes);
+    assert!(!redacted_json.contains("alice@example.com"));
+
+    // 3. JWK -> JWKS, SSH key, PGP, CSR, SBOM -> SVG + PNG + merge + explode + diff + policy
+    let jwk = br#"{"kty":"OKP","crv":"Ed25519","kid":"k1","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A"}"#;
+    let jwks_pub = process_bytes(
+        jwk,
+        Some(Path::new("key.jwk")),
+        &[Operation::SecStripPrivateKeys],
+        Some(Format::Jwks),
+        None,
+    )
+    .expect("jwk -> jwks");
+    assert!(!String::from_utf8_lossy(&jwks_pub.bytes).contains("\"d\""));
+
+    let sbom = br#"{
+      "bomFormat": "CycloneDX",
+      "specVersion": "1.5",
+      "components": [
+        {"type":"library","name":"serde","version":"1.0.219","purl":"pkg:cargo/serde@1.0.219"},
+        {"type":"library","name":"ring","version":"0.17.8","purl":"pkg:cargo/ring@0.17.8"}
+      ]
+    }"#;
+    let sbom_svg = process_bytes(sbom, Some(Path::new("app.sbom")), &[], Some(Format::Svg), None)
+        .expect("sbom -> svg");
+    let sbom_svg_txt = String::from_utf8_lossy(&sbom_svg.bytes);
+    assert!(sbom_svg_txt.contains("id=\"sec-diagram\""));
+    assert!(sbom_svg_txt.contains("id=\"sec-audit-bar\""));
+    let sbom_png = process_bytes(sbom, Some(Path::new("app.sbom")), &[], Some(Format::Png), None)
+        .expect("sbom -> png");
+    assert_eq!(&sbom_png.bytes[0..8], b"\x89PNG\r\n\x1a\n");
+
+    let ssh_pub = b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ops@export2.dev\n";
+    let merged_sec = merge_security(
+        &[("app.sbom", sbom.as_slice()), ("ops.pub", ssh_pub.as_slice())],
+        Format::JsonData,
+    )
+    .expect("merge security");
+    let merged_sec_txt = String::from_utf8_lossy(&merged_sec);
+    assert!(merged_sec_txt.contains("serde"));
+    assert!(merged_sec_txt.contains("ssh-ed25519") || merged_sec_txt.contains("ops@export2.dev"));
+
+    let exploded_sec = explode_bytes(pem_bundle, Some(Path::new("bundle.pem"))).expect("explode pem");
+    assert!(exploded_sec.receipt.files.len() >= 2);
+
+    let sec_diff = diff_bytes(
+        pem_bundle,
+        Some(Path::new("before.pem")),
+        &stripped.bytes,
+        Some(Path::new("after.pem")),
+    )
+    .expect("diff pem");
+    assert!(sec_diff.diff.security_diff.is_some());
+
+    let sec_policy = AssetPolicy {
+        forbid_private_keys: true,
+        forbid_expired_certs: true,
+        forbid_weak_alg: true,
+        ..AssetPolicy::default()
+    };
+    let audit_pem = check_bytes("bundle.pem", pem_bundle, &sec_policy, false)
+        .expect("audit pem");
+    assert!(audit_pem.violations.iter().any(|v| v.code == "sec-private-key"));
+    let checked_pem = check_bytes("bundle.pem", pem_bundle, &sec_policy, true)
+        .expect("check pem --fix");
+    let fixed_pem = checked_pem.fixed_bytes.expect("auto-fixed pem");
+    assert!(!String::from_utf8_lossy(&fixed_pem).contains("PRIVATE KEY"));
+
+    // 4. Networking & Packet Captures: build valid binary PCAP -> PCAPNG, anonymize IP, strip payload, NetFlow, Zeek, SVG, PNG
+    let mut pcap = Vec::new();
+    // Libpcap LE global header (24 bytes)
+    pcap.extend_from_slice(&0xa1b2_c3d4u32.to_le_bytes());
+    pcap.extend_from_slice(&2u16.to_le_bytes());
+    pcap.extend_from_slice(&4u16.to_le_bytes());
+    pcap.extend_from_slice(&0i32.to_le_bytes());
+    pcap.extend_from_slice(&0u32.to_le_bytes());
+    pcap.extend_from_slice(&65535u32.to_le_bytes());
+    pcap.extend_from_slice(&1u32.to_le_bytes()); // LINKTYPE_ETHERNET
+    // Build a 66-byte Ethernet + IPv4 + TCP frame (192.168.10.42:51512 -> 10.0.0.8:80 + 12B payload)
+    let mut frame = vec![0u8; 66];
+    frame[12] = 0x08;
+    frame[13] = 0x00; // IPv4
+    frame[14] = 0x45; // v4, IHL=5 (20 bytes)
+    let ip_len: u16 = 52;
+    frame[16..18].copy_from_slice(&ip_len.to_be_bytes());
+    frame[22] = 64; // TTL
+    frame[23] = 6; // TCP
+    frame[26..30].copy_from_slice(&[192, 168, 10, 42]);
+    frame[30..34].copy_from_slice(&[10, 0, 0, 8]);
+    frame[34..36].copy_from_slice(&51512u16.to_be_bytes());
+    frame[36..38].copy_from_slice(&80u16.to_be_bytes());
+    frame[46] = 0x50; // TCP header 20 bytes
+    frame[54..66].copy_from_slice(b"SECRET_DATA!");
+    // Packet record header (16 bytes)
+    pcap.extend_from_slice(&1_735_296_000u32.to_le_bytes());
+    pcap.extend_from_slice(&123_456u32.to_le_bytes());
+    pcap.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+    pcap.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+    pcap.extend_from_slice(&frame);
+
+    let pcap_info = inspect_bytes(&pcap, Some(Path::new("edge.pcap"))).expect("inspect pcap");
+    assert_eq!(pcap_info.format, Format::Pcap);
+    let net_info = pcap_info.network.as_ref().expect("network info");
+    assert_eq!(net_info.record_count, 1);
+    assert_ne!(net_info.insecure_findings.len(), 0);
+
+    let safe_pcapng = process_bytes(
+        &pcap,
+        Some(Path::new("edge.pcap")),
+        &[
+            Operation::NetAnonymizeIp { ipv4_prefix_bits: 24 },
+            Operation::NetStripPayload,
+        ],
+        Some(Format::Pcapng),
+        None,
+    )
+    .expect("pcap -> sanitized pcapng");
+    assert_eq!(Format::sniff_bytes(&safe_pcapng.bytes), Some(Format::Pcapng));
+    assert!(!safe_pcapng.bytes.windows(12).any(|w| w == b"SECRET_DATA!"));
+    let ng_info = inspect_bytes(&safe_pcapng.bytes, Some(Path::new("safe.pcapng"))).expect("inspect pcapng");
+    assert_eq!(ng_info.network.as_ref().expect("ng net").record_count, 1);
+
+    // 5. DNS Zone, Hosts, NetFlow, Zeek, iptables, HAProxy, Nginx + SVG/PNG + merge + explode + diff + policy
+    let zone = b"$ORIGIN example.com.\n$TTL 300\n@ IN A 203.0.113.10\nwww IN CNAME @\n@ IN MX 10 mail.example.com.\n";
+    let zone_svg = process_bytes(zone, Some(Path::new("example.zone")), &[], Some(Format::Svg), None)
+        .expect("zone -> svg");
+    let zone_svg_txt = String::from_utf8_lossy(&zone_svg.bytes);
+    assert!(zone_svg_txt.contains("id=\"net-diagram\""));
+    assert!(zone_svg_txt.contains("id=\"net-audit-bar\""));
+    let zone_png = process_bytes(zone, Some(Path::new("example.zone")), &[], Some(Format::Png), None)
+        .expect("zone -> png");
+    assert_eq!(&zone_png.bytes[0..8], b"\x89PNG\r\n\x1a\n");
+
+    let hosts = b"127.0.0.1 localhost\n10.20.30.40 api.internal\n";
+    let merged_net = merge_network(
+        &[("example.zone", zone.as_slice()), ("dev.hosts", hosts.as_slice())],
+        Format::Netflow,
+    )
+    .expect("merge network");
+    let merged_net_txt = String::from_utf8_lossy(&merged_net);
+    assert!(merged_net_txt.contains("example.com") || merged_net_txt.contains("api.internal"));
+
+    let exploded_net = explode_bytes(zone, Some(Path::new("example.zone"))).expect("explode zone");
+    assert_ne!(exploded_net.receipt.files.len(), 0);
+
+    let net_diff = diff_bytes(
+        &pcap,
+        Some(Path::new("before.pcap")),
+        &safe_pcapng.bytes,
+        Some(Path::new("after.pcapng")),
+    )
+    .expect("diff pcap vs pcapng");
+    assert!(net_diff.diff.network_diff.is_some());
+
+    let net_policy = AssetPolicy {
+        forbid_insecure_ports: true,
+        forbid_net_ips: true,
+        max_net_records: Some(10),
+        ..AssetPolicy::default()
+    };
+    let audit_pcap = check_bytes("edge.pcap", &pcap, &net_policy, false)
+        .expect("audit pcap");
+    assert!(audit_pcap.violations.iter().any(|v| v.code == "net-insecure-ports"));
+    assert!(audit_pcap.violations.iter().any(|v| v.code == "net-unmasked-ips"));
+    let checked_pcap = check_bytes("edge.pcap", &pcap, &net_policy, true)
+        .expect("check pcap --fix");
+    assert!(checked_pcap.fixed_bytes.is_some());
+
+    // 6. NL compiler emits Wave 19 sec-* and net-* ops
+    let compiled_sec = compile_natural_language_recipe(
+        "strip private keys filter expired redact claims normalize pem export to jwks",
+    );
+    assert_eq!(compiled_sec.recipe.rules[0].export.format, Some(Format::Jwks));
+    assert!(compiled_sec.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SecStripPrivateKeys)));
+    assert!(compiled_sec.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SecFilterExpired { .. })));
+    assert!(compiled_sec.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SecRedactClaims)));
+    assert!(compiled_sec.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::SecNormalize)));
+
+    let compiled_net = compile_natural_language_recipe(
+        "anonymize pcap strip payload dedupe flows export to pcapng",
+    );
+    assert_eq!(compiled_net.recipe.rules[0].export.format, Some(Format::Pcapng));
+    assert!(compiled_net.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::NetAnonymizeIp { .. })));
+    assert!(compiled_net.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::NetStripPayload)));
+    assert!(compiled_net.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::NetDedupe)));
 }

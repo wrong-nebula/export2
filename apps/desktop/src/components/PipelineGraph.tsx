@@ -348,6 +348,34 @@ function summarizeOp(op: Operation): string {
       return op.trace_id ? `trace ${op.trace_id.slice(0, 10)}` : "correlate trace tree";
     case "log-cluster-patterns":
       return `cluster patterns (>=${op.min_count})`;
+    case "sec-strip-private-keys":
+      return "strip private keys";
+    case "sec-filter-expired":
+      return "filter expired certs/JWT";
+    case "sec-redact-claims":
+      return "redact sensitive claims";
+    case "sec-dedupe":
+      return "dedupe by fingerprint";
+    case "sec-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "sec-normalize":
+      return "normalize PEM/JWK/SBOM";
+    case "net-filter":
+      return op.protocol
+        ? `proto ${op.protocol.toUpperCase()}`
+        : op.port != null
+          ? `port ${op.port}`
+          : op.ip_or_host || op.action || "filter network";
+    case "net-anonymize-ip":
+      return `mask IPv4 /${op.ipv4_prefix_bits}`;
+    case "net-dedupe":
+      return "dedupe / aggregate flows";
+    case "net-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "net-strip-payload":
+      return "strip L7 payload / secrets";
+    case "net-limit":
+      return `limit ${op.limit} records`;
     case "optimize":
       return "compact output";
   }

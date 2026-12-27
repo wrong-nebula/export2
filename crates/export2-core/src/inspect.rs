@@ -64,6 +64,12 @@ pub struct AssetInspection {
     /// Logs, telemetry, distributed traces, flamegraphs, and metrics inspection metadata (`Syslog`, `CEF`, `LEEF`, `CLF`, `Logfmt`, `OTLP`, `ChromeTrace`, `Folded`, `Prom`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<LogInfo>,
+    /// Structural, cryptographic, expiry, and leak audit summary for PKI, keys, tokens, and SBOM files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<SecurityInfo>,
+    /// Structural, protocol, volume, and security audit summary for packet captures, flows, DNS, and proxy configs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NetworkInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -95,6 +101,8 @@ impl AssetInspection {
             archive: None,
             web: None,
             log: None,
+            security: None,
+            network: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -816,4 +824,96 @@ pub struct LogInfo {
     /// Up to 24 leading entries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_entries: Vec<LogEntryPreview>,
+}
+
+/// Preview record for a certificate, cryptographic key, JWT, PGP block, or SBOM component.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecurityItemPreview {
+    /// Subject DN, key ID (`kid`), SSH comment, JWT subject/issuer, or SBOM package name.
+    pub name: String,
+    /// Item classification (`"certificate"`, `"csr"`, `"public-key"`, `"private-key"`, `"jwt"`, `"pgp"`, `"component"`).
+    pub item_kind: String,
+    /// Key or signature algorithm (`RSA-2048`, `Ed25519`, `ECDSA-P256`, `RS256`, `none`, or SBOM license).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<String>,
+    /// SHA-256 fingerprint or PURL identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Expiration timestamp (`notAfter` / `exp`) in ISO-8601 when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// Whether this item is expired relative to the audit reference clock.
+    pub expired: bool,
+    /// Whether this item exposes secret/private key material.
+    pub is_private: bool,
+}
+
+/// Structural, cryptographic, expiry, and leak audit summary for PKI, keys, tokens, and SBOM files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecurityInfo {
+    /// Subdomain kind (`"pki"`, `"keys"`, `"token"`, `"pgp"`, `"sbom"`).
+    pub sec_kind: String,
+    /// Total certificates, keys, tokens, PGP blocks, or SBOM components.
+    pub item_count: usize,
+    /// Number of exposed private/secret key blocks or private JWK fields detected.
+    pub private_key_count: usize,
+    /// Number of expired certificates or JWTs detected.
+    pub expired_count: usize,
+    /// Weak cryptographic algorithm or security findings (e.g. `alg=none`, `MD5`, `SHA1`, `RSA<2048`).
+    #[serde(default)]
+    pub weak_findings: Vec<String>,
+    /// Unique algorithms or SPDX licenses discovered (up to 16).
+    #[serde(default)]
+    pub algorithms: Vec<String>,
+    /// Up to 24 leading item summaries for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_items: Vec<SecurityItemPreview>,
+}
+
+/// Preview record for a packet, flow, DNS record, host entry, firewall rule, or proxy route.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkRecordPreview {
+    /// Timestamp string when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
+    /// Protocol or record type (`TCP`, `UDP`, `ICMP`, `A`, `AAAA`, `MX`, `TXT`, `ACCEPT`, `DROP`, `HTTP`).
+    pub protocol: String,
+    /// Source IP, hostname, DNS owner, or frontend/server name.
+    pub src: String,
+    /// Destination IP, target host/IP, or backend upstream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dst: Option<String>,
+    /// Destination or bound port when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// Packet/flow byte length or DNS TTL when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    /// Human-readable rule, route, or packet summary.
+    pub summary: String,
+}
+
+/// Structural, protocol, volume, and security audit summary for packet captures, flows, DNS, and proxy configs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkInfo {
+    /// Subdomain kind (`"capture"`, `"flow"`, `"dns"`, `"firewall"`, `"proxy"`).
+    pub net_kind: String,
+    /// Total packets, flows, DNS records, host entries, firewall rules, or proxy routes.
+    pub record_count: usize,
+    /// Total bytes observed across packets or flows.
+    pub total_bytes: u64,
+    /// Unique endpoints, hosts, or domains discovered (up to 16).
+    #[serde(default)]
+    pub endpoints: Vec<String>,
+    /// Protocol / record-type frequency histogram (`(proto, count)` pairs).
+    #[serde(default)]
+    pub protocols: Vec<(String, usize)>,
+    /// Count of detected unmasked `IPv4` addresses across records.
+    pub ip_findings: usize,
+    /// Insecure cleartext ports or permissive rules detected (e.g. port 21/23/80 or `0.0.0.0`).
+    #[serde(default)]
+    pub insecure_findings: Vec<String>,
+    /// Up to 24 leading record summaries for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_records: Vec<NetworkRecordPreview>,
 }

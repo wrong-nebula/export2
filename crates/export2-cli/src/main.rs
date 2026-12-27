@@ -15,7 +15,8 @@ use export2_core::{
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
     inspect_file, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf,
-    merge_geo, merge_localizations, merge_logs, merge_music, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
+    merge_geo, merge_localizations, merge_logs, merge_music, merge_network, merge_security,
+    merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -178,6 +179,21 @@ enum Command {
         /// Maximum allowed P95 latency in milliseconds in log/trace files.
         #[arg(long)]
         max_log_p95_ms: Option<f64>,
+        /// Flag exposed private key blocks or private JWK components (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_private_keys: bool,
+        /// Flag expired X.509 certificates or JWTs (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_expired_certs: bool,
+        /// Flag weak cryptographic algorithms (`alg=none`, `MD5`, `SHA1`, `<2048`-bit RSA).
+        #[arg(long)]
+        forbid_weak_alg: bool,
+        /// Flag insecure cleartext ports (`21`, `23`, `80`) in captures, firewalls, or proxy configs.
+        #[arg(long)]
+        forbid_insecure_ports: bool,
+        /// Flag unmasked IPv4 addresses in network files (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_net_ips: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -561,6 +577,121 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Crypto, PKI, certificates, keys, tokens & SBOM pipeline (`pem`, `der`, `csr`, `jwk`, `jwks`, `jwt`, `sshkey`, `pgp`, `sbom`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Sec(Box<SecArgs>),
+
+    /// Merge multiple certificates, JWKs, SSH keys, or SBOMs into one unified security bundle.
+    SecMerge {
+        /// Ordered input security artifact paths to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.pem`, `.jwks`, `.sshkey`, `.sbom`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+
+    /// Networking, packet captures, flows, DNS & proxy pipeline (`pcap`, `pcapng`, `zone`, `hosts`, `netflow`, `zeek`, `iptables`, `haproxy`, `nginx`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Net(Box<NetArgs>),
+
+    /// Merge multiple packet captures, flow logs, DNS zones, hosts tables, or proxy configs.
+    NetMerge {
+        /// Ordered input network files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.pcap`, `.pcapng`, `.zone`, `.hosts`, `.netflow`, `.zeek`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to security/PKI pipeline switches")]
+struct SecArgs {
+    /// Input PEM, DER, CSR, JWK, JWKS, JWT, SSH key, PGP, or SBOM file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Strip private key blocks and private JWK parameters (`d`, `p`, `q`, `k`).
+    #[arg(long)]
+    strip_private_keys: bool,
+    /// Filter out expired certificates and JWTs.
+    #[arg(long)]
+    filter_expired: bool,
+    /// Redact sensitive JWT claims (`sub`, `email`, `secret`, `token`) and personal subjects.
+    #[arg(long)]
+    redact_claims: bool,
+    /// Deduplicate items by SHA-256 fingerprint.
+    #[arg(long)]
+    dedupe: bool,
+    /// Sort items by `name`, `expiry`, `kind`, or `fingerprint`.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending (used with `--sort`).
+    #[arg(long)]
+    desc: bool,
+    /// Canonicalize PEM labels/wrapping, deduplicate, and sort.
+    #[arg(long)]
+    normalize: bool,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to network/packet pipeline switches")]
+struct NetArgs {
+    /// Input PCAP, PCAPNG, DNS Zone, Hosts, `NetFlow`, Zeek, iptables, `HAProxy`, or Nginx file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Filter by protocol or DNS record type (`tcp`, `udp`, `a`, `mx`, `https`).
+    #[arg(long)]
+    protocol: Option<String>,
+    /// Filter by source or destination port.
+    #[arg(long)]
+    port: Option<u16>,
+    /// Filter by IP address or hostname substring.
+    #[arg(long)]
+    ip_or_host: Option<String>,
+    /// Filter by firewall action or directive (`ACCEPT`, `DROP`, `BIND`).
+    #[arg(long)]
+    action: Option<String>,
+    /// Subnet-preserving IPv4 anonymization prefix bits (`8`, `16`, or `24`).
+    #[arg(long)]
+    anonymize_ip: Option<u8>,
+    /// Deduplicate records or aggregate identical 5-tuple flows.
+    #[arg(long)]
+    dedupe: bool,
+    /// Sort records by `timestamp`, `bytes`, `port`, or `name`.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending (used with `--sort`).
+    #[arg(long)]
+    desc: bool,
+    /// Strip L7 packet payloads (truncate PCAP frames to headers) and scrub inline proxy secrets.
+    #[arg(long)]
+    strip_payload: bool,
+    /// Cap retained record count.
+    #[arg(long)]
+    limit: Option<usize>,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1651,6 +1782,11 @@ fn main() -> Result<()> {
             forbid_log_pii,
             max_log_errors,
             max_log_p95_ms,
+            forbid_private_keys,
+            forbid_expired_certs,
+            forbid_weak_alg,
+            forbid_insecure_ports,
+            forbid_net_ips,
             fix,
             json,
         } => cmd_check(
@@ -1694,6 +1830,12 @@ fn main() -> Result<()> {
                 max_log_errors,
                 max_log_p95_ms,
                 max_log_entries: None,
+                forbid_private_keys,
+                forbid_expired_certs,
+                forbid_weak_alg,
+                forbid_insecure_ports,
+                forbid_net_ips,
+                max_net_records: None,
             },
             fix,
             json,
@@ -1925,6 +2067,18 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_log_merge(&inputs, &output, format),
+        Command::Sec(args) => cmd_sec(&args),
+        Command::SecMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_sec_merge(&inputs, &output, format),
+        Command::Net(args) => cmd_net(&args),
+        Command::NetMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_net_merge(&inputs, &output, format),
     }
 }
 
@@ -2809,6 +2963,211 @@ fn cmd_log(args: &LogArgs) -> Result<()> {
     } else {
         println!(
             "Export² log: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_sec_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("bundle.pem")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::Pem);
+    let merged = merge_security(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² sec-merge: {} files -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_sec(args: &SecArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.strip_private_keys {
+        ops.push(Operation::SecStripPrivateKeys);
+    }
+    if args.filter_expired {
+        ops.push(Operation::SecFilterExpired {
+            now_epoch_secs: None,
+        });
+    }
+    if args.redact_claims {
+        ops.push(Operation::SecRedactClaims);
+    }
+    if args.dedupe {
+        ops.push(Operation::SecDedupe);
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::SecSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    if args.normalize {
+        ops.push(Operation::SecNormalize);
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "security_after": res.after.security,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² sec: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_net_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("capture.pcap")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::Pcap);
+    let merged = merge_network(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² net-merge: {} files -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_net(args: &NetArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.protocol.is_some()
+        || args.port.is_some()
+        || args.ip_or_host.is_some()
+        || args.action.is_some()
+    {
+        ops.push(Operation::NetFilter {
+            protocol: args.protocol.clone(),
+            port: args.port,
+            ip_or_host: args.ip_or_host.clone(),
+            action: args.action.clone(),
+        });
+    }
+    if let Some(bits) = args.anonymize_ip {
+        ops.push(Operation::NetAnonymizeIp {
+            ipv4_prefix_bits: bits,
+        });
+    }
+    if args.dedupe {
+        ops.push(Operation::NetDedupe);
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::NetSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    if args.strip_payload {
+        ops.push(Operation::NetStripPayload);
+    }
+    if let Some(limit) = args.limit {
+        ops.push(Operation::NetLimit { limit });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "network_after": res.after.network,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² net: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),
@@ -4380,6 +4739,30 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
                 .collect();
             println!("  patterns: {}", top.join(" | "));
         }
+    }
+    if let Some(sec) = &info.security {
+        println!(
+            "  security ({}): {} item(s) | private keys: {} | expired: {} | weak: {}",
+            sec.sec_kind,
+            sec.item_count,
+            sec.private_key_count,
+            sec.expired_count,
+            sec.weak_findings.len()
+        );
+        if !sec.algorithms.is_empty() {
+            println!("  algorithms/licenses: {}", sec.algorithms.join(", "));
+        }
+    }
+    if let Some(net) = &info.network {
+        println!(
+            "  network ({}): {} record(s) | {} bytes | endpoints: {} | IPs: {} | insecure: {}",
+            net.net_kind,
+            net.record_count,
+            net.total_bytes,
+            net.endpoints.len(),
+            net.ip_findings,
+            net.insecure_findings.len()
+        );
     }
     Ok(())
 }

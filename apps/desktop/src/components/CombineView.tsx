@@ -18,7 +18,9 @@ import {
   combineMergeLocales,
   combineMergeLogs,
   combineMergeMusic,
+  combineMergeNetwork,
   combineMergePdf,
+  combineMergeSecurity,
   combineMergeWeb,
   combineMergeXlsx,
   combinePackAtlas,
@@ -36,7 +38,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -209,6 +211,8 @@ export function CombineView({
   const [archiveMergeFmt, setArchiveMergeFmt] = useState<"zip" | "tar" | "tar.gz" | "cpio" | "ar" | "deb" | "whl" | "jar" | "svg">("zip");
   const [webMergeFmt, setWebMergeFmt] = useState<"mbox" | "eml" | "har" | "warc" | "rss" | "atom" | "jsonfeed" | "opml" | "svg">("mbox");
   const [logMergeFmt, setLogMergeFmt] = useState<"logfmt" | "syslog" | "cef" | "leef" | "clf" | "otlp" | "ctrace" | "folded" | "prom" | "svg">("logfmt");
+  const [secMergeFmt, setSecMergeFmt] = useState<"pem" | "jwks" | "sshkey" | "sbom" | "svg">("pem");
+  const [netMergeFmt, setNetMergeFmt] = useState<"pcap" | "pcapng" | "zone" | "hosts" | "netflow" | "zeek" | "svg">("pcap");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -367,12 +371,34 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-log") {
+      if (effectiveMode === "merge-net") {
+        const res = await combineMergeNetwork({ items: activeItems, targetFormat: netMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.recordCount} records · ${res.totalBytes} bytes · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-sec") {
+        const res = await combineMergeSecurity({ items: activeItems, targetFormat: secMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.itemCount} items · ${res.privateKeyCount} priv · ${res.expiredCount} exp · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-log") {
         const res = await combineMergeLogs({ items: activeItems, targetFormat: logMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -568,6 +594,8 @@ export function CombineView({
     archiveMergeFmt,
     webMergeFmt,
     logMergeFmt,
+    secMergeFmt,
+    netMergeFmt,
     animFmt,
     fps,
   ]);
@@ -636,6 +664,8 @@ export function CombineView({
             { value: "merge-archive", label: "Merge Archives" },
             { value: "merge-web", label: "Merge Web/Mail" },
             { value: "merge-log", label: "Merge Logs" },
+            { value: "merge-sec", label: "Merge Security" },
+            { value: "merge-net", label: "Merge Network" },
           ]}
         />
       </div>
@@ -1273,6 +1303,62 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 log-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${logMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-sec" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>Output Format</span>
+                      <div className="mini-toggle" role="group" aria-label="Merge Security format">
+                        {(["pem", "jwks", "sshkey", "sbom", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={secMergeFmt === f ? "active" : ""}
+                            onClick={() => setSecMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Merges PEM cert chains, DER certs, JWKs, SSH keys, PGP blocks, or SBOMs into one deduplicated <code>.{secMergeFmt}</code> bundle.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 sec-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${secMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-net" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>Output Format</span>
+                      <div className="mini-toggle" role="group" aria-label="Merge Network format">
+                        {(["pcap", "pcapng", "zone", "hosts", "netflow", "zeek", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={netMergeFmt === f ? "active" : ""}
+                            onClick={() => setNetMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Merges PCAP/PCAPNG captures, NetFlow/Zeek logs, DNS zones, hosts tables, or firewall/proxy configs into one <code>.{netMergeFmt}</code> file.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 net-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${netMergeFmt}`}
                       </pre>
                     )}
                   </div>
