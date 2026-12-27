@@ -66,6 +66,7 @@ class WebHost {
     const ops: Operation[] = [
       { op: "web-redact-pii", redact_emails: true, redact_tokens: true, redact_ips: true },
       { op: "web-strip-headers", headers: [], strip_tracking: true },
+      { op: "web-canonicalize-urls", strip_fragments: true, force_https: true },
       { op: "web-dedupe", by_url_or_id: true },
     ];
     const res = callWasm<{
@@ -96,7 +97,10 @@ class WebHost {
     });
     const svg = Buffer.from(res.outputBase64, "base64").toString("utf8");
     return {
-      hasWaterfall: svg.includes('id="web-waterfall"') && svg.includes('id="web-privacy-bar"'),
+      hasWaterfall:
+        svg.includes('id="web-waterfall"') &&
+        svg.includes('id="web-privacy-bar"') &&
+        svg.includes('id="web-metrics-badge"'),
     };
   }
 

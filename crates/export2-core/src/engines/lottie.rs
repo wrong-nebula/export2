@@ -359,6 +359,8 @@ pub(crate) fn process(
             | Operation::WebSort { .. }
             | Operation::WebStripHtml
             | Operation::WebLimit { .. }
+            | Operation::WebCanonicalizeUrls { .. }
+            | Operation::WebExtractLinks { .. }
             | Operation::Exec { .. } => {}
         }
     }

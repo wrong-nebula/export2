@@ -118,6 +118,12 @@ pub struct AssetPolicy {
     /// Maximum allowed messages, feed items, or HTTP capture entries.
     #[serde(default)]
     pub max_web_items: Option<usize>,
+    /// Flag emails whose SPF/DKIM/DMARC authentication headers report `fail`.
+    #[serde(default)]
+    pub forbid_web_auth_fail: bool,
+    /// Maximum allowed P95 HTTP request latency in milliseconds (HAR/WARC captures).
+    #[serde(default)]
+    pub max_web_p95_ms: Option<f64>,
 }
 
 /// A single budget violation detected on an asset.
@@ -748,6 +754,27 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                 web.item_count
             ),
             fixable: true,
+        });
+    }
+    if policy.forbid_web_auth_fail
+        && let Some(web) = &info.web
+        && web.auth_status.as_deref() == Some("fail")
+    {
+        out.push(PolicyViolation {
+            code: "web-auth-fail".to_owned(),
+            message: "email SPF/DKIM/DMARC authentication headers report fail".to_owned(),
+            fixable: false,
+        });
+    }
+    if let Some(max_p95) = policy.max_web_p95_ms
+        && let Some(web) = &info.web
+        && let Some(p95) = web.p95_ms
+        && p95 > max_p95
+    {
+        out.push(PolicyViolation {
+            code: "web-p95-latency".to_owned(),
+            message: format!("HTTP capture P95 latency ({p95:.1} ms) exceeds budget ({max_p95:.1} ms)"),
+            fixable: false,
         });
     }
     out

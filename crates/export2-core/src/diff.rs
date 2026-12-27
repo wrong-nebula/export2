@@ -29,6 +29,34 @@ pub struct ArchiveDiff {
     pub root_hash_matches: bool,
 }
 
+/// Structural, privacy, and latency regression diff between two email, feed, or web capture assets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WebDiff {
+    /// Item count in `before`.
+    pub item_count_before: usize,
+    /// Item count in `after`.
+    pub item_count_after: usize,
+    /// Item keys (URL, Message-ID, or title) added in `after`.
+    pub added_items: Vec<String>,
+    /// Item keys removed from `before`.
+    pub removed_items: Vec<String>,
+    /// Change in detected PII findings (`after - before`).
+    pub pii_delta: i64,
+    /// Change in detected tracking findings (`after - before`).
+    pub tracking_delta: i64,
+    /// Change in HTTP `>= 400` error responses (`after - before`).
+    pub error_count_delta: i64,
+    /// P95 latency in milliseconds for `before` (when timing data is present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_ms_before: Option<f64>,
+    /// P95 latency in milliseconds for `after` (when timing data is present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_ms_after: Option<f64>,
+    /// P95 latency delta in milliseconds (`after - before`), positive = slower.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_delta_ms: Option<f64>,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -63,6 +91,9 @@ pub struct AssetDiff {
     /// Entry-level SHA-256 structural diff when comparing two archives or software packages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_diff: Option<ArchiveDiff>,
+    /// Structural, privacy, and latency diff when comparing two email, feed, or web capture assets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_diff: Option<WebDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -144,6 +175,12 @@ pub fn diff_bytes(
         None
     };
 
+    let web_diff = if before.format.is_web() && after.format.is_web() {
+        crate::engines::web::diff_web(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -166,6 +203,7 @@ pub fn diff_bytes(
             rmse,
             max_channel_delta,
             archive_diff,
+            web_diff,
         },
         heatmap_png,
     })

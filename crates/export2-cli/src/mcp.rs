@@ -492,6 +492,11 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("max_web_items")
             .and_then(Value::as_u64)
             .and_then(|n| usize::try_from(n).ok()),
+        forbid_web_auth_fail: args
+            .get("forbid_web_auth_fail")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_web_p95_ms: args.get("max_web_p95_ms").and_then(Value::as_f64),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -1879,6 +1884,36 @@ fn tool_web_convert(args: &Value) -> Result<Value, String> {
     {
         ops.push(Operation::WebLimit { limit });
     }
+    let canonicalize_urls = args
+        .get("canonicalize_urls")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let strip_fragments = args
+        .get("strip_fragments")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let force_https = args
+        .get("force_https")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if canonicalize_urls || strip_fragments || force_https {
+        ops.push(Operation::WebCanonicalizeUrls {
+            strip_fragments,
+            force_https,
+        });
+    }
+    if args
+        .get("extract_links")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::WebExtractLinks {
+            unique_only: args
+                .get("unique_links")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        });
+    }
 
     let res = process_file_with_options_and_progress(
         &input,
@@ -1945,7 +1980,7 @@ fn tool_web_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 190 formats and 145 operations in one JSON object")]
+#[expect(clippy::too_many_lines, reason = "lists all 190 formats and 147 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -2091,6 +2126,8 @@ fn tool_list_formats() -> Value {
             "web-sort",
             "web-strip-html",
             "web-limit",
+            "web-canonicalize-urls",
+            "web-extract-links",
             "optimize",
             "exec",
     ];
@@ -2712,7 +2749,12 @@ fn tool_definitions() -> Value {
                     "sort": { "type": "string", "description": "Sort key: date, title, duration, or size." },
                     "descending": { "type": "boolean", "description": "Sort descending when true." },
                     "strip_html": { "type": "boolean", "description": "Convert HTML bodies to clean plain text." },
-                    "limit": { "type": "integer", "description": "Maximum number of items to retain." }
+                    "limit": { "type": "integer", "description": "Maximum number of items to retain." },
+                    "canonicalize_urls": { "type": "boolean", "description": "Normalize URLs (lowercase scheme/host, strip default ports and trackers, sort query keys)." },
+                    "strip_fragments": { "type": "boolean", "description": "Strip #fragment suffixes when canonicalizing URLs." },
+                    "force_https": { "type": "boolean", "description": "Upgrade http:// links to https:// when canonicalizing URLs." },
+                    "extract_links": { "type": "boolean", "description": "Extract all HTTP/HTTPS links into a flat link inventory." },
+                    "unique_links": { "type": "boolean", "description": "Deduplicate extracted links (default true)." }
                 },
                 "required": ["input", "output"]
             }

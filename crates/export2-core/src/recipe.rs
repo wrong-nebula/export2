@@ -2188,6 +2188,21 @@ pub enum Operation {
         /// Maximum items to retain (`>= 1`).
         limit: usize,
     },
+    /// Canonicalize URLs across items, headers, and bodies (lowercase scheme/host, strip default ports & tracking params, sort query keys).
+    WebCanonicalizeUrls {
+        /// Strip `#fragment` suffixes when `true`.
+        #[serde(default)]
+        strip_fragments: bool,
+        /// Upgrade `http://` URLs to `https://` when `true`.
+        #[serde(default)]
+        force_https: bool,
+    },
+    /// Extract all discovered HTTP/HTTPS links across items, HTML bodies, and text into a flat link inventory.
+    WebExtractLinks {
+        /// Deduplicate extracted links by canonical URL when `true`.
+        #[serde(default = "default_true")]
+        unique_only: bool,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2674,6 +2689,8 @@ impl Operation {
             Self::WebSort { .. } => "web-sort",
             Self::WebStripHtml => "web-strip-html",
             Self::WebLimit { .. } => "web-limit",
+            Self::WebCanonicalizeUrls { .. } => "web-canonicalize-urls",
+            Self::WebExtractLinks { .. } => "web-extract-links",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

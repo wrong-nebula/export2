@@ -1812,6 +1812,15 @@ export function buildCliCommand(
         case "web-limit":
           parts.push(`--limit ${op.limit}`);
           break;
+        case "web-canonicalize-urls":
+          parts.push("--canonicalize-urls");
+          if (op.strip_fragments) parts.push("--strip-fragments");
+          if (op.force_https) parts.push("--force-https");
+          break;
+        case "web-extract-links":
+          parts.push("--extract-links");
+          if (!op.unique_only) parts.push("--keep-duplicate-links");
+          break;
       }
       continue;
     }
@@ -2684,6 +2693,11 @@ export function buildYamlRecipe(
         lines.push(`        descending: ${op.descending}`);
       } else if (op.op === "web-limit") {
         lines.push(`        limit: ${op.limit}`);
+      } else if (op.op === "web-canonicalize-urls") {
+        lines.push(`        strip_fragments: ${op.strip_fragments}`);
+        lines.push(`        force_https: ${op.force_https}`);
+      } else if (op.op === "web-extract-links") {
+        lines.push(`        unique_only: ${op.unique_only}`);
       }
     }
   }

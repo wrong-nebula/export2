@@ -529,6 +529,8 @@ fn apply_single_svg_op(
         | Operation::WebSort { .. }
         | Operation::WebStripHtml
         | Operation::WebLimit { .. }
+        | Operation::WebCanonicalizeUrls { .. }
+        | Operation::WebExtractLinks { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

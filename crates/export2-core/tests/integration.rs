@@ -4107,4 +4107,74 @@ fn wave17_email_feeds_web_captures_roundtrip_ops_audit_merge_and_explode() {
     assert_eq!(compiled.recipe.rules[0].export.format, Some(Format::Warc));
     assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::WebRedactPii { .. })));
     assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::WebStripHeaders { .. })));
+
+    // 8. Wave 17 polish: RFC 2047 encoded-word decoding, SPF/DKIM/DMARC auth audit, HAR P50/P95/P99,
+    //    web-canonicalize-urls, web-extract-links, and cross-format WebDiff
+    let rfc2047_eml = concat!(
+        "From: =?UTF-8?Q?Caf=C3=A9_Ops?= <ops@example.com>\r\n",
+        "Subject: =?UTF-8?B?UmVsZWFzZSDwn5qA?= =?UTF-8?Q?_Report?=\r\n",
+        "Authentication-Results: mx.example.com; spf=fail; dkim=fail; dmarc=fail\r\n",
+        "Date: Sun, 27 Dec 2026 09:00:00 +0000\r\n",
+        "Content-Type: text/html; charset=utf-8\r\n\r\n",
+        "<p>See <a href=\"HTTP://Docs.Example.COM:80/guide?z=2&utm_source=mail&a=1#top\">docs</a> and https://status.example.com:443/live</p>\r\n",
+    )
+    .as_bytes();
+    let rfc_info = inspect_bytes(rfc2047_eml, Some(Path::new("intl.eml"))).expect("inspect rfc2047 eml");
+    let rfc_web = rfc_info.web.as_ref().expect("rfc2047 web info");
+    assert_eq!(rfc_web.title.as_deref(), Some("Release 🚀 Report"));
+    assert_eq!(rfc_web.auth_status.as_deref(), Some("fail"));
+
+    // Policy catches auth fail
+    let auth_pol = AssetPolicy {
+        forbid_web_auth_fail: true,
+        ..Default::default()
+    };
+    let auth_chk = check_bytes("intl.eml", rfc2047_eml, &auth_pol, false).expect("check auth fail");
+    assert!(auth_chk.violations.iter().any(|v| v.code == "web-auth-fail"));
+
+    // Canonicalize URLs + extract unique links
+    let canon = process_bytes(
+        rfc2047_eml,
+        Some(Path::new("intl.eml")),
+        &[
+            Operation::WebCanonicalizeUrls {
+                strip_fragments: true,
+                force_https: true,
+            },
+            Operation::WebExtractLinks { unique_only: true },
+        ],
+        Some(Format::JsonData),
+        None,
+    )
+    .expect("canonicalize + extract links");
+    let canon_str = String::from_utf8_lossy(&canon.bytes);
+    assert!(canon_str.contains("https://docs.example.com/guide?a=1&z=2"));
+    assert!(canon_str.contains("https://status.example.com/live"));
+    assert!(!canon_str.contains("#top"));
+    assert!(!canon_str.contains("utm_source"));
+
+    // HAR P50/P95/P99 latency metrics + SVG metrics badge + policy budget + WebDiff
+    let har_info = inspect_bytes(har, Some(Path::new("trace.har"))).expect("inspect har percentiles");
+    let har_web = har_info.web.as_ref().expect("har web info");
+    assert!(har_web.p50_ms.is_some());
+    assert!(har_web.p95_ms.is_some());
+    assert!(har_web.p99_ms.is_some());
+    let har_svg = process_bytes(har, Some(Path::new("trace.har")), &[], Some(Format::Svg), None)
+        .expect("har -> svg metrics");
+    let har_svg_str = String::from_utf8_lossy(&har_svg.bytes);
+    assert!(har_svg_str.contains("id=\"web-metrics-badge\""));
+    assert!(har_svg_str.contains("P95 "));
+
+    let p95_pol = AssetPolicy {
+        max_web_p95_ms: Some(100.0),
+        ..Default::default()
+    };
+    let p95_chk = check_bytes("trace.har", har, &p95_pol, false).expect("check p95 budget");
+    assert!(p95_chk.violations.iter().any(|v| v.code == "web-p95-latency"));
+
+    let diff_res = export2_core::diff_bytes(eml, Some(Path::new("before.eml")), &cleaned.bytes, Some(Path::new("after.eml")))
+        .expect("diff before/after eml");
+    let wd = diff_res.diff.web_diff.as_ref().expect("web_diff present");
+    assert!(wd.pii_delta < 0);
+    assert!(wd.tracking_delta < 0);
 }

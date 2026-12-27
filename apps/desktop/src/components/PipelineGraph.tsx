@@ -320,6 +320,10 @@ function summarizeOp(op: Operation): string {
       return "HTML -> plain text";
     case "web-limit":
       return `limit ${op.limit} items`;
+    case "web-canonicalize-urls":
+      return op.force_https ? "canonicalize URLs (HTTPS)" : "canonicalize URLs";
+    case "web-extract-links":
+      return op.unique_only ? "extract unique links" : "extract all links";
     case "optimize":
       return "compact output";
   }

@@ -724,6 +724,18 @@ pub struct WebInfo {
     pub pii_findings: usize,
     /// Count of detected tracking headers or `utm_*`/`fbclid`/`gclid` URL parameters.
     pub tracking_findings: usize,
+    /// Email authentication audit status (`"pass"`, `"warn"`, `"fail"`) derived from `Authentication-Results`, `Received-SPF`, and `DKIM-Signature`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_status: Option<String>,
+    /// Median (P50) HTTP request latency in milliseconds when timing data is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p50_ms: Option<f64>,
+    /// 95th percentile (P95) HTTP request latency in milliseconds when timing data is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_ms: Option<f64>,
+    /// 99th percentile (P99) HTTP request latency in milliseconds when timing data is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p99_ms: Option<f64>,
     /// Up to 16 unique domains discovered across URLs and sender addresses.
     #[serde(default)]
     pub domains: Vec<String>,

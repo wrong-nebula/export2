@@ -884,6 +884,15 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("dedupe feed") || lower.contains("dedupe mail") || lower.contains("dedupe rss") {
         ops.push(Operation::WebDedupe { by_url_or_id: true });
     }
+    if lower.contains("canonicalize url") || lower.contains("normalize url") || lower.contains("force https") {
+        ops.push(Operation::WebCanonicalizeUrls {
+            strip_fragments: lower.contains("fragment") || lower.contains("hash"),
+            force_https: lower.contains("https"),
+        });
+    }
+    if lower.contains("extract link") || lower.contains("list link") {
+        ops.push(Operation::WebExtractLinks { unique_only: true });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),

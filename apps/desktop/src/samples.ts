@@ -1686,6 +1686,7 @@ export function getSampleAssets(): SampleAsset[] {
           "Subject: Q4 Staging Incident Postmortem\r\n" +
           "Date: Fri, 26 Dec 2026 14:20:00 +0000\r\n" +
           "Message-ID: <inc-4041@example.com>\r\n" +
+          "Authentication-Results: mx.example.com; spf=pass; dkim=pass; dmarc=pass\r\n" +
           "Received: from relay.internal (10.24.18.92) by mx.example.com\r\n" +
           "Authorization: Bearer sk_live_demo994411223344\r\n" +
           "MIME-Version: 1.0\r\n" +

@@ -504,6 +504,10 @@ export interface WebInfo {
   error_status_count: number;
   pii_findings: number;
   tracking_findings: number;
+  auth_status?: string | null;
+  p50_ms?: number | null;
+  p95_ms?: number | null;
+  p99_ms?: number | null;
   domains: string[];
   preview_items: WebItemPreview[];
 }
@@ -822,6 +826,8 @@ export type Operation =
   | { op: "web-sort"; by: string; descending: boolean }
   | { op: "web-strip-html" }
   | { op: "web-limit"; limit: number }
+  | { op: "web-canonicalize-urls"; strip_fragments: boolean; force_https: boolean }
+  | { op: "web-extract-links"; unique_only: boolean }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -914,6 +920,18 @@ export interface AssetDiff {
     modified_entries: string[];
     unchanged_count: number;
     root_hash_matches: boolean;
+  } | null;
+  web_diff?: {
+    item_count_before: number;
+    item_count_after: number;
+    added_items: string[];
+    removed_items: string[];
+    pii_delta: number;
+    tracking_delta: number;
+    error_count_delta: number;
+    p95_ms_before?: number | null;
+    p95_ms_after?: number | null;
+    p95_delta_ms?: number | null;
   } | null;
 }
 

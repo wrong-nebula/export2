@@ -315,3 +315,131 @@ propTest(
     expect(yaml).toContain("op: web-limit");
   }),
 );
+
+// 10. RFC 2047 Base64/QP encoded-word decoding and SPF/DKIM/DMARC auth auditing
+propTest(
+  "RFC 2047 encoded-word headers decode cleanly and SPF/DKIM/DMARC auth status triggers forbid_web_auth_fail",
+  { maxRuns: 10 },
+  property(gen.constantFrom("pass", "fail"), (authOutcome) => {
+    const rawEml =
+      "From: =?UTF-8?Q?Alert_Bot?= <alerts@example.com>\r\n" +
+      "Subject: =?UTF-8?B?V2F2ZSAxNyBQb2xpc2g=?= =?UTF-8?Q?_OK?=\r\n" +
+      `Authentication-Results: mx.example.com; spf=${authOutcome}; dkim=${authOutcome}\r\n` +
+      "Date: Sun, 27 Dec 2026 09:00:00 +0000\r\n" +
+      "Content-Type: text/plain; charset=utf-8\r\n\r\n" +
+      "Body payload\r\n";
+    const insp = callWasm<{ inspection: { web?: WebInfo | null } }>("export2_inspect", {
+      bytesBase64: utf8ToB64(rawEml),
+      fileName: "intl.eml",
+    });
+    expect(insp.inspection.web?.title).toBe("Wave 17 Polish OK");
+    expect(insp.inspection.web?.auth_status).toBe(authOutcome);
+
+    const chk = callWasm<{
+      results: { violations: { code: string }[] }[];
+    }>("export2_check", {
+      items: [{ name: "intl.eml", bytesBase64: utf8ToB64(rawEml) }],
+      policy: { forbid_web_auth_fail: true },
+      fix: false,
+    });
+    const hasAuthFail = chk.results[0].violations.some((v) => v.code === "web-auth-fail");
+    expect(hasAuthFail).toBe(authOutcome === "fail");
+  }),
+);
+
+// 11. web-canonicalize-urls and web-extract-links normalize URLs and emit deduplicated link inventories
+propTest(
+  "web-canonicalize-urls normalizes scheme/host/ports/query and web-extract-links emits flat link inventory",
+  { maxRuns: 10 },
+  property(gen.constantFrom(true, false), (forceHttps) => {
+    const rawEml =
+      "From: digest@example.com\r\n" +
+      "Subject: Weekly Links\r\n" +
+      "Content-Type: text/html; charset=utf-8\r\n\r\n" +
+      "<p><a href=\"HTTP://Example.COM:80/docs?b=2&utm_source=nl&a=1#sec\">Docs</a> " +
+      "<a href=\"HTTP://Example.COM:80/docs?a=1&b=2#other\">Dup</a></p>\r\n";
+    const res = callWasm<{ outputBase64: string; after: { web?: WebInfo | null } }>("export2_process", {
+      bytesBase64: utf8ToB64(rawEml),
+      fileName: "links.eml",
+      ops: [
+        { op: "web-canonicalize-urls", strip_fragments: true, force_https: forceHttps },
+        { op: "web-extract-links", unique_only: true },
+      ],
+      targetFormat: "jsondata",
+    });
+    const jsonText = b64ToUtf8(res.outputBase64);
+    const expectedScheme = forceHttps ? "https://" : "http://";
+    expect(jsonText).toContain(`${expectedScheme}example.com/docs?a=1&b=2`);
+    expect(jsonText).not.toContain("utm_source");
+    expect(jsonText).not.toContain("#sec");
+    const parsed = JSON.parse(jsonText) as { item_count: number };
+    expect(parsed.item_count).toBe(1);
+  }),
+);
+
+// 12. HAR P50/P95/P99 latency metrics, SVG metrics badge, cross-format web_diff, and new op CLI/YAML codegen
+propTest(
+  "HAR P50/P95/P99 metrics, web_diff structural/privacy deltas, and Wave 17 polish CLI/YAML work end-to-end",
+  { maxRuns: 10 },
+  property(gen.constantFrom<Format>("har", "svg", "markdown"), (targetFmt) => {
+    const har = getSampleAssets().find((s) => s.id === "sample-har")!;
+    const insp = callWasm<{ inspection: { web?: WebInfo | null } }>("export2_inspect", {
+      bytesBase64: har.bytesBase64,
+      fileName: har.name,
+    });
+    expect(insp.inspection.web?.p50_ms).toBeGreaterThan(0);
+    expect(insp.inspection.web?.p95_ms).toBeGreaterThanOrEqual(insp.inspection.web!.p50_ms!);
+    expect(insp.inspection.web?.p99_ms).toBeGreaterThanOrEqual(insp.inspection.web!.p95_ms!);
+
+    const clean = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: har.bytesBase64,
+      fileName: har.name,
+      ops: [
+        { op: "web-redact-pii", redact_emails: true, redact_tokens: true, redact_ips: true },
+        { op: "web-strip-headers", headers: [], strip_tracking: true },
+      ],
+      targetFormat: "har",
+    });
+    const diff = callWasm<{
+      diff: {
+        web_diff?: {
+          pii_delta: number;
+          tracking_delta: number;
+          p95_ms_before?: number | null;
+          p95_ms_after?: number | null;
+        } | null;
+      };
+    }>("export2_diff", {
+      beforeBase64: har.bytesBase64,
+      beforeName: har.name,
+      afterBase64: clean.outputBase64,
+      afterName: "clean.har",
+    });
+    expect(diff.diff.web_diff).toBeDefined();
+    expect(diff.diff.web_diff!.pii_delta).toBeLessThan(0);
+    expect(diff.diff.web_diff!.tracking_delta).toBeLessThan(0);
+
+    const svgRes = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: har.bytesBase64,
+      fileName: har.name,
+      ops: [],
+      targetFormat: "svg",
+    });
+    const svgText = b64ToUtf8(svgRes.outputBase64);
+    expect(svgText).toContain('id="web-metrics-badge"');
+    expect(svgText).toContain("P95 ");
+
+    const polishOps: Operation[] = [
+      { op: "web-canonicalize-urls", strip_fragments: true, force_https: true },
+      { op: "web-extract-links", unique_only: true },
+    ];
+    const cli = buildCliCommand("trace.har", polishOps, targetFmt);
+    expect(cli).toContain("--canonicalize-urls");
+    expect(cli).toContain("--force-https");
+    expect(cli).toContain("--strip-fragments");
+    expect(cli).toContain("--extract-links");
+    const yaml = buildYamlRecipe("trace.har", "har", polishOps, targetFmt);
+    expect(yaml).toContain("op: web-canonicalize-urls");
+    expect(yaml).toContain("op: web-extract-links");
+  }),
+);

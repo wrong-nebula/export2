@@ -20,6 +20,7 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 
 use crate::bundle::BundleEntry;
+use crate::diff::WebDiff;
 use crate::error::{Error, Result};
 use crate::format::Format;
 use crate::inspect::{AssetInspection, WebInfo, WebItemPreview};
@@ -191,6 +192,17 @@ pub(crate) fn process(
                     doc.items.len()
                 ));
             }
+            Operation::WebCanonicalizeUrls {
+                strip_fragments,
+                force_https,
+            } => {
+                let rewritten = apply_canonicalize_urls(&mut doc, *strip_fragments, *force_https);
+                applied.push(format!("web-canonicalize-urls ({rewritten} URLs normalized)"));
+            }
+            Operation::WebExtractLinks { unique_only } => {
+                let count = apply_extract_links(&mut doc, *unique_only);
+                applied.push(format!("web-extract-links ({count} links extracted)"));
+            }
             _ => {}
         }
     }
@@ -232,6 +244,51 @@ pub fn merge_web(inputs: &[(&str, &[u8])], target: Format) -> Result<Vec<u8>> {
 
     apply_dedupe(&mut merged, true);
     encode_web(&merged, target)
+}
+
+/// Computes a cross-format structural, privacy, and latency regression diff between two web/mail assets.
+pub(crate) fn diff_web(
+    before_fmt: Format,
+    before_bytes: &[u8],
+    after_fmt: Format,
+    after_bytes: &[u8],
+) -> Option<WebDiff> {
+    let doc_a = parse_web(before_fmt, before_bytes).ok()?;
+    let doc_b = parse_web(after_fmt, after_bytes).ok()?;
+    let info_a = build_web_info(&doc_a);
+    let info_b = build_web_info(&doc_b);
+
+    let key_for = |item: &WebItem| -> String {
+        if let Some(u) = item.url.as_deref().filter(|s| !s.is_empty()) {
+            u.to_owned()
+        } else if !item.id.is_empty() {
+            item.id.clone()
+        } else {
+            item.title.clone()
+        }
+    };
+    let keys_a: BTreeSet<String> = doc_a.items.iter().map(key_for).collect();
+    let keys_b: BTreeSet<String> = doc_b.items.iter().map(key_for).collect();
+
+    let added_items: Vec<String> = keys_b.difference(&keys_a).take(64).cloned().collect();
+    let removed_items: Vec<String> = keys_a.difference(&keys_b).take(64).cloned().collect();
+    let p95_delta_ms = match (info_a.p95_ms, info_b.p95_ms) {
+        (Some(a), Some(b)) => Some(((b - a) * 100.0).round() / 100.0),
+        _ => None,
+    };
+
+    Some(WebDiff {
+        item_count_before: info_a.item_count,
+        item_count_after: info_b.item_count,
+        added_items,
+        removed_items,
+        pii_delta: (info_b.pii_findings as i64) - (info_a.pii_findings as i64),
+        tracking_delta: (info_b.tracking_findings as i64) - (info_a.tracking_findings as i64),
+        error_count_delta: (info_b.error_status_count as i64) - (info_a.error_status_count as i64),
+        p95_ms_before: info_a.p95_ms,
+        p95_ms_after: info_b.p95_ms,
+        p95_delta_ms,
+    })
 }
 
 /// Explodes an email, mailbox, web capture, or feed into individual items/attachments plus JSON index.
@@ -458,6 +515,73 @@ fn decode_mime_payload(body: &str, encoding: Option<&str>) -> Vec<u8> {
     }
 }
 
+/// Decodes RFC 2047 MIME encoded-word headers (`=?charset?B?...?=` and `=?charset?Q?...?=`).
+fn decode_rfc2047_words(input: &str) -> String {
+    if !input.contains("=?") {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    let mut prev_was_encoded = false;
+
+    while let Some(start) = rest.find("=?") {
+        let prefix = &rest[..start];
+        // RFC 2047 Section 6.2: linear whitespace solely between adjacent encoded words is ignored.
+        if !(prev_was_encoded && prefix.bytes().all(|b| b.is_ascii_whitespace())) {
+            out.push_str(prefix);
+        }
+        let after_open = &rest[start + 2..];
+        let Some(q1) = after_open.find('?') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let charset = &after_open[..q1];
+        let after_cs = &after_open[q1 + 1..];
+        let Some(q2) = after_cs.find('?') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let enc_kind = &after_cs[..q2];
+        let after_enc = &after_cs[q2 + 1..];
+        let Some(end) = after_enc.find("?=") else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let payload = &after_enc[..end];
+        let decoded_bytes: Option<Vec<u8>> = if enc_kind.eq_ignore_ascii_case("B") {
+            base64::engine::general_purpose::STANDARD
+                .decode(payload.as_bytes())
+                .ok()
+        } else if enc_kind.eq_ignore_ascii_case("Q") {
+            let spaces_restored = payload.replace('_', " ");
+            Some(decode_quoted_printable(&spaces_restored))
+        } else {
+            None
+        };
+
+        if let Some(raw_bytes) = decoded_bytes {
+            let is_latin1 = charset.eq_ignore_ascii_case("iso-8859-1")
+                || charset.eq_ignore_ascii_case("latin1")
+                || charset.eq_ignore_ascii_case("latin-1");
+            if is_latin1 {
+                for b in raw_bytes {
+                    out.push(char::from(b));
+                }
+            } else {
+                out.push_str(&String::from_utf8_lossy(&raw_bytes));
+            }
+            prev_was_encoded = true;
+            rest = &after_enc[end + 2..];
+        } else {
+            out.push_str(&rest[start..start + 2 + q1 + 1 + q2 + 1 + end + 2]);
+            prev_was_encoded = false;
+            rest = &after_enc[end + 2..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn parse_mime_entity(headers: &[(String, String)], body: &str, item: &mut WebItem, depth: u8) {
     if depth > 4 {
         return;
@@ -501,6 +625,7 @@ fn parse_mime_entity(headers: &[(String, String)], body: &str, item: &mut WebIte
                     find_header(headers, "Content-Location")
                         .and_then(|loc| loc.rsplit('/').next().map(str::to_owned))
                 })
+                .map(|s| decode_rfc2047_words(&s))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("attachment_{}.bin", item.attachments.len() + 1));
             item.attachments.push(WebAttachment {
@@ -536,10 +661,9 @@ fn parse_rfc5322_message(raw: &str, idx: usize) -> Option<WebItem> {
         return None;
     }
     let subject = find_header(&headers, "Subject")
-        .unwrap_or("(No Subject)")
-        .to_owned();
-    let from = find_header(&headers, "From").map(str::to_owned);
-    let to = find_header(&headers, "To").map(str::to_owned);
+        .map_or_else(|| "(No Subject)".to_owned(), decode_rfc2047_words);
+    let from = find_header(&headers, "From").map(decode_rfc2047_words);
+    let to = find_header(&headers, "To").map(decode_rfc2047_words);
     let date = find_header(&headers, "Date").map(str::to_owned);
     let msg_id = find_header(&headers, "Message-ID")
         .or_else(|| find_header(&headers, "Content-Location"))
@@ -1080,7 +1204,10 @@ fn get_xml_attr(e: &quick_xml::events::BytesStart<'_>, attr_name: &str) -> Optio
     for attr in e.attributes().flatten() {
         let key = String::from_utf8_lossy(attr.key.as_ref());
         if key.eq_ignore_ascii_case(attr_name) {
-            return Some(String::from_utf8_lossy(&attr.value).into_owned());
+            return Some(attr.unescape_value().map_or_else(
+                |_| String::from_utf8_lossy(&attr.value).into_owned(),
+                std::borrow::Cow::into_owned,
+            ));
         }
     }
     None
@@ -1567,16 +1694,21 @@ fn strip_tracking_query_params(url: &str) -> (String, usize) {
     (out, removed)
 }
 
+fn find_http_scheme(s: &str) -> Option<usize> {
+    let lower = s.to_ascii_lowercase();
+    match (lower.find("http://"), lower.find("https://")) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 fn strip_tracking_urls_in_text(text: &str) -> (String, usize) {
     let mut out = String::with_capacity(text.len());
     let mut removed = 0usize;
     let mut rest = text;
-    while let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) {
-        // Pick whichever scheme appears earliest
-        let earliest = match (rest.find("http://"), rest.find("https://")) {
-            (Some(a), Some(b)) => a.min(b),
-            _ => pos,
-        };
+    while let Some(earliest) = find_http_scheme(rest) {
         out.push_str(&rest[..earliest]);
         let after = &rest[earliest..];
         let end = after
@@ -1848,17 +1980,277 @@ fn apply_strip_html(doc: &mut WebDoc) -> usize {
     converted
 }
 
+fn canonicalize_single_url(url: &str, strip_fragments: bool, force_https: bool) -> String {
+    let trimmed = url.trim();
+    let Some((raw_scheme, after_scheme)) = trimmed.split_once("://") else {
+        return trimmed.to_owned();
+    };
+    let orig_scheme = raw_scheme.to_ascii_lowercase();
+    let mut scheme = orig_scheme.clone();
+    if force_https && scheme == "http" {
+        "https".clone_into(&mut scheme);
+    }
+
+    let (without_frag, frag) = match after_scheme.split_once('#') {
+        Some((before, f)) => (before, Some(f)),
+        None => (after_scheme, None),
+    };
+    let (authority_and_path, raw_query) = match without_frag.split_once('?') {
+        Some((ap, q)) => (ap, Some(q)),
+        None => (without_frag, None),
+    };
+    let (raw_authority, raw_path) = match authority_and_path.split_once('/') {
+        Some((a, p)) => (a, format!("/{p}")),
+        None => (authority_and_path, String::new()),
+    };
+
+    let mut host_port = raw_authority.to_ascii_lowercase();
+    if orig_scheme == "http" {
+        if let Some(stripped) = host_port.strip_suffix(":80") {
+            host_port = stripped.to_owned();
+        }
+    } else if orig_scheme == "https"
+        && let Some(stripped) = host_port.strip_suffix(":443")
+    {
+        host_port = stripped.to_owned();
+    }
+
+    let mut out = format!("{scheme}://{host_port}{raw_path}");
+    if let Some(q) = raw_query {
+        let mut pairs: Vec<String> = q
+            .split('&')
+            .filter_map(|raw_pair| {
+                if raw_pair.is_empty() {
+                    return None;
+                }
+                let clean = raw_pair.strip_prefix("amp;").unwrap_or(raw_pair);
+                let key = clean.split('=').next().unwrap_or("").to_ascii_lowercase();
+                if key.starts_with("utm_")
+                    || matches!(key.as_str(), "fbclid" | "gclid" | "mc_cid" | "mc_eid" | "ref_src")
+                {
+                    None
+                } else {
+                    Some(clean.to_owned())
+                }
+            })
+            .collect();
+        pairs.sort();
+        if !pairs.is_empty() {
+            out.push('?');
+            out.push_str(&pairs.join("&"));
+        }
+    }
+    if !strip_fragments && let Some(f) = frag {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
+fn canonicalize_urls_in_text(
+    text: &str,
+    strip_fragments: bool,
+    force_https: bool,
+) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut changed = 0usize;
+    let mut rest = text;
+    while let Some(earliest) = find_http_scheme(rest) {
+        out.push_str(&rest[..earliest]);
+        let after = &rest[earliest..];
+        let end = after
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
+            .unwrap_or(after.len());
+        let orig = &after[..end];
+        let canon = canonicalize_single_url(orig, strip_fragments, force_https);
+        if canon != orig {
+            changed += 1;
+        }
+        out.push_str(&canon);
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    (out, changed)
+}
+
+fn apply_canonicalize_urls(doc: &mut WebDoc, strip_fragments: bool, force_https: bool) -> usize {
+    let mut count = 0usize;
+    if let Some(site_url) = doc.site_url.as_mut() {
+        let canon = canonicalize_single_url(site_url, strip_fragments, force_https);
+        if &canon != site_url {
+            *site_url = canon;
+            count += 1;
+        }
+    }
+    for item in &mut doc.items {
+        if let Some(url) = item.url.as_mut() {
+            let canon = canonicalize_single_url(url, strip_fragments, force_https);
+            if &canon != url {
+                *url = canon;
+                count += 1;
+            }
+        }
+        if let Some(furl) = item.feed_url.as_mut() {
+            let canon = canonicalize_single_url(furl, strip_fragments, force_https);
+            if &canon != furl {
+                *furl = canon;
+                count += 1;
+            }
+        }
+        let (clean_body, bn) = canonicalize_urls_in_text(&item.body_text, strip_fragments, force_https);
+        if bn > 0 {
+            item.body_text = clean_body;
+            count += bn;
+        }
+        if let Some(html) = item.body_html.as_mut() {
+            let (clean_html, hn) = canonicalize_urls_in_text(html, strip_fragments, force_https);
+            if hn > 0 {
+                *html = clean_html;
+                count += hn;
+            }
+        }
+        for (_, val) in &mut item.headers {
+            let (clean_val, vn) = canonicalize_urls_in_text(val, strip_fragments, force_https);
+            if vn > 0 {
+                *val = clean_val;
+                count += vn;
+            }
+        }
+    }
+    count
+}
+
+fn collect_urls_from_text(text: &str, out: &mut Vec<String>) {
+    let mut rest = text;
+    while let Some(earliest) = find_http_scheme(rest) {
+        let after = &rest[earliest..];
+        let end = after
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
+            .unwrap_or(after.len());
+        let candidate = after[..end].trim_end_matches(['.', ',', ';']);
+        if candidate.len() > 8 {
+            out.push(candidate.to_owned());
+        }
+        rest = &after[end..];
+    }
+}
+
+fn apply_extract_links(doc: &mut WebDoc, unique_only: bool) -> usize {
+    let mut extracted = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for item in &doc.items {
+        let mut urls = Vec::new();
+        if let Some(u) = item.url.as_deref().filter(|s| s.starts_with("http")) {
+            urls.push(u.to_owned());
+        }
+        if let Some(f) = item.feed_url.as_deref().filter(|s| s.starts_with("http")) {
+            urls.push(f.to_owned());
+        }
+        collect_urls_from_text(&item.body_text, &mut urls);
+        if let Some(html) = item.body_html.as_deref() {
+            collect_urls_from_text(html, &mut urls);
+        }
+
+        for link in urls {
+            if extracted.len() >= MAX_WEB_ITEMS {
+                break;
+            }
+            if unique_only && !seen.insert(link.clone()) {
+                continue;
+            }
+            let dom = extract_domain(&link);
+            extracted.push(WebItem {
+                id: format!("link-{}", extracted.len() + 1),
+                title: dom
+                    .as_deref()
+                    .map_or_else(|| link.clone(), |d| format!("{d} ({})", url_path_only(&link))),
+                url: Some(link.clone()),
+                feed_url: Some(link.clone()),
+                author: dom,
+                date: item.date.clone(),
+                body_text: format!("Source: {}", item.title),
+                tags: item.tags.clone(),
+                ..WebItem::default()
+            });
+        }
+    }
+
+    let count = extracted.len();
+    if count > 0 {
+        doc.items = extracted;
+    }
+    count
+}
+
+fn audit_email_auth(headers: &[(String, String)]) -> Option<&'static str> {
+    let mut saw_auth = false;
+    let mut saw_warn = false;
+    for (k, v) in headers {
+        let kl = k.to_ascii_lowercase();
+        let vl = v.to_ascii_lowercase();
+        if kl == "authentication-results" || kl == "arc-authentication-results" {
+            saw_auth = true;
+            if vl.contains("spf=fail")
+                || vl.contains("dkim=fail")
+                || vl.contains("dmarc=fail")
+                || vl.contains("spf=permerror")
+                || vl.contains("dkim=permerror")
+            {
+                return Some("fail");
+            }
+            if vl.contains("softfail")
+                || vl.contains("temperror")
+                || vl.contains("neutral")
+                || vl.contains("none")
+            {
+                saw_warn = true;
+            }
+        } else if kl == "received-spf" {
+            saw_auth = true;
+            let trimmed = vl.trim_start();
+            if trimmed.starts_with("fail") || trimmed.starts_with("permerror") {
+                return Some("fail");
+            }
+            if trimmed.starts_with("softfail") || trimmed.starts_with("neutral") {
+                saw_warn = true;
+            }
+        } else if kl == "dkim-signature" {
+            saw_auth = true;
+        }
+    }
+    if !saw_auth {
+        None
+    } else if saw_warn {
+        Some("warn")
+    } else {
+        Some("pass")
+    }
+}
+
+fn compute_percentile(sorted: &[f64], pct: f64) -> Option<f64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    let idx = (((sorted.len() - 1) as f64) * pct).round() as usize;
+    let val = sorted[idx.min(sorted.len() - 1)];
+    Some((val * 100.0).round() / 100.0)
+}
+
 // ---------------------------------------------------------------------------
 // Inspection builder
 // ---------------------------------------------------------------------------
 
+#[expect(clippy::too_many_lines, reason = "aggregates structural, privacy, email auth, and latency percentile telemetry")]
 pub(crate) fn build_web_info(doc: &WebDoc) -> WebInfo {
     let mut attachment_count = 0usize;
     let mut total_body_bytes = 0u64;
     let mut total_duration_ms = 0.0f64;
+    let mut durations: Vec<f64> = Vec::new();
     let mut error_status_count = 0usize;
     let mut pii_findings = 0usize;
     let mut tracking_findings = 0usize;
+    let mut auth_status: Option<&'static str> = None;
     let mut domain_set = BTreeSet::new();
     let mut preview_items = Vec::new();
 
@@ -1876,6 +2268,14 @@ pub(crate) fn build_web_info(doc: &WebDoc) -> WebInfo {
             && ms > 0.0
         {
             total_duration_ms += ms;
+            durations.push(ms);
+        }
+        if let Some(st) = audit_email_auth(&item.headers) {
+            auth_status = match (auth_status, st) {
+                (Some("fail"), _) | (_, "fail") => Some("fail"),
+                (Some("warn"), _) | (_, "warn") => Some("warn"),
+                _ => Some("pass"),
+            };
         }
         if item.status.is_some_and(|s| s >= 400) {
             error_status_count += 1;
@@ -1933,6 +2333,11 @@ pub(crate) fn build_web_info(doc: &WebDoc) -> WebInfo {
         }
     }
 
+    durations.sort_by(f64::total_cmp);
+    let p50_ms = compute_percentile(&durations, 0.50);
+    let p95_ms = compute_percentile(&durations, 0.95);
+    let p99_ms = compute_percentile(&durations, 0.99);
+
     WebInfo {
         web_kind: doc.web_kind.clone(),
         title: doc.title.clone(),
@@ -1943,6 +2348,10 @@ pub(crate) fn build_web_info(doc: &WebDoc) -> WebInfo {
         error_status_count,
         pii_findings,
         tracking_findings,
+        auth_status: auth_status.map(str::to_owned),
+        p50_ms,
+        p95_ms,
+        p99_ms,
         domains: domain_set.into_iter().take(16).collect(),
         preview_items,
     }
@@ -2578,16 +2987,21 @@ pub(crate) fn render_web_svg(doc: &WebDoc, info: &WebInfo) -> String {
         xml_escape(&truncate_str(title, 40))
     );
 
-    let sub = format!(
+    let mut sub = format!(
         "{} items | {} attachments | {:.1} ms total | {} domains",
         info.item_count,
         info.attachment_count,
         info.total_duration_ms,
         info.domains.len()
     );
+    if let (Some(p50), Some(p95), Some(p99)) = (info.p50_ms, info.p95_ms, info.p99_ms) {
+        let _ = write!(sub, " | P50 {p50:.0}ms P95 {p95:.0}ms P99 {p99:.0}ms");
+    } else if let Some(auth) = &info.auth_status {
+        let _ = write!(sub, " | AUTH {}", auth.to_ascii_uppercase());
+    }
     let _ = writeln!(
         svg,
-        "<text x=\"24\" y=\"64\" font-family=\"ui-monospace,monospace\" font-size=\"11.5\" fill=\"#94a3b8\">{}</text>",
+        "<text id=\"web-metrics-badge\" x=\"24\" y=\"64\" font-family=\"ui-monospace,monospace\" font-size=\"11.5\" fill=\"#94a3b8\">{}</text>",
         xml_escape(&sub)
     );
 

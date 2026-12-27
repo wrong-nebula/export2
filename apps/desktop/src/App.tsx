@@ -1269,6 +1269,24 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "web-limit", limit: 20 }),
   },
   {
+    key: "web-canonicalize-urls",
+    label: "Canonicalize URLs",
+    desc: "Lowercase scheme/host, strip default ports & trackers, sort query keys",
+    group: "Email & Web",
+    create: () => ({
+      op: "web-canonicalize-urls",
+      strip_fragments: true,
+      force_https: true,
+    }),
+  },
+  {
+    key: "web-extract-links",
+    label: "Extract Link Inventory",
+    desc: "Pull all HTTP/HTTPS links from headers, HTML, and text into a flat list",
+    group: "Email & Web",
+    create: () => ({ op: "web-extract-links", unique_only: true }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -4721,6 +4739,12 @@ export function App() {
                           {selected.inspection.web.tracking_findings > 0
                             ? ` · ${selected.inspection.web.tracking_findings} trackers`
                             : ""}
+                          {selected.inspection.web.p95_ms != null
+                            ? ` · P95 ${Math.round(selected.inspection.web.p95_ms)}ms`
+                            : ""}
+                          {selected.inspection.web.auth_status
+                            ? ` · AUTH ${selected.inspection.web.auth_status.toUpperCase()}`
+                            : ""}
                           )
                         </span>
                         <div className="pill-list">
@@ -4783,6 +4807,26 @@ export function App() {
                             }
                           >
                             + Sort
+                          </Pill>
+                          <Pill
+                            title="Canonicalize URLs (lowercase host, force HTTPS, strip trackers & fragments)"
+                            onClick={() =>
+                              addOp({
+                                op: "web-canonicalize-urls",
+                                strip_fragments: true,
+                                force_https: true,
+                              })
+                            }
+                          >
+                            + Canonicalize URLs
+                          </Pill>
+                          <Pill
+                            title="Extract unique HTTP/HTTPS links into a flat link inventory"
+                            onClick={() =>
+                              addOp({ op: "web-extract-links", unique_only: true })
+                            }
+                          >
+                            + Extract Links
                           </Pill>
                         </div>
                       </div>
@@ -9442,6 +9486,40 @@ function OperationEditor({
                 onChange({ ...op, limit: Math.max(1, Number(e.target.value) || 1) })
               }
             />
+          </label>
+        </div>
+      )}
+
+      {op.op === "web-canonicalize-urls" && (
+        <div className="op-row">
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.force_https}
+              onChange={(e) => onChange({ ...op, force_https: e.target.checked })}
+            />
+            <span>Force HTTPS</span>
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.strip_fragments}
+              onChange={(e) => onChange({ ...op, strip_fragments: e.target.checked })}
+            />
+            <span>Strip #fragments</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "web-extract-links" && (
+        <div className="op-row">
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.unique_only}
+              onChange={(e) => onChange({ ...op, unique_only: e.target.checked })}
+            />
+            <span>Unique links only</span>
           </label>
         </div>
       )}

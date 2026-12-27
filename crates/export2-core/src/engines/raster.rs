@@ -1259,6 +1259,8 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::WebSort { .. }
             | Operation::WebStripHtml
             | Operation::WebLimit { .. }
+            | Operation::WebCanonicalizeUrls { .. }
+            | Operation::WebExtractLinks { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

@@ -157,6 +157,18 @@ enum Command {
         /// Minimum allowed CAD/PCB trace width or drill diameter in mm (DRC check).
         #[arg(long)]
         min_cad_feature_mm: Option<f64>,
+        /// Flag email, feed, or web capture files with unredacted PII (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_web_pii: bool,
+        /// Flag email, feed, or web capture files with tracking headers or `utm_*` params (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_web_tracking: bool,
+        /// Flag emails whose SPF/DKIM/DMARC authentication headers report `fail`.
+        #[arg(long)]
+        forbid_web_auth_fail: bool,
+        /// Maximum allowed P95 HTTP request latency in milliseconds (HAR/WARC).
+        #[arg(long)]
+        max_web_p95_ms: Option<f64>,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -579,6 +591,21 @@ struct WebArgs {
     /// Keep at most N items.
     #[arg(long)]
     limit: Option<usize>,
+    /// Canonicalize URLs (lowercase scheme/host, strip default ports and trackers, sort query keys).
+    #[arg(long)]
+    canonicalize_urls: bool,
+    /// Strip `#fragment` suffixes when canonicalizing URLs.
+    #[arg(long)]
+    strip_fragments: bool,
+    /// Upgrade `http://` links to `https://` when canonicalizing URLs.
+    #[arg(long)]
+    force_https: bool,
+    /// Extract all discovered HTTP/HTTPS links into a flat link inventory.
+    #[arg(long)]
+    extract_links: bool,
+    /// Keep duplicate extracted links instead of deduplicating (used with `--extract-links`).
+    #[arg(long)]
+    keep_duplicate_links: bool,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -1522,6 +1549,10 @@ fn main() -> Result<()> {
             max_cad_entities,
             max_cad_width_mm,
             min_cad_feature_mm,
+            forbid_web_pii,
+            forbid_web_tracking,
+            forbid_web_auth_fail,
+            max_web_p95_ms,
             fix,
             json,
         } => cmd_check(
@@ -1556,9 +1587,11 @@ fn main() -> Result<()> {
                 max_archive_entries: None,
                 forbid_archive_executables: false,
                 max_archive_expansion_ratio: None,
-                forbid_web_pii: false,
-                forbid_web_tracking: false,
+                forbid_web_pii,
+                forbid_web_tracking,
                 max_web_items: None,
+                forbid_web_auth_fail,
+                max_web_p95_ms,
             },
             fix,
             json,
@@ -2491,6 +2524,17 @@ fn cmd_web(args: &WebArgs) -> Result<()> {
     }
     if let Some(limit) = args.limit {
         ops.push(Operation::WebLimit { limit });
+    }
+    if args.canonicalize_urls || args.strip_fragments || args.force_https {
+        ops.push(Operation::WebCanonicalizeUrls {
+            strip_fragments: args.strip_fragments,
+            force_https: args.force_https,
+        });
+    }
+    if args.extract_links {
+        ops.push(Operation::WebExtractLinks {
+            unique_only: !args.keep_duplicate_links,
+        });
     }
     let target = args
         .format
