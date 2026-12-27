@@ -88,6 +88,12 @@ pub struct AssetPolicy {
     /// Minimum allowed trace width, aperture, or drill diameter in millimeters (PCB/CNC DRC).
     #[serde(default)]
     pub min_cad_feature_mm: Option<f64>,
+    /// Maximum allowed simultaneous polyphony in music/MIDI files (e.g. `16` for hardware synths).
+    #[serde(default)]
+    pub max_music_polyphony: Option<usize>,
+    /// Maximum allowed total note count in music/MIDI files.
+    #[serde(default)]
+    pub max_music_notes: Option<usize>,
 }
 
 /// A single budget violation detected on an asset.
@@ -304,7 +310,8 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                     | Format::Epub
             ) || info.format.is_geo()
                 || info.format.is_bio()
-                || info.format.is_cad(),
+                || info.format.is_cad()
+                || info.format.is_music(),
         });
     }
     if !matches!(
@@ -315,6 +322,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Geo
             | crate::format::MediaKind::Bio
             | crate::format::MediaKind::Cad
+            | crate::format::MediaKind::Music
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -334,6 +342,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Geo
             | crate::format::MediaKind::Bio
             | crate::format::MediaKind::Cad
+            | crate::format::MediaKind::Music
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -581,6 +590,32 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: false,
         });
     }
+    if let Some(max_poly) = policy.max_music_polyphony
+        && let Some(music) = &info.music
+        && music.max_polyphony > max_poly
+    {
+        out.push(PolicyViolation {
+            code: "max-music-polyphony".to_owned(),
+            message: format!(
+                "peak polyphony ({}) exceeds synth voice budget ({max_poly})",
+                music.max_polyphony
+            ),
+            fixable: false,
+        });
+    }
+    if let Some(max_notes) = policy.max_music_notes
+        && let Some(music) = &info.music
+        && music.note_count > max_notes
+    {
+        out.push(PolicyViolation {
+            code: "max-music-notes".to_owned(),
+            message: format!(
+                "music note count ({}) exceeds budget ({max_notes})",
+                music.note_count
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -690,6 +725,8 @@ fn build_fix_ops(
         } else if info.format.is_cad() {
             ops.push(Operation::CadSimplify { tolerance_mm: 0.1 });
             ops.push(Operation::CadOptimizeToolpath);
+        } else if info.format.is_music() {
+            ops.push(Operation::Optimize);
         } else if matches!(
             info.format,
             Format::Pdf | Format::Docx | Format::Pptx | Format::Epub

@@ -564,6 +564,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         geo: None,
         bio: None,
         cad: None,
+        music: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1228,6 +1229,14 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::CadExtrude { .. }
             | Operation::CadMirror { .. }
             | Operation::CadRotate { .. }
+            | Operation::MusicTranspose { .. }
+            | Operation::MusicTempo { .. }
+            | Operation::MusicQuantize { .. }
+            | Operation::MusicVelocityNormalize { .. }
+            | Operation::MusicFilterTracks { .. }
+            | Operation::MusicTrim { .. }
+            | Operation::MusicHumanize { .. }
+            | Operation::MusicMerge
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

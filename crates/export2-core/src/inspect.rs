@@ -52,6 +52,9 @@ pub struct AssetInspection {
     /// 2D CAD, technical drawing, PCB artwork, CNC/laser toolpath, and CAM metadata (`DXF`, `G-Code`, `HP-GL`, `Gerber`, `Excellon`, `KiCad PCB`, `STEP`, `IGES`, `DST`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cad: Option<CadInfo>,
+    /// Symbolic music, MIDI, sheet notation, lead sheet, chiptune, and ringtone metadata (`MIDI`, `MusicXML`, `MXL`, `ABC`, `LilyPond`, `ChordPro`, `RTTTL`, `MML`, `Midicsv`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<MusicInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -79,6 +82,7 @@ impl AssetInspection {
             geo: None,
             bio: None,
             cad: None,
+            music: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -536,4 +540,68 @@ pub struct CadInfo {
     /// Up to 12 leading layer/tool summaries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_layers: Vec<CadLayerPreview>,
+}
+
+/// Preview summary for a single instrument track or voice inside a music score or MIDI file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MusicTrackPreview {
+    /// Track or part name (e.g. `"Piano"`, `"Lead Synth"`, `"Drums"`).
+    pub name: String,
+    /// MIDI channel (`0..=15`, where `9` is General MIDI percussion).
+    pub channel: u8,
+    /// General MIDI program number (`0..=127`).
+    pub program: u8,
+    /// Human-readable General MIDI instrument label.
+    pub instrument: String,
+    /// Total notes on this track.
+    pub note_count: usize,
+    /// Note pitch range formatted as `"C4-G5"` or `"empty"`.
+    pub pitch_range: String,
+}
+
+/// Structural, harmonic, and performance summary for symbolic music, MIDI, and notation assets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MusicInfo {
+    /// Music subdomain (`"midi"`, `"score"`, `"lead-sheet"`, `"chiptune"`, `"ringtone"`, `"event-log"`).
+    pub music_kind: String,
+    /// Song or movement title when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Composer or artist name when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composer: Option<String>,
+    /// Number of instrument tracks / parts.
+    pub track_count: usize,
+    /// Total note events across all tracks.
+    pub note_count: usize,
+    /// Total playback duration in seconds integrated across the tempo map.
+    pub duration_secs: f64,
+    /// Initial or primary tempo in beats per minute (BPM).
+    pub tempo_bpm: f64,
+    /// Primary time signature (e.g. `"4/4"`, `"3/4"`, `"6/8"`).
+    pub time_signature: String,
+    /// Primary key signature (e.g. `"C major"`, `"A minor"`, `"G major"`).
+    pub key_signature: String,
+    /// Pulses (ticks) per quarter note (PPQ).
+    pub ppq: u16,
+    /// Lowest MIDI pitch (`0..=127`) across all tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_pitch: Option<u8>,
+    /// Highest MIDI pitch (`0..=127`) across all tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_pitch: Option<u8>,
+    /// Human-readable overall pitch span (e.g. `"C3-C6"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_range: Option<String>,
+    /// Peak simultaneous sounding notes across all tracks.
+    pub max_polyphony: usize,
+    /// Whether synchronized lyrics or vocal text are present.
+    pub has_lyrics: bool,
+    /// Count of lyric syllables or timed lyric lines.
+    pub lyric_count: usize,
+    /// Count of explicit chord annotations (`ChordPro`, `ABC`, `MusicXML`).
+    pub chord_count: usize,
+    /// Up to 16 leading tracks for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_tracks: Vec<MusicTrackPreview>,
 }

@@ -13,6 +13,7 @@ pub(crate) mod glb;
 pub(crate) mod localization;
 pub(crate) mod lottie;
 pub(crate) mod mesh_pro;
+pub(crate) mod music;
 pub(crate) mod palette;
 pub(crate) mod photo;
 pub(crate) mod psd;

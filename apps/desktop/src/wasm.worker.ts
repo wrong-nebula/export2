@@ -38,6 +38,7 @@ interface Export2WasmExports extends WebAssembly.Exports {
   export2_geo_merge(ptr: number, len: number): void;
   export2_bio_merge(ptr: number, len: number): void;
   export2_cad_merge(ptr: number, len: number): void;
+  export2_music_merge(ptr: number, len: number): void;
 }
 
 type JsonFnName =
@@ -57,7 +58,8 @@ type JsonFnName =
   | "export2_loc_merge"
   | "export2_geo_merge"
   | "export2_bio_merge"
-  | "export2_cad_merge";
+  | "export2_cad_merge"
+  | "export2_music_merge";
 
 type WorkerRequest =
   | { id: number; kind: "json"; fnName: JsonFnName; payload: unknown }

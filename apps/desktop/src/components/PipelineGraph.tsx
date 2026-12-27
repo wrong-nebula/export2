@@ -262,6 +262,22 @@ function summarizeOp(op: Operation): string {
       return `mirror ${op.axis.toUpperCase()}`;
     case "cad-rotate":
       return `rotate ${op.angle_deg}°`;
+    case "music-transpose":
+      return `transpose ${op.semitones >= 0 ? "+" : ""}${op.semitones} st`;
+    case "music-tempo":
+      return op.bpm != null ? `${op.bpm} BPM` : `tempo x${op.scale ?? 1}`;
+    case "music-quantize":
+      return `quantize 1/${op.grid_divisions}`;
+    case "music-velocity-normalize":
+      return `vel -> ${op.target}`;
+    case "music-filter-tracks":
+      return op.strip_percussion ? "strip drums" : "filter tracks";
+    case "music-trim":
+      return `trim ${op.start_beats}-${op.end_beats ?? "end"}b`;
+    case "music-humanize":
+      return `humanize ±${op.timing_ms}ms`;
+    case "music-merge":
+      return "merge tracks";
     case "optimize":
       return "compact output";
   }

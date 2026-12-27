@@ -46,6 +46,8 @@ pub enum MediaKind {
     Bio,
     /// 2D CAD, technical drawings, PCB artwork, CNC/laser toolpaths, and CAM formats (`DXF`, `G-Code`, `HP-GL`, `Gerber`, `Excellon`, `KiCad PCB`, `STEP`, `IGES`, `DST`).
     Cad,
+    /// Music, MIDI sequences, sheet notation, lead sheets, chiptune MML, and ringtones (`MIDI`, `MusicXML`, `MXL`, `ABC`, `LilyPond`, `ChordPro`, `RTTTL`, `MML`, `Midicsv`).
+    Music,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -388,10 +390,26 @@ pub enum Format {
     Iges,
     /// Tajima DST binary embroidery stitch CAM format (`.dst`).
     Dst,
+    /// W3C `MusicXML` 4.0 partwise symbolic score XML (`.musicxml`).
+    MusicXml,
+    /// Compressed `MusicXML` ZIP container with `META-INF/container.xml` (`.mxl`).
+    Mxl,
+    /// ABC Music Notation v2.1 text score (`.abc`).
+    Abc,
+    /// GNU `LilyPond` symbolic sheet-music source (`.ly`).
+    LilyPond,
+    /// `ChordPro` songbook / lead sheet with inline chord brackets and lyrics (`.cho`, `.chopro`, `.chordpro`).
+    ChordPro,
+    /// Nokia / embedded Ring Tone Text Transfer Language melody (`.rtttl`).
+    Rtttl,
+    /// Music Macro Language chiptune / FM synthesizer score (`.mml`).
+    Mml,
+    /// Structured tabular `Midicsv` MIDI event stream (`.midcsv`).
+    MidCsv,
 }
 
 impl Format {
-    /// Returns a slice of all 164 core media formats supported by `export2-core`.
+    /// Returns a slice of all 172 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -419,7 +437,8 @@ impl Format {
             Self::Topojson, Self::Wkt, Self::Polyline, Self::Shp, Self::Fasta, Self::Fastq,
             Self::Genbank, Self::Gff3, Self::Bed, Self::BioVcf, Self::Pdb, Self::Mmcif, Self::Sdf,
             Self::Dxf, Self::Gerber, Self::Excellon, Self::KicadPcb, Self::Step, Self::Iges,
-            Self::Dst,
+            Self::Dst, Self::MusicXml, Self::Mxl, Self::Abc, Self::LilyPond, Self::ChordPro,
+            Self::Rtttl, Self::Mml, Self::MidCsv,
         ]
     }
 }
@@ -886,6 +905,93 @@ const CAD_EXPORT_TARGETS: &[Format] = &[
     Format::DataUri,
 ];
 
+#[cfg(feature = "native")]
+const MUSIC_EXPORT_TARGETS: &[Format] = &[
+    Format::Midi,
+    Format::MusicXml,
+    Format::Mxl,
+    Format::Abc,
+    Format::LilyPond,
+    Format::ChordPro,
+    Format::Rtttl,
+    Format::Mml,
+    Format::MidCsv,
+    Format::Wav,
+    Format::Flac,
+    Format::Aiff,
+    Format::Au,
+    Format::Caf,
+    Format::M4a,
+    Format::Mp3,
+    Format::Ogg,
+    Format::Opus,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Pdf,
+    Format::Html,
+    Format::Lottie,
+    Format::DotLottie,
+    Format::Tsx,
+    Format::Vue,
+    Format::Svelte,
+    Format::Lrc,
+    Format::Srt,
+    Format::Vtt,
+    Format::Csv,
+    Format::Tsv,
+    Format::JsonData,
+    Format::Jsonl,
+    Format::Markdown,
+    Format::Ascii,
+    Format::Ansi,
+    Format::Plist,
+    Format::DataUri,
+];
+
+#[cfg(not(feature = "native"))]
+const MUSIC_EXPORT_TARGETS: &[Format] = &[
+    Format::Midi,
+    Format::MusicXml,
+    Format::Mxl,
+    Format::Abc,
+    Format::LilyPond,
+    Format::ChordPro,
+    Format::Rtttl,
+    Format::Mml,
+    Format::MidCsv,
+    Format::Wav,
+    Format::Flac,
+    Format::Aiff,
+    Format::Au,
+    Format::Caf,
+    Format::M4a,
+    Format::Svg,
+    Format::Png,
+    Format::Webp,
+    Format::Jpeg,
+    Format::Pdf,
+    Format::Html,
+    Format::Lottie,
+    Format::DotLottie,
+    Format::Tsx,
+    Format::Vue,
+    Format::Svelte,
+    Format::Lrc,
+    Format::Srt,
+    Format::Vtt,
+    Format::Csv,
+    Format::Tsv,
+    Format::JsonData,
+    Format::Jsonl,
+    Format::Markdown,
+    Format::Ascii,
+    Format::Ansi,
+    Format::Plist,
+    Format::DataUri,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1054,6 +1160,14 @@ impl Format {
             Self::Step => "step",
             Self::Iges => "iges",
             Self::Dst => "dst",
+            Self::MusicXml => "musicxml",
+            Self::Mxl => "mxl",
+            Self::Abc => "abc",
+            Self::LilyPond => "ly",
+            Self::ChordPro => "cho",
+            Self::Rtttl => "rtttl",
+            Self::Mml => "mml",
+            Self::MidCsv => "midcsv",
         }
     }
 
@@ -1137,7 +1251,6 @@ impl Format {
             | Self::Au
             | Self::Caf
             | Self::Flac
-            | Self::Midi
             | Self::M4a
             | Self::Mp3
             | Self::Ogg
@@ -1216,6 +1329,15 @@ impl Format {
             | Self::Step
             | Self::Iges
             | Self::Dst => MediaKind::Cad,
+            Self::Midi
+            | Self::MusicXml
+            | Self::Mxl
+            | Self::Abc
+            | Self::LilyPond
+            | Self::ChordPro
+            | Self::Rtttl
+            | Self::Mml
+            | Self::MidCsv => MediaKind::Music,
         }
     }
 
@@ -1283,6 +1405,12 @@ impl Format {
     #[must_use]
     pub const fn is_cad(self) -> bool {
         matches!(self.kind(), MediaKind::Cad)
+    }
+
+    /// Returns `true` when this format is a symbolic music, MIDI, sheet notation, lead sheet, or chiptune format.
+    #[must_use]
+    pub const fn is_music(self) -> bool {
+        matches!(self.kind(), MediaKind::Music)
     }
 
     /// Returns MIME type used for data-URI previews and browser rendering.
@@ -1372,7 +1500,14 @@ impl Format {
             | Self::Bed
             | Self::BioVcf
             | Self::Excellon
-            | Self::KicadPcb => "text/plain",
+            | Self::KicadPcb
+            | Self::Abc
+            | Self::LilyPond
+            | Self::ChordPro
+            | Self::Rtttl
+            | Self::Mml => "text/plain",
+            Self::MusicXml => "application/vnd.recordare.musicxml+xml",
+            Self::Mxl => "application/vnd.recordare.musicxml",
             Self::Dxf => "image/vnd.dxf",
             Self::Gerber => "application/vnd.gerber",
             Self::Step => "application/step",
@@ -1435,7 +1570,7 @@ impl Format {
             Self::Pptx => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             Self::Epub => "application/epub+zip",
             Self::Rtf => "application/rtf",
-            Self::Csv => "text/csv",
+            Self::Csv | Self::MidCsv => "text/csv",
             Self::Tsv => "text/tab-separated-values",
             Self::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             Self::Jsonl => "application/x-ndjson",
@@ -1588,11 +1723,19 @@ impl Format {
             | Self::Au
             | Self::Caf
             | Self::Flac
-            | Self::Midi
             | Self::M4a
             | Self::Mp3
             | Self::Ogg
             | Self::Opus => AUDIO_EXPORT_TARGETS,
+            Self::Midi
+            | Self::MusicXml
+            | Self::Mxl
+            | Self::Abc
+            | Self::LilyPond
+            | Self::ChordPro
+            | Self::Rtttl
+            | Self::Mml
+            | Self::MidCsv => MUSIC_EXPORT_TARGETS,
             Self::Mp4
             | Self::Mov
             | Self::Mkv
@@ -1713,6 +1856,15 @@ impl Format {
                     "step" | "stp" => return Ok(Self::Step),
                     "igs" | "iges" => return Ok(Self::Iges),
                     "dst" => return Ok(Self::Dst),
+                    "kar" => return Ok(Self::Midi),
+                    "musicxml" => return Ok(Self::MusicXml),
+                    "mxl" => return Ok(Self::Mxl),
+                    "abc" => return Ok(Self::Abc),
+                    "ly" | "lilypond" => return Ok(Self::LilyPond),
+                    "cho" | "chopro" | "chordpro" | "crd" => return Ok(Self::ChordPro),
+                    "rtttl" | "rtx" => return Ok(Self::Rtttl),
+                    "mml" => return Ok(Self::Mml),
+                    "midcsv" => return Ok(Self::MidCsv),
                     _ => {}
                 }
             }
@@ -2007,6 +2159,25 @@ impl Format {
             {
                 return Some(Self::Epub);
             }
+            if entries.iter().any(|(n, _)| {
+                Path::new(n)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("musicxml"))
+            }) || (entries.iter().any(|(n, _)| n == "META-INF/container.xml")
+                && !entries.iter().any(|(n, _)| {
+                    Path::new(n)
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("opf"))
+                })
+                && entries.iter().any(|(n, data)| {
+                    n == "META-INF/container.xml"
+                        && (data.windows(8).any(|w| w == b"musicxml")
+                            || data.windows(10).any(|w| w == b".xml\" full"))
+                        || data.windows(15).any(|w| w == b"<score-partwise")
+                }))
+            {
+                return Some(Self::Mxl);
+            }
             if entries.iter().any(|(n, _)| n == "word/document.xml") {
                 return Some(Self::Docx);
             }
@@ -2299,6 +2470,27 @@ impl Format {
             && trimmed.contains("<gpx")
         {
             return Some(Self::Gpx);
+        }
+        if trimmed.contains("<score-partwise") || trimmed.contains("<score-timewise") {
+            return Some(Self::MusicXml);
+        }
+        if looks_like_midcsv(trimmed) {
+            return Some(Self::MidCsv);
+        }
+        if looks_like_abc(trimmed) {
+            return Some(Self::Abc);
+        }
+        if looks_like_lilypond(trimmed) {
+            return Some(Self::LilyPond);
+        }
+        if looks_like_chordpro(trimmed) {
+            return Some(Self::ChordPro);
+        }
+        if looks_like_rtttl(trimmed) {
+            return Some(Self::Rtttl);
+        }
+        if looks_like_mml(trimmed) {
+            return Some(Self::Mml);
         }
         if looks_like_wkt(trimmed) {
             return Some(Self::Wkt);
@@ -2619,6 +2811,86 @@ fn looks_like_gcode(s: &str) -> bool {
     g_cmds >= 2 && has_coord
 }
 
+fn looks_like_midcsv(s: &str) -> bool {
+    let first = s
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .unwrap_or_default();
+    let lower = first.to_ascii_lowercase();
+    lower.starts_with("0, 0, header,") || lower.starts_with("0,0,header,")
+}
+
+fn looks_like_abc(s: &str) -> bool {
+    let mut has_x = false;
+    let mut has_k = false;
+    let mut has_t_or_m = false;
+    for line in s.lines().take(24) {
+        let t = line.trim();
+        if t.starts_with("X:") && t.len() >= 3 && t.as_bytes()[2..].iter().any(u8::is_ascii_digit) {
+            has_x = true;
+        } else if t.starts_with("K:") && t.len() >= 3 {
+            has_k = true;
+        } else if t.starts_with("T:") || t.starts_with("M:") || t.starts_with("L:") {
+            has_t_or_m = true;
+        }
+    }
+    has_x && has_k && has_t_or_m
+}
+
+fn looks_like_lilypond(s: &str) -> bool {
+    (s.contains("\\version")
+        && (s.contains("\\score")
+            || s.contains("\\relative")
+            || s.contains("\\new Staff")
+            || s.contains("\\tempo")))
+        || (s.contains("\\score")
+            && (s.contains("\\new Staff") || s.contains("\\relative") || s.contains("\\fixed")))
+}
+
+fn looks_like_chordpro(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    let has_dir = lower.contains("{title:")
+        || lower.contains("{t:")
+        || lower.contains("{artist:")
+        || lower.contains("{key:")
+        || lower.contains("{start_of_chorus")
+        || lower.contains("{soc}");
+    let has_chord = s.contains('[') && s.contains(']');
+    has_dir && (has_chord || lower.contains("{subtitle:") || lower.contains("{tempo:"))
+}
+
+fn looks_like_rtttl(s: &str) -> bool {
+    let first = s
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .unwrap_or_default();
+    let parts: Vec<&str> = first.split(':').collect();
+    if parts.len() != 3 || parts[0].is_empty() || parts[0].len() > 48 || parts[2].is_empty() {
+        return false;
+    }
+    let defaults = parts[1].to_ascii_lowercase();
+    (defaults.contains("d=") || defaults.contains("o=") || defaults.contains("b="))
+        && parts[2].contains(',')
+}
+
+fn looks_like_mml(s: &str) -> bool {
+    let first = s
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default();
+    if first.starts_with("; Export2 MML") || first.starts_with("#TITLE") {
+        return true;
+    }
+    let lower = first.to_ascii_lowercase();
+    lower.starts_with('t')
+        && lower.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+        && (lower.contains(" o") || lower.contains(" l"))
+        && lower.contains(' ')
+}
+
 fn png_has_actl_chunk(bytes: &[u8]) -> bool {
     let mut pos = 8usize;
     while bytes.len().saturating_sub(pos) >= 12 {
@@ -2807,6 +3079,14 @@ impl fmt::Display for Format {
             Self::Step => "step",
             Self::Iges => "iges",
             Self::Dst => "dst",
+            Self::MusicXml => "musicxml",
+            Self::Mxl => "mxl",
+            Self::Abc => "abc",
+            Self::LilyPond => "lilypond",
+            Self::ChordPro => "chordpro",
+            Self::Rtttl => "rtttl",
+            Self::Mml => "mml",
+            Self::MidCsv => "midcsv",
         })
     }
 }
@@ -2883,7 +3163,7 @@ impl FromStr for Format {
             "au" | "snd" => Ok(Self::Au),
             "caf" => Ok(Self::Caf),
             "flac" => Ok(Self::Flac),
-            "mid" | "midi" => Ok(Self::Midi),
+            "mid" | "midi" | "kar" => Ok(Self::Midi),
             "m4a" | "aac" => Ok(Self::M4a),
             "ff" | "farbfeld" => Ok(Self::Ff),
             "pgm" => Ok(Self::Pgm),
@@ -2988,6 +3268,14 @@ impl FromStr for Format {
             "step" | "stp" => Ok(Self::Step),
             "iges" | "igs" => Ok(Self::Iges),
             "dst" => Ok(Self::Dst),
+            "musicxml" | "mxml" => Ok(Self::MusicXml),
+            "mxl" => Ok(Self::Mxl),
+            "abc" => Ok(Self::Abc),
+            "ly" | "lilypond" => Ok(Self::LilyPond),
+            "cho" | "chopro" | "chordpro" | "crd" => Ok(Self::ChordPro),
+            "rtttl" | "rtx" => Ok(Self::Rtttl),
+            "mml" => Ok(Self::Mml),
+            "midcsv" | "mid.csv" | "midicsv" => Ok(Self::MidCsv),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

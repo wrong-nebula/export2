@@ -268,6 +268,14 @@ const FORMAT_MIME: Record<Format, string> = {
   "kicad-pcb": "text/plain",
   iges: "model/iges",
   dst: "application/octet-stream",
+  musicxml: "application/vnd.recordare.musicxml+xml",
+  mxl: "application/vnd.recordare.musicxml",
+  abc: "text/plain",
+  lilypond: "text/plain",
+  chordpro: "text/plain",
+  rtttl: "text/plain",
+  mml: "text/plain",
+  midcsv: "text/csv",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1474,6 +1482,8 @@ export function buildCliCommand(
     gerber: "gbr",
     excellon: "drl",
     "kicad-pcb": "kicad_pcb",
+    lilypond: "ly",
+    chordpro: "cho",
   };
   const ext = extMap[targetFormat] ?? targetFormat;
   const hasVideoOp = ops.some((o) => o.op.startsWith("video-"));
@@ -1500,6 +1510,15 @@ export function buildCliCommand(
     !hasGeoOp &&
     !hasBioOp &&
     ops.some((o) => o.op.startsWith("cad-"));
+  const hasMusicOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    ops.some((o) => o.op.startsWith("music-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1508,6 +1527,7 @@ export function buildCliCommand(
     !hasGeoOp &&
     !hasBioOp &&
     !hasCadOp &&
+    !hasMusicOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1530,12 +1550,49 @@ export function buildCliCommand(
               ? "bio"
               : hasCadOp
                 ? "cad"
-                : hasPhotoOp
-                  ? "photo"
-                  : "convert";
+                : hasMusicOp
+                  ? "music"
+                  : hasPhotoOp
+                    ? "photo"
+                    : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
+    if (hasMusicOp) {
+      switch (op.op) {
+        case "music-transpose":
+          parts.push(`--transpose ${op.semitones}`);
+          break;
+        case "music-tempo":
+          if (op.bpm != null) parts.push(`--bpm ${op.bpm}`);
+          if (op.scale != null) parts.push(`--tempo-scale ${op.scale}`);
+          break;
+        case "music-quantize":
+          parts.push(`--quantize ${op.grid_divisions}`);
+          if (op.strength !== 1) parts.push(`--quantize-strength ${op.strength}`);
+          break;
+        case "music-velocity-normalize":
+          parts.push(`--normalize-velocity ${op.target}`);
+          break;
+        case "music-filter-tracks":
+          for (const k of op.keep_tracks) parts.push(`--keep-track ${shellQuote(k)}`);
+          for (const s of op.strip_tracks) parts.push(`--strip-track ${shellQuote(s)}`);
+          if (op.strip_percussion) parts.push("--strip-percussion");
+          break;
+        case "music-trim":
+          if (op.start_beats > 0) parts.push(`--trim-start-beats ${op.start_beats}`);
+          if (op.end_beats != null) parts.push(`--trim-end-beats ${op.end_beats}`);
+          break;
+        case "music-humanize":
+          parts.push(`--humanize-ms ${op.timing_ms}`);
+          if (op.velocity_range !== 10) parts.push(`--humanize-vel ${op.velocity_range}`);
+          break;
+        case "music-merge":
+          parts.push("--merge-tracks");
+          break;
+      }
+      continue;
+    }
     if (hasCadOp) {
       switch (op.op) {
         case "cad-scale":
@@ -2325,6 +2382,32 @@ export function buildYamlRecipe(
         lines.push(`        axis: ${JSON.stringify(op.axis)}`);
       } else if (op.op === "cad-rotate") {
         lines.push(`        angle_deg: ${op.angle_deg}`);
+      } else if (op.op === "music-transpose") {
+        lines.push(`        semitones: ${op.semitones}`);
+      } else if (op.op === "music-tempo") {
+        if (op.bpm != null) lines.push(`        bpm: ${op.bpm}`);
+        if (op.scale != null) lines.push(`        scale: ${op.scale}`);
+      } else if (op.op === "music-quantize") {
+        lines.push(`        grid_divisions: ${op.grid_divisions}`);
+        lines.push(`        strength: ${op.strength}`);
+      } else if (op.op === "music-velocity-normalize") {
+        lines.push(`        target: ${op.target}`);
+        lines.push(`        min_vel: ${op.min_vel}`);
+        lines.push(`        max_vel: ${op.max_vel}`);
+      } else if (op.op === "music-filter-tracks") {
+        if (op.keep_tracks.length > 0) {
+          lines.push(`        keep_tracks: [${op.keep_tracks.map((s) => JSON.stringify(s)).join(", ")}]`);
+        }
+        if (op.strip_tracks.length > 0) {
+          lines.push(`        strip_tracks: [${op.strip_tracks.map((s) => JSON.stringify(s)).join(", ")}]`);
+        }
+        if (op.strip_percussion) lines.push(`        strip_percussion: true`);
+      } else if (op.op === "music-trim") {
+        lines.push(`        start_beats: ${op.start_beats}`);
+        if (op.end_beats != null) lines.push(`        end_beats: ${op.end_beats}`);
+      } else if (op.op === "music-humanize") {
+        lines.push(`        timing_ms: ${op.timing_ms}`);
+        lines.push(`        velocity_range: ${op.velocity_range}`);
       }
     }
   }

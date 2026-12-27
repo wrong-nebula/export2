@@ -6,7 +6,7 @@
 
 Convert and edit creative files in one step.
 
-Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 164 image, photo/RAW, document/office, data/spreadsheet, localization/config, geospatial/GIS, scientific/bio, 2D CAD/PCB/CAM, vector, animation, video, subtitle, 3D, audio, font, and palette formats (169 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, iOS/Android/Flutter localization sync & `.env` secret scrubbing, GPS/GeoJSON simplification, bbox clipping & Mercator SVG/PNG mapping, FASTA/FASTQ revcomp, translate & Phred QC trimming, PDB water stripping & 3D centering, CAD/PCB origin normalization, TSP toolpath optimization, kerf offset & panelization, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
+Export² is a pure-Rust CLI, WebAssembly engine, and desktop app for transforming 172 image, photo/RAW, document/office, data/spreadsheet, localization/config, geospatial/GIS, scientific/bio, 2D CAD/PCB/CAM, music/MIDI/notation, vector, animation, video, subtitle, 3D, audio, font, and palette formats (177 in Desktop Studio with companion CAD/USD WASM). Chain structural edits (strip layers, recolor, RAW develop, CMYK print prep, PDF/deck slimming & watermarking, CSV/XLSX filtering & PII redaction, iOS/Android/Flutter localization sync & `.env` secret scrubbing, GPS/GeoJSON simplification, bbox clipping & Mercator SVG/PNG mapping, FASTA/FASTQ revcomp, translate & Phred QC trimming, PDB water stripping & 3D centering, CAD/PCB origin normalization, TSP toolpath optimization, kerf offset & panelization, MIDI/MusicXML transposition, tempo scaling, quantization, humanization & polyphonic WAV synth, resize, hardware transcode, clean captions, decimate, normalize) with format conversion, or run YAML recipes on a folder.
 
 ![Export² multi-format pipeline preview](./docs/preview.png)
 
@@ -110,6 +110,7 @@ bun run tauri dev  # Native Tauri v2 app
 | :--- | :--- | :--- |
 | **Video & Streaming** | MP4, MOV, MKV, WebM, AVI, M4V, 3GP, FLV, TS, OGV, Y4M, MJPEG, M3U8 | Zero-RAM streaming inspect/batch/watch, URL/pipe/live ingest, zero-copy remux, pure-Rust faststart, VideoToolbox/NVENC/QSV/VAAPI + AVFoundation + WebCodecs, 11 presets, 2-pass ABR & EBU R128 loudnorm, silence jump-cut, scene detection, hover-scrub sprites VTT, CMAF DASH+HLS, parallel chunked encoding, PSNR/SSIM/VMAF diff, HTTP job server (`serve`), MCP video tools |
 | **Subtitles & Lyrics** | SRT, VTT, ASS, SSA, SBV, SUB, LRC, TTML, SCC, SubJSON | Shift, speed sync, strip SDH/tags, fix overlaps, 42-char wrap, style, HTML transcript, SVG timeline |
+| **Music, MIDI & Notation** | MIDI (`.mid`/`.kar`), MusicXML 4.0, MXL (compressed), ABC v2.1, GNU LilyPond (`.ly`), ChordPro (`.cho`), RTTTL, Chiptune MML, Midicsv | Pure-Rust tempo-map duration, polyphony, key/meter & GM instrument inspection, semitone transpose (with circle-of-fifths key & chord shift), tempo BPM/scale, rhythmic quantization (`1/4`..`1/32`), velocity normalization, track/percussion filtering, beat-range trim, deterministic micro-timing/velocity humanization, track merge, dark-studio Piano-Roll SVG/PNG/PDF rendering, polyphonic additive/ADSR WAV/FLAC/AIFF/CAF synth, synchronized LRC/SRT/VTT lyric extraction, multi-score merge (`music-merge`), and per-track explode |
 | **2D CAD, PCB & CAM** | DXF (`BLOCKS`/`INSERT` + `ELLIPSE`), G-Code (`I`/`J` + `R` arcs), HP-GL, Gerber X2 (`%LPD*%`/`%LPC*%`), Excellon, KiCad PCB, STEP AP214, IGES 5.3, Tajima DST | Pure-Rust workpiece dimensions, cut/rapid path length, machining time & DRC min-feature inspection, unit scaling, origin normalization, mirror (`--mirror x|y`), rotate (`--rotate`), layer filter/flatten, nearest-neighbor + 2-opt TSP toolpath optimization, RDP polyline simplification, kerf/cutter offset, `cols x rows` PCB panelization, 3D extrusion (`OBJ`/`STL`/`PLY`/`GLB`), dark blueprint SVG/PNG/PDF with `(0,0)` datum crosshair & cut efficiency, manufacturing BOM (`JSON`/`CSV`/`Markdown`), stackup merge (`cad-merge`), and per-layer explode |
 | **Scientific & Bio** | FASTA, FASTQ, GenBank, GFF3/GTF, BED, BioVCF (4.2), PDB, mmCIF, SDF/MOL | Pure-Rust GC%, DNA `Tm` & Phred+33 QC inspection, IUPAC reverse-complement, DNA/RNA transcription, NCBI Table 1 translation & 6-frame ORF finder (`--find-orfs`), 5'/3' Phred quality trimming, length/quality filtering, PDB water/HETATM stripping, 3D centroid centering, Euler ring counts, Ramachandran `phi`/`psi` secondary-structure inset, Hill formula & Da molecular weight, CPK 3D SVG/PNG & ball-and-stick 3D OBJ/STL/PLY/XYZ export, multi-file merge (`bio-merge`), and per-record/chain explode |
 | **Geospatial & GIS** | GeoJSON, GeoJSONSeq (`.geojsonl`), KML (`gx:Track`), KMZ (DEFLATE), GPX, TopoJSON, WKT/EWKT, Encoded Polyline, ESRI Shapefile (2D/3D Z `.shp`) | Pure-Rust Haversine geodesy & area inspection, Ramer-Douglas-Peucker simplification (`--simplify-m`), precision rounding, exact Sutherland-Hodgman polygon bbox clipping, RFC 7946 Right-Hand Rule ring rewinding, property filtering/stripping, Web Mercator SVG/PNG/HTML cartography with geodesic scale bars & elevation sparklines, lat/lon CSV/XLSX bridge, multi-layer merge (`geo-merge`), and per-layer explode |
@@ -121,7 +122,7 @@ bun run tauri dev  # Native Tauri v2 app
 | **Design & Vector** | PSD, SVG, SMIL, TSX, Vue, Svelte, SwiftUI, VectorDrawable, G-code | Strip layers, flatten groups, recolor, optimize, rasterize, codegen |
 | **Animation** | Lottie, dotLottie, GIF, APNG, SMIL | Strip layers or animations, recolor keyframes, assemble frames |
 | **3D & Spatial** | GLB, glTF, OBJ, STL, PLY, OFF, USDZ, FBX, DAE, X3D, SCAD | Strip nodes, recolor PBR materials, decimate, scale, center, thumbnails |
-| **Audio & MIDI** | WAV, AIFF, AU, CAF, FLAC, MIDI, M4A, MP3, OGG, Opus | Normalize, trim, fade, gain, speed, waveform SVG, spectrogram PNG |
+| **Audio** | WAV, AIFF, AU, CAF, FLAC, M4A, MP3, OGG, Opus | Normalize, trim, fade, gain, speed, waveform SVG, spectrogram PNG |
 | **Fonts & Palettes** | TTF, OTF, WOFF, ASE, GPL, ACO, `.cube` LUT, Design Tokens, CSS | Extract palettes, bake 3D LUTs, export W3C tokens, CSS variables, GLSL |
 
 Also included: sprite atlas packing, contact sheets, layer explosion (`explode`), visual diff heatmaps, policy auditing (`check --fix`), deterministic ZIP bundles with SHA-256 receipts, an MCP stdio server (`mcp`), and optional macOS Apple Vision / Core ML (ANE) ops.
@@ -131,6 +132,7 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 
 - **Video & Streaming:** `mp4`, `mov`, `mkv`, `webm`, `avi`, `m4v`, `3gp`, `flv`, `ts`, `ogv`, `y4m`, `mjpeg`, `m3u8`
 - **Subtitles & Lyrics:** `srt`, `vtt`, `ass`, `ssa`, `sbv`, `sub`, `lrc`, `ttml`, `scc`, `subjson`
+- **Music, MIDI & Notation:** `midi` (`.mid`, `.kar`), `musicxml`, `mxl`, `abc`, `lilypond` (`.ly`), `chordpro` (`.cho`), `rtttl`, `mml`, `midcsv`
 - **2D CAD, PCB & CAM:** `dxf`, `gcode`, `nc`, `hpgl`, `plt`, `gerber` (`.gbr`), `excellon` (`.drl`), `kicad-pcb` (`.kicad_pcb`), `step`, `iges`, `dst`
 - **Scientific & Bio:** `fasta`, `fastq`, `genbank`, `gff3`, `bed`, `biovcf`, `pdb`, `mmcif`, `sdf`
 - **Geospatial & GIS:** `geojson`, `geojsonl`, `geojsons`, `kml`, `kmz`, `gpx`, `topojson`, `wkt`, `ewkt`, `polyline`, `shp`
@@ -142,7 +144,7 @@ Also included: sprite atlas packing, contact sheets, layer explosion (`explode`)
 - **Design, Vector & Code:** `psd`, `svg`, `smil`, `tsx`, `vue`, `svelte`, `vectordrawable`, `swiftui`, `hpgl`, `geojson`, `gcode`, `tres`, `plist`, `xcassets`, `glsl`, `datauri`, `tokens`, `css`
 - **Animation:** `lottie`, `dotlottie`
 - **3D:** `glb`, `gltf`, `obj`, `stl`, `ply`, `off`, `xyz`, `pcd`, `usdz`, `fbx`, `dae`, `x3d`, `wrl`, `mjcf`, `scad`
-- **Audio:** `wav`, `aiff`, `au`, `caf`, `flac`, `midi`, `m4a`, `mp3`, `ogg`, `opus`
+- **Audio:** `wav`, `aiff`, `au`, `caf`, `flac`, `m4a`, `mp3`, `ogg`, `opus`
 - **Fonts & Palettes:** `ttf`, `otf`, `woff`, `ase`, `gpl`, `aco`, `cube`
 
 </details>
@@ -171,7 +173,7 @@ Export² is engineered for speed without downgrading output quality (every optim
 | Path | Role |
 | :--- | :--- |
 | `crates/export2-core` | Safe Rust (`#![forbid(unsafe_code)]`) codecs, ops, recipes, auditor, watcher |
-| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 29-tool MCP server |
+| `crates/export2-cli` | `export2` CLI, headless HTTP job server (`serve`), diagnostics (`doctor`), and 31-tool MCP server |
 | `docker/` | Production CPU (`Dockerfile`) and NVIDIA NVENC (`Dockerfile.nvidia`) container images |
 | `crates/export2-wasm` | Zero-import WebAssembly bridge (JSON and binary C-ABI) |
 | `crates/export2-apple-ml` | Optional macOS Swift helper for Apple Vision, Core ML (ANE), and AVFoundation |
@@ -192,7 +194,7 @@ cargo test -p export2-cli
 cargo build --profile wasm-release -p export2-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm-release/export2_wasm.wasm apps/desktop/public/wasm/export2_wasm.wasm
 
-# Property-based (117 tests across 23 suites) and 12 concurrent stateful Tear MBT suites
+# Property-based (125 tests across 24 suites) and 13 concurrent stateful Tear MBT suites
 cd apps/desktop
 bun run test:pbt
 bun run test:tear

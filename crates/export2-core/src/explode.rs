@@ -97,11 +97,20 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Step
         | Format::Iges
         | Format::Dst => crate::engines::cad::explode_cad(format, bytes, &stem)?,
+        Format::Midi
+        | Format::MusicXml
+        | Format::Mxl
+        | Format::Abc
+        | Format::LilyPond
+        | Format::ChordPro
+        | Format::Rtttl
+        | Format::Mml
+        | Format::MidCsv => crate::engines::music::explode_music(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),
                 format!(
-                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, PDF/DOCX/PPTX/EPUB documents, spreadsheet/data files, localization/config catalogs, geospatial maps/tracks, scientific/bio files, and 2D CAD/PCB/CAM files (got {other})"
+                    "explode supports PSD layers, SVG groups, GIF frames, Lottie/dotLottie layers, PDF/DOCX/PPTX/EPUB documents, spreadsheet/data files, localization/config catalogs, geospatial maps/tracks, scientific/bio files, 2D CAD/PCB/CAM files, and symbolic music/MIDI scores (got {other})"
                 ),
             ));
         }

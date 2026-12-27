@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Music & Notation"
     | "CAD, PCB & CAM"
     | "Scientific & Bio"
     | "Geospatial & GIS"
@@ -40,6 +41,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Music, MIDI & Symbolic Notation (9)
+  { format: "midi", ext: ".mid", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "Standard MIDI File (Type 0/1/2, tempo map, multi-track, lyrics): transpose, quantize, piano-roll SVG/PNG & polyphonic WAV synth", sampleId: "sample-midi" },
+  { format: "musicxml", ext: ".musicxml", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "W3C MusicXML 4.0 partwise sheet music (parts, measures, key/meter, harmonies, lyrics) <-> MIDI, ABC, LilyPond, MXL & WAV", sampleId: "sample-musicxml" },
+  { format: "mxl", ext: ".mxl", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "Compressed MusicXML ZIP bundle (META-INF/container.xml + score.musicxml) <-> MIDI, MusicXML, ABC & Piano-Roll PNG", sampleId: "sample-musicxml" },
+  { format: "abc", ext: ".abc", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "ABC Music Notation v2.1 text scores (multi-voice, chords, inline harmony, lyrics) <-> MIDI, MusicXML, LilyPond & WAV", sampleId: "sample-abc" },
+  { format: "lilypond", ext: ".ly", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "GNU LilyPond engraving source (\\version, \\header, \\tempo, \\key, multi-staff) <-> MIDI, MusicXML, ABC & Piano-Roll SVG", sampleId: "sample-lilypond" },
+  { format: "chordpro", ext: ".cho", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "ChordPro songbooks & lead sheets ({title:}, {key:}, {capo:}, [Cmaj7]lyrics): auto-voiced harmony -> MIDI, LRC/SRT & WAV", sampleId: "sample-chordpro" },
+  { format: "rtttl", ext: ".rtttl", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "Nokia / embedded buzzer RTTTL ringtone melodies (Name:d=,o=,b=:notes) <-> MIDI, MML, ABC & polyphonic WAV synth", sampleId: "sample-rtttl" },
+  { format: "mml", ext: ".mml", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "Music Macro Language multi-channel chiptune/FM sequences (t/l/o/v/notes) <-> MIDI, MusicXML, RTTTL & WAV", sampleId: "sample-mml" },
+  { format: "midcsv", ext: ".midcsv", category: "Music & Notation", io: "Read / Write", engine: "export2-wasm", summary: "Midicsv structured tabular MIDI event stream for DAW scripting, music ML datasets & lossless MIDI roundtrip", sampleId: "sample-midi" },
+
   // 2D CAD, Technical Drawings, PCB Artwork & CAM (9)
   { format: "dxf", ext: ".dxf", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "AutoCAD DXF 2D CAD drawings (lines, polylines, circles, arcs, layers, $INSUNITS) <-> G-Code, Gerber, STEP, SVG blueprint & 3D OBJ/STL", sampleId: "sample-dxf" },
   { format: "gcode", ext: ".gcode", category: "CAD, PCB & CAM", io: "Read / Write", engine: "export2-wasm", summary: "CNC / laser / plotter G-Code toolpaths (G0/G1/G2/G3, G20/G21, F/T): TSP rapid optimization, machining time, blueprint SVG & DXF", sampleId: "sample-gcode" },
@@ -158,7 +170,6 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
   { format: "aiff", ext: ".aiff", category: "Audio & MIDI", io: "Read / Write", engine: "export2-wasm", summary: "Apple Audio Interchange File Format (big-endian PCM)", sampleId: "sample-wav" },
   { format: "au", ext: ".au", category: "Audio & MIDI", io: "Read / Write", engine: "export2-wasm", summary: "Sun/Unix NeXT .au uncompressed studio audio container", sampleId: "sample-wav" },
   { format: "flac", ext: ".flac", category: "Audio & MIDI", io: "Read / Write", engine: "macOS afconvert / WASM", summary: "FLAC lossless audio (STREAMINFO + afconvert on macOS)", sampleId: "sample-wav" },
-  { format: "midi", ext: ".mid", category: "Audio & MIDI", io: "Read / Write", engine: "export2-wasm", summary: "Standard MIDI synth -> WAV/CAF/SVG Waveform/Spectrogram", sampleId: "sample-midi" },
   { format: "mp3", ext: ".mp3", category: "Audio & MIDI", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "MPEG Layer III audio (pure-Rust header inspect + native transcode)", sampleId: "sample-wav" },
   { format: "ogg", ext: ".ogg", category: "Audio & MIDI", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Ogg Vorbis audio (pure-Rust header inspect + native transcode)", sampleId: "sample-wav" },
   { format: "opus", ext: ".opus", category: "Audio & MIDI", io: "Read / Write", engine: "VideoToolbox / FFmpeg / WASM", summary: "Ogg Opus ultra-efficient voice & web audio", sampleId: "sample-wav" },
@@ -250,6 +261,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Music & Notation",
   "CAD, PCB & CAM",
   "Scientific & Bio",
   "Geospatial & GIS",

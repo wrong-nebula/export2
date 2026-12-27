@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 164);
+    assert_eq!(Format::all().len(), 172);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -3459,4 +3459,148 @@ fn wave14_cad_pcb_cam_dxf_gcode_hpgl_gerber_excellon_kicad_step_iges_dst() {
     )
     .expect("origin svg");
     assert!(String::from_utf8_lossy(&origin_svg.bytes).contains("id=\"cad-origin\""));
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "end-to-end integration test across all 9 Wave 15 music formats")]
+fn wave15_music_midi_musicxml_mxl_abc_lilypond_chordpro_rtttl_mml_midcsv() {
+    use export2_core::{
+        AssetPolicy, Format, Operation, check_bytes, compile_natural_language_recipe,
+        explode_bytes, inspect_bytes, merge_music, process_bytes,
+    };
+    use std::path::Path;
+
+    // 1. MusicXML inspect + compressed MXL + Standard MIDI + Midicsv roundtrip
+    let score_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <work><work-title>Prelude in C</work-title></work>
+  <identification><creator type="composer">Studio</creator></identification>
+  <part-list><score-part id="P1"><part-name>Grand Piano</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions><key><fifths>0</fifths><mode>major</mode></key><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+      <direction><sound tempo="120"/></direction>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type><lyric><text>Hello</text></lyric></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type><lyric><text>world</text></lyric></note>
+      <note><pitch><step>G</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type></note>
+      <note><chord/><pitch><step>B</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type></note>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><type>quarter</type></note>
+    </measure>
+  </part>
+</score-partwise>
+"#;
+    let score_info = inspect_bytes(score_xml, Some(Path::new("prelude.musicxml"))).expect("inspect musicxml");
+    assert_eq!(score_info.format, Format::MusicXml);
+    let mmeta = score_info.music.as_ref().expect("music info");
+    assert_eq!(mmeta.note_count, 5);
+    assert_eq!(mmeta.max_polyphony, 2);
+    assert!(mmeta.has_lyrics);
+    assert!((mmeta.tempo_bpm - 120.0).abs() < 0.5);
+
+    let compressed_mxl = process_bytes(score_xml, Some(Path::new("prelude.musicxml")), &[], Some(Format::Mxl), None)
+        .expect("musicxml -> mxl");
+    assert!(compressed_mxl.bytes.starts_with(b"PK\x03\x04"));
+    assert_eq!(inspect_bytes(&compressed_mxl.bytes, None).expect("sniff mxl").format, Format::Mxl);
+
+    let midi = process_bytes(&compressed_mxl.bytes, None, &[], Some(Format::Midi), None).expect("mxl -> midi");
+    assert!(midi.bytes.starts_with(b"MThd"));
+    let midcsv = process_bytes(&midi.bytes, None, &[], Some(Format::MidCsv), None).expect("midi -> midcsv");
+    assert!(String::from_utf8_lossy(&midcsv.bytes).starts_with("0, 0, Header,"));
+    let round_mid = process_bytes(&midcsv.bytes, None, &[], Some(Format::Midi), None).expect("midcsv -> midi");
+    assert_eq!(round_mid.after.music.as_ref().expect("round music").note_count, 5);
+
+    // 2. ABC, LilyPond, ChordPro, RTTTL, MML inspect & cross-convert
+    let abc = b"X:1\nT:Morning Jig\nM:6/8\nL:1/8\nQ:1/4=126\nK:G\n\"G\" G2B d2g | \"C\" e2c A2G |]\n";
+    let abc_info = inspect_bytes(abc, Some(Path::new("jig.abc"))).expect("inspect abc");
+    assert_eq!(abc_info.format, Format::Abc);
+    assert!(abc_info.music.as_ref().expect("abc").note_count >= 6);
+
+    let ly = b"\\version \"2.24.0\"\n\\header { title = \"Etude\" }\n\\score { << \\new Staff { \\tempo 4 = 110 \\time 4/4 \\key d \\major d'4 fis'4 a'4 d''4 } >> }\n";
+    let ly_info = inspect_bytes(ly, Some(Path::new("etude.ly"))).expect("inspect lilypond");
+    assert_eq!(ly_info.format, Format::LilyPond);
+    assert_eq!(ly_info.music.as_ref().expect("ly").note_count, 4);
+
+    let cho = b"{title: Campfire}\n{key: C}\n{tempo: 100}\n[C]Walking down the [G]road\n[Am]Underneath the [F]stars\n";
+    let cho_info = inspect_bytes(cho, Some(Path::new("song.cho"))).expect("inspect chordpro");
+    assert_eq!(cho_info.format, Format::ChordPro);
+    let cm = cho_info.music.as_ref().expect("cho");
+    assert_eq!(cm.chord_count, 4);
+    assert!(cm.has_lyrics);
+    assert!(cm.note_count >= 12);
+
+    let rtttl = b"Beep:d=8,o=5,b=150:c,e,g,c6,p,g,e,c\n";
+    let rtttl_info = inspect_bytes(rtttl, Some(Path::new("beep.rtttl"))).expect("inspect rtttl");
+    assert_eq!(rtttl_info.format, Format::Rtttl);
+    assert_eq!(rtttl_info.music.as_ref().expect("rtttl").note_count, 7);
+
+    let chip_mml = b"; Export2 MML\n#TITLE Chip\nt140 l8 o5 c e g > c;\nt140 l4 o3 c g\n";
+    let chip_info = inspect_bytes(chip_mml, Some(Path::new("chip.mml"))).expect("inspect mml");
+    assert_eq!(chip_info.format, Format::Mml);
+    assert_eq!(chip_info.music.as_ref().expect("mml").track_count, 2);
+
+    // 3. Structural operations: transpose, tempo, quantize, velocity normalize, humanize, trim, merge
+    let shifted = process_bytes(
+        &midi.bytes,
+        None,
+        &[
+            Operation::MusicTranspose { semitones: 5 },
+            Operation::MusicTempo {
+                bpm: Some(240.0),
+                scale: None,
+            },
+            Operation::MusicQuantize {
+                grid_divisions: 16,
+                strength: 1.0,
+            },
+            Operation::MusicVelocityNormalize {
+                target: 100,
+                min_vel: 40,
+                max_vel: 120,
+            },
+            Operation::MusicHumanize {
+                timing_ms: 8.0,
+                velocity_range: 6,
+            },
+            Operation::MusicMerge,
+        ],
+        Some(Format::Midi),
+        None,
+    )
+    .expect("music ops");
+    let sm = shifted.after.music.as_ref().expect("shifted music");
+    assert_eq!(sm.min_pitch, Some(65)); // C4 (60) + 5 = F4 (65)
+    assert!((sm.tempo_bpm - 240.0).abs() < 1.0);
+    assert_eq!(sm.track_count, 1);
+
+    // 4. Piano-Roll SVG, PNG, polyphonic WAV synth, LRC lyrics, CSV report, explode & merge
+    let roll_svg = process_bytes(&midi.bytes, None, &[], Some(Format::Svg), None).expect("midi -> svg");
+    assert!(String::from_utf8_lossy(&roll_svg.bytes).contains("id=\"piano-roll-notes\""));
+    let roll_png = process_bytes(&midi.bytes, None, &[], Some(Format::Png), None).expect("midi -> png");
+    assert!(roll_png.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let synth_wav = process_bytes(cho, Some(Path::new("song.cho")), &[], Some(Format::Wav), None)
+        .expect("chordpro -> wav");
+    assert!(synth_wav.bytes.starts_with(b"RIFF"));
+    let lrc = process_bytes(cho, Some(Path::new("song.cho")), &[], Some(Format::Lrc), None)
+        .expect("chordpro -> lrc");
+    assert!(String::from_utf8_lossy(&lrc.bytes).contains("[00:"));
+
+    let exploded = explode_bytes(chip_mml, Some(Path::new("chip.mml"))).expect("explode mml");
+    assert!(exploded.receipt.file_count >= 3); // 2 channels + piano_roll.svg
+
+    let merged = merge_music(&[(Format::Abc, abc), (Format::Rtttl, rtttl)], Format::Midi)
+        .expect("merge music");
+    assert_eq!(inspect_bytes(&merged, None).expect("inspect merged").music.as_ref().expect("m").track_count, 2);
+
+    // 5. Policy check + NL compiler
+    let pol = AssetPolicy {
+        max_music_polyphony: Some(1),
+        ..Default::default()
+    };
+    let chk = check_bytes("prelude.musicxml", score_xml, &pol, false).expect("check music");
+    assert!(chk.violations.iter().any(|v| v.code == "max-music-polyphony"));
+
+    let nl = compile_natural_language_recipe("transpose up 3 semitones 140 bpm quantize 16th to musicxml");
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::MusicXml));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MusicTranspose { semitones: 3 })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MusicQuantize { grid_divisions: 16, .. })));
 }

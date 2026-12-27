@@ -49,14 +49,15 @@ pub use crate::engines::data::merge_data_to_xlsx;
 pub use crate::engines::document::{merge_documents_to_pdf, merge_pdfs};
 pub use crate::engines::geo::merge_geo;
 pub use crate::engines::localization::merge_localizations;
+pub use crate::engines::music::merge_music;
 pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};
 pub use crate::format::{Format, MediaKind};
 pub use crate::inspect::{
     AnimationInfo, AssetInspection, BioInfo, BioRecordPreview, CadInfo, CadLayerPreview,
     CatalogPreviewRow, DataColumnInfo, DataInfo, DocumentInfo, GeoFeaturePreview, GeoInfo,
-    LayerInfo, LocalizationInfo, MaterialInfo, PhotoInfo, Scene3dInfo, SubtitleCuePreview,
-    SubtitleInfo, VideoInfo,
+    LayerInfo, LocalizationInfo, MaterialInfo, MusicInfo, MusicTrackPreview, PhotoInfo,
+    Scene3dInfo, SubtitleCuePreview, SubtitleInfo, VideoInfo,
 };
 pub use crate::macos::{
     AneInferResult, AppleMlProbe, MacOsCapabilities, VisionClassifyResult, VisionLabel,

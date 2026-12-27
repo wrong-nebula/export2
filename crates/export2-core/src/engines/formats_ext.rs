@@ -28,7 +28,7 @@ use crate::engines::audio::PcmAudio;
 use crate::engines::mesh_pro::TriMesh;
 use crate::error::{Error, Result};
 use crate::format::Format;
-use crate::inspect::{AnimationInfo, AssetInspection};
+use crate::inspect::AssetInspection;
 use crate::macos;
 
 // ---------------------------------------------------------------------------
@@ -1463,20 +1463,4 @@ pub(crate) fn encode_glsl_shader(colors: &[String]) -> String {
 pub(crate) fn encode_data_uri(format: Format, bytes: &[u8]) -> String {
     let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
     format!("data:{};base64,{b64}\n", format.mime_type())
-}
-
-/// Inspects a Standard MIDI file (`.mid`).
-pub(crate) fn inspect_midi(bytes: &[u8]) -> Result<AssetInspection> {
-    let audio = decode_midi_to_pcm(bytes)?;
-    let mut info = AssetInspection::new(Format::Midi, bytes.len());
-    info.width = Some(audio.sample_rate);
-    info.height = Some(1);
-    info.colors = vec!["#7c3aed".to_owned(), "#2563eb".to_owned(), "#10b981".to_owned()];
-    info.animation = Some(AnimationInfo {
-        fps: Some(120.0),
-        frames: Some(audio.frame_count() as f64),
-        duration_secs: Some(audio.duration_secs()),
-        clips: vec![format!("MIDI Synth ({:.2}s)", audio.duration_secs())],
-    });
-    Ok(info)
 }

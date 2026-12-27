@@ -1473,6 +1473,95 @@ export function getSampleAssets(): SampleAsset[] {
       kindLabel: "Tajima DST · 2 threads",
       bytesBase64: buildSampleDstBase64(),
     },
+    {
+      id: "sample-musicxml",
+      label: "MusicXML Score",
+      name: "prelude.musicxml",
+      kindLabel: "MusicXML 4.0 · Piano",
+      bytesBase64: utf8ToBase64(
+        '<?xml version="1.0" encoding="UTF-8"?>\n' +
+          '<score-partwise version="4.0">\n' +
+          "  <work><work-title>Studio Prelude in C</work-title></work>\n" +
+          '  <identification><creator type="composer">Export2 Studio</creator></identification>\n' +
+          '  <part-list><score-part id="P1"><part-name>Grand Piano</part-name></score-part></part-list>\n' +
+          '  <part id="P1">\n' +
+          '    <measure number="1">\n' +
+          "      <attributes><divisions>2</divisions><key><fifths>0</fifths><mode>major</mode></key><time><beats>4</beats><beat-type>4</beat-type></time></attributes>\n" +
+          '      <direction><sound tempo="116"/></direction>\n' +
+          "      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type><lyric><text>Dawn</text></lyric></note>\n" +
+          "      <note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type><lyric><text>light</text></lyric></note>\n" +
+          "      <note><pitch><step>G</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type><lyric><text>o-</text></lyric></note>\n" +
+          "      <note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><type>quarter</type><lyric><text>ver</text></lyric></note>\n" +
+          "    </measure>\n" +
+          '    <measure number="2">\n' +
+          "      <note><pitch><step>A</step><octave>4</octave></pitch><duration>4</duration><type>half</type></note>\n" +
+          "      <note><chord/><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><type>half</type></note>\n" +
+          "      <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><type>half</type></note>\n" +
+          "      <note><chord/><pitch><step>B</step><octave>4</octave></pitch><duration>4</duration><type>half</type></note>\n" +
+          "    </measure>\n" +
+          "  </part>\n" +
+          "</score-partwise>\n",
+      ),
+    },
+    {
+      id: "sample-abc",
+      label: "ABC Folk Tune",
+      name: "harbor-jig.abc",
+      kindLabel: "ABC v2.1 · 6/8 Jig",
+      bytesBase64: utf8ToBase64(
+        "X:1\nT:Harbor Morning Jig\nC:Traditional\nM:6/8\nL:1/8\nQ:1/4=126\nK:G\n" +
+          '"G" G2B d2g | "C" e2c A2G | "D" F2A d2c | "G" B3 G3 |\n' +
+          '"Em" E2G B2e | "C" c2e g2e | "D" d2B A2F | "G" G3 G3 |]\n',
+      ),
+    },
+    {
+      id: "sample-lilypond",
+      label: "LilyPond Etude",
+      name: "etude.ly",
+      kindLabel: "LilyPond · 2 Staves",
+      bytesBase64: utf8ToBase64(
+        '\\version "2.24.0"\n\\header {\n  title = "Arpeggio Etude"\n  composer = "Export2 Studio"\n}\n' +
+          "\\score {\n  <<\n" +
+          "    \\new Staff {\n      \\tempo 4 = 108 \\time 4/4 \\key d \\major\n" +
+          "      d'8 fis'8 a'8 d''8 cis''4 a'4 | b'8 g'8 e'8 b'8 a'2 |\n    }\n" +
+          "    \\new Staff {\n      \\time 4/4 \\key d \\major\n" +
+          "      d2 a2 | g2 d2 |\n    }\n" +
+          "  >>\n}\n",
+      ),
+    },
+    {
+      id: "sample-chordpro",
+      label: "ChordPro Song",
+      name: "campfire.cho",
+      kindLabel: "ChordPro · Lead Sheet",
+      bytesBase64: utf8ToBase64(
+        "{title: Starlight Road}\n{artist: Acoustic Trio}\n{key: C}\n{tempo: 98}\n\n" +
+          "[C]Walking down the [G]midnight lane\n" +
+          "[Am]Listening to the [F]summer rain\n" +
+          "[C]Chords are ringing [G]clear and bright\n" +
+          "[F]Carrying us [G]through the [C]night\n",
+      ),
+    },
+    {
+      id: "sample-rtttl",
+      label: "Retro RTTTL",
+      name: "retro-beep.rtttl",
+      kindLabel: "RTTTL · Ringtone",
+      bytesBase64: utf8ToBase64(
+        "ArcadeBeep:d=8,o=5,b=150:c,e,g,c6,p,g,e,c,4f,4a,4c6,2g\n",
+      ),
+    },
+    {
+      id: "sample-mml",
+      label: "Chiptune MML",
+      name: "chiptune-8bit.mml",
+      kindLabel: "MML · 2-Ch Synth",
+      bytesBase64: utf8ToBase64(
+        "; Export2 MML\n#TITLE Neon Runner 8-Bit\n" +
+          "t144 l8 o5 c e g > c < b g e d c e g > c < g4 r4;\n" +
+          "t144 l4 o3 c g a f c g c2\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

@@ -580,6 +580,72 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: format!("cad-rotate angle_deg must be finite, got {angle_deg}"),
                 });
             }
+            Operation::MusicTranspose { semitones } if !(-48..=48).contains(semitones) => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!("music-transpose semitones must be in -48..=48, got {semitones}"),
+                });
+            }
+            Operation::MusicTempo { bpm, scale } => {
+                if let Some(b) = bpm
+                    && (!b.is_finite() || !(20.0..=360.0).contains(b))
+                {
+                    return Err(Error::InvalidRecipe {
+                        detail: format!("music-tempo bpm must be in 20..=360, got {b}"),
+                    });
+                }
+                if let Some(s) = scale
+                    && (!s.is_finite() || !(0.25..=4.0).contains(s))
+                {
+                    return Err(Error::InvalidRecipe {
+                        detail: format!("music-tempo scale must be in 0.25..=4.0, got {s}"),
+                    });
+                }
+            }
+            Operation::MusicQuantize {
+                grid_divisions,
+                strength,
+            } if !matches!(grid_divisions, 4 | 8 | 12 | 16 | 24 | 32)
+                || !strength.is_finite()
+                || !(0.0..=1.0).contains(strength) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "music-quantize requires grid_divisions in {{4,8,12,16,24,32}} and strength in 0..=1, got {grid_divisions} / {strength}"
+                    ),
+                });
+            }
+            Operation::MusicVelocityNormalize {
+                target,
+                min_vel,
+                max_vel,
+            } if *target == 0 || *target > 127 || *min_vel == 0 || *max_vel > 127 || *min_vel > *max_vel => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "music-velocity-normalize requires 1 <= min_vel <= max_vel <= 127 and target in 1..=127, got target={target}, min={min_vel}, max={max_vel}"
+                    ),
+                });
+            }
+            Operation::MusicTrim {
+                start_beats,
+                end_beats,
+            } if !start_beats.is_finite()
+                || *start_beats < 0.0
+                || end_beats.is_some_and(|e| !e.is_finite() || e <= *start_beats) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "music-trim requires start_beats >= 0 and optional end_beats > start_beats".to_owned(),
+                });
+            }
+            Operation::MusicHumanize {
+                timing_ms,
+                velocity_range,
+            } if !timing_ms.is_finite() || !(0.0..=100.0).contains(timing_ms) || *velocity_range > 64 => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "music-humanize requires timing_ms in 0..=100 and velocity_range <= 64, got {timing_ms}ms / {velocity_range}"
+                    ),
+                });
+            }
             _ => {}
         }
     }
@@ -1822,6 +1888,73 @@ pub enum Operation {
         #[serde(default = "default_cad_rotate_deg")]
         angle_deg: f64,
     },
+    /// Transpose all non-percussion musical notes and chords by `semitones` (`-48..=48`).
+    MusicTranspose {
+        /// Semitone shift (`+12` = up one octave, `-2` = down a whole step).
+        semitones: i8,
+    },
+    /// Set absolute tempo BPM (`20..=360`) or scale all tempo events by `scale` (`0.25..=4.0`).
+    MusicTempo {
+        /// Optional absolute tempo in beats per minute (`20..=360`).
+        #[serde(default)]
+        bpm: Option<f64>,
+        /// Optional tempo multiplier (`0.25..=4.0`, e.g. `1.25` for 25% faster).
+        #[serde(default)]
+        scale: Option<f64>,
+    },
+    /// Snap note start times to a musical grid (`4`, `8`, `12`, `16`, `24`, or `32` divisions per whole note).
+    MusicQuantize {
+        /// Grid subdivision per whole note (`4`=quarter, `8`=eighth, `16`=sixteenth; defaults to `16`).
+        #[serde(default = "default_music_quantize_grid")]
+        grid_divisions: u16,
+        /// Quantize pull strength (`0.0..=1.0`, defaults to `1.0`).
+        #[serde(default = "default_music_quantize_strength")]
+        strength: f64,
+    },
+    /// Normalize and clamp MIDI/score note velocities toward `target` within `[min_vel, max_vel]`.
+    MusicVelocityNormalize {
+        /// Target mean velocity (`1..=127`, defaults to `96`).
+        #[serde(default = "default_music_vel_target")]
+        target: u8,
+        /// Minimum allowed velocity (`1..=127`, defaults to `32`).
+        #[serde(default = "default_music_vel_min")]
+        min_vel: u8,
+        /// Maximum allowed velocity (`1..=127`, defaults to `120`).
+        #[serde(default = "default_music_vel_max")]
+        max_vel: u8,
+    },
+    /// Keep or remove music tracks by name/index substring, or strip MIDI percussion (channel 10).
+    MusicFilterTracks {
+        /// Optional allow-list of track name substrings to keep.
+        #[serde(default)]
+        keep_tracks: Vec<String>,
+        /// Optional deny-list of track name substrings to drop.
+        #[serde(default)]
+        strip_tracks: Vec<String>,
+        /// Drop channel-10 (index 9) percussion tracks when `true`.
+        #[serde(default)]
+        strip_percussion: bool,
+    },
+    /// Trim a score or MIDI sequence to a beat range `[start_beats, end_beats]`, rebasing start to beat 0.
+    MusicTrim {
+        /// Start beat offset (0-based quarter notes, defaults to `0.0`).
+        #[serde(default)]
+        start_beats: f64,
+        /// Optional exclusive end beat offset (quarter notes).
+        #[serde(default)]
+        end_beats: Option<f64>,
+    },
+    /// Apply deterministic micro-timing and velocity humanization to mechanical/quantized notes.
+    MusicHumanize {
+        /// Maximum micro-timing offset in milliseconds (`0..=100`, defaults to `12.0`).
+        #[serde(default = "default_music_humanize_ms")]
+        timing_ms: f64,
+        /// Maximum velocity variation (`0..=64`, defaults to `10`).
+        #[serde(default = "default_music_humanize_vel")]
+        velocity_range: u8,
+    },
+    /// Merge all tracks in a score or MIDI file into a single unified multi-voice track.
+    MusicMerge,
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -1836,6 +1969,34 @@ pub enum Operation {
 
 const fn default_print_dpi() -> u32 {
     300
+}
+
+const fn default_music_quantize_grid() -> u16 {
+    16
+}
+
+const fn default_music_quantize_strength() -> f64 {
+    1.0
+}
+
+const fn default_music_vel_target() -> u8 {
+    96
+}
+
+const fn default_music_vel_min() -> u8 {
+    32
+}
+
+const fn default_music_vel_max() -> u8 {
+    120
+}
+
+const fn default_music_humanize_ms() -> f64 {
+    12.0
+}
+
+const fn default_music_humanize_vel() -> u8 {
+    10
 }
 
 const fn default_bleed_mm() -> f32 {
@@ -2220,6 +2381,14 @@ impl Operation {
             Self::CadExtrude { .. } => "cad-extrude",
             Self::CadMirror { .. } => "cad-mirror",
             Self::CadRotate { .. } => "cad-rotate",
+            Self::MusicTranspose { .. } => "music-transpose",
+            Self::MusicTempo { .. } => "music-tempo",
+            Self::MusicQuantize { .. } => "music-quantize",
+            Self::MusicVelocityNormalize { .. } => "music-velocity-normalize",
+            Self::MusicFilterTracks { .. } => "music-filter-tracks",
+            Self::MusicTrim { .. } => "music-trim",
+            Self::MusicHumanize { .. } => "music-humanize",
+            Self::MusicMerge => "music-merge",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

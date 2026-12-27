@@ -313,7 +313,17 @@ pub(crate) fn process(
     ops: &[Operation],
     quality: Option<u8>,
 ) -> Result<(Vec<u8>, Vec<String>)> {
-    let mut audio = decode_audio(format, bytes)?;
+    let audio = decode_audio(format, bytes)?;
+    encode_pcm_target(format, audio, target, ops, quality)
+}
+
+pub(crate) fn encode_pcm_target(
+    format: Format,
+    mut audio: PcmAudio,
+    target: Format,
+    ops: &[Operation],
+    quality: Option<u8>,
+) -> Result<(Vec<u8>, Vec<String>)> {
     let mut log = audio.apply_ops(ops);
 
     match target {

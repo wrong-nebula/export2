@@ -50,6 +50,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         geo: None,
         bio: None,
         cad: None,
+        music: None,
         export_targets: Format::Psd.export_targets().to_vec(),
     })
 }

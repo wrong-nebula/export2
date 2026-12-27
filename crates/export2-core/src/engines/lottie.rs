@@ -76,6 +76,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         geo: None,
         bio: None,
         cad: None,
+        music: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -328,6 +329,14 @@ pub(crate) fn process(
             | Operation::CadExtrude { .. }
             | Operation::CadMirror { .. }
             | Operation::CadRotate { .. }
+            | Operation::MusicTranspose { .. }
+            | Operation::MusicTempo { .. }
+            | Operation::MusicQuantize { .. }
+            | Operation::MusicVelocityNormalize { .. }
+            | Operation::MusicFilterTracks { .. }
+            | Operation::MusicTrim { .. }
+            | Operation::MusicHumanize { .. }
+            | Operation::MusicMerge
             | Operation::Exec { .. } => {}
         }
     }

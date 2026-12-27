@@ -20,7 +20,7 @@ use walkdir::WalkDir;
 
 use crate::engines::{
     audio, bio, cad, codegen, data, document, font, formats_ext, geo, glb, localization, lottie,
-    mesh_pro, palette, photo, psd, raster, subtitle, svg, video,
+    mesh_pro, music, palette, photo, psd, raster, subtitle, svg, video,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -226,6 +226,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Step
         | Format::Iges
         | Format::Dst => cad::inspect(format, bytes),
+        Format::Midi
+        | Format::MusicXml
+        | Format::Mxl
+        | Format::Abc
+        | Format::LilyPond
+        | Format::ChordPro
+        | Format::Rtttl
+        | Format::Mml
+        | Format::MidCsv => music::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -283,7 +292,6 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Mp3
         | Format::Ogg
         | Format::Opus => audio::inspect(format, bytes),
-        Format::Midi => formats_ext::inspect_midi(bytes),
         Format::Ase | Format::Gpl | Format::Aco | Format::Cube => palette::inspect(format, bytes),
         Format::Mp4
         | Format::Mov
@@ -696,6 +704,15 @@ pub fn process_bytes_with_options(
         | Format::Step
         | Format::Iges
         | Format::Dst => cad::process(source_format, bytes, output_format, ops, quality)?,
+        Format::Midi
+        | Format::MusicXml
+        | Format::Mxl
+        | Format::Abc
+        | Format::LilyPond
+        | Format::ChordPro
+        | Format::Rtttl
+        | Format::Mml
+        | Format::MidCsv => music::process(source_format, bytes, output_format, ops, quality)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -760,7 +777,6 @@ pub fn process_bytes_with_options(
         | Format::Au
         | Format::Caf
         | Format::Flac
-        | Format::Midi
         | Format::M4a
         | Format::Mp3
         | Format::Ogg

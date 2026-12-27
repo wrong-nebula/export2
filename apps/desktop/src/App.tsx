@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1052,6 +1052,67 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "cad-rotate", angle_deg: 90 }),
   },
   {
+    key: "music-transpose",
+    label: "Transpose Music",
+    desc: "Shift non-percussion notes and chords by semitones (-48..+48) and update key signature",
+    group: "Music & MIDI",
+    create: () => ({ op: "music-transpose", semitones: 2 }),
+  },
+  {
+    key: "music-tempo",
+    label: "Set / Scale Tempo",
+    desc: "Set absolute BPM (20..360) or multiply all tempo map events (0.25x..4.0x)",
+    group: "Music & MIDI",
+    create: () => ({ op: "music-tempo", bpm: 132, scale: null }),
+  },
+  {
+    key: "music-quantize",
+    label: "Quantize Rhythm",
+    desc: "Snap note start ticks and durations to 1/4, 1/8, 1/12, 1/16, or 1/32 grid",
+    group: "Music & MIDI",
+    create: () => ({ op: "music-quantize", grid_divisions: 16, strength: 1.0 }),
+  },
+  {
+    key: "music-velocity-normalize",
+    label: "Normalize Velocity",
+    desc: "Balance note dynamics toward a target velocity within min/max bounds (1..127)",
+    group: "Music & MIDI",
+    create: () => ({ op: "music-velocity-normalize", target: 96, min_vel: 32, max_vel: 120 }),
+  },
+  {
+    key: "music-filter-tracks",
+    label: "Filter Music Tracks",
+    desc: "Keep or drop tracks by name/index, or strip MIDI channel 10 percussion",
+    group: "Music & MIDI",
+    create: () => ({
+      op: "music-filter-tracks",
+      keep_tracks: [],
+      strip_tracks: [],
+      strip_percussion: true,
+    }),
+  },
+  {
+    key: "music-trim",
+    label: "Trim Beats",
+    desc: "Extract a beat range [start, end] from a score or MIDI sequence and rebase to beat 0",
+    group: "Music & MIDI",
+    create: () => ({ op: "music-trim", start_beats: 0, end_beats: 8 }),
+  },
+  {
+    key: "music-humanize",
+    label: "Humanize Groove",
+    desc: "Deterministic micro-timing (+/- ms) and velocity groove variation",
+    group: "Music & MIDI",
+    create: () => ({ op: "music-humanize", timing_ms: 12, velocity_range: 10 }),
+  },
+  {
+    key: "music-merge",
+    label: "Merge Music Tracks",
+    desc: "Collapse all tracks into a single unified multi-voice score or MIDI track",
+    group: "Music & MIDI",
+    create: () => ({ op: "music-merge" }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1409,6 +1470,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   geo: ["geo-simplify", "geo-round-precision", "geo-rewind", "geo-strip-properties"],
   bio: ["bio-reverse-complement", "bio-trim-quality", "bio-strip-hetatm", "bio-center-molecule"],
   cad: ["cad-normalize-origin", "cad-optimize-toolpath", "cad-panelize", "cad-offset"],
+  music: ["music-transpose", "music-tempo", "music-quantize", "music-humanize"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -2761,6 +2823,7 @@ export function App() {
       geo: ["svg", "kml", "gpx", "topojson", "geojson"],
       bio: ["svg", "fasta", "mmcif", "stl", "xlsx"],
       cad: ["svg", "dxf", "gcode", "gerber", "stl"],
+      music: ["svg", "wav", "midi", "musicxml", "abc"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -4314,6 +4377,75 @@ export function App() {
                             onClick={() => addOp({ op: "cad-mirror", axis: "x" })}
                           >
                             + Mirror X
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.inspection.music && (
+                      <div className="dock-row">
+                        <span className="dock-label">Music & MIDI</span>
+                        <div className="pill-list">
+                          <Pill mono>
+                            {selected.inspection.music.tempo_bpm.toFixed(0)} BPM ·{" "}
+                            {selected.inspection.music.time_signature} ·{" "}
+                            {selected.inspection.music.key_signature}
+                          </Pill>
+                          <Pill mono>
+                            {selected.inspection.music.track_count} tracks ·{" "}
+                            {selected.inspection.music.note_count} notes · poly{" "}
+                            {selected.inspection.music.max_polyphony}
+                          </Pill>
+                          {selected.inspection.music.pitch_range && (
+                            <Pill mono>{selected.inspection.music.pitch_range}</Pill>
+                          )}
+                          <Pill mono>{selected.inspection.music.duration_secs.toFixed(2)}s</Pill>
+                          <Pill
+                            title="Transpose non-percussion notes and chords up +2 semitones"
+                            onClick={() => addOp({ op: "music-transpose", semitones: 2 })}
+                          >
+                            + Transpose +2
+                          </Pill>
+                          <Pill
+                            title="Set tempo to 140 BPM"
+                            onClick={() => addOp({ op: "music-tempo", bpm: 140, scale: null })}
+                          >
+                            + 140 BPM
+                          </Pill>
+                          <Pill
+                            title="Snap notes to 1/16 rhythmic grid"
+                            onClick={() =>
+                              addOp({ op: "music-quantize", grid_divisions: 16, strength: 1.0 })
+                            }
+                          >
+                            + Quantize 1/16
+                          </Pill>
+                          <Pill
+                            title="Add deterministic +/-12ms groove humanization"
+                            onClick={() =>
+                              addOp({ op: "music-humanize", timing_ms: 12, velocity_range: 10 })
+                            }
+                          >
+                            + Humanize
+                          </Pill>
+                          <Pill
+                            title="Strip MIDI channel 10 percussion tracks"
+                            onClick={() =>
+                              addOp({
+                                op: "music-filter-tracks",
+                                keep_tracks: [],
+                                strip_tracks: [],
+                                strip_percussion: true,
+                              })
+                            }
+                          >
+                            + Strip Drums
+                          </Pill>
+                          <Pill
+                            title="Collapse all tracks into one unified multi-voice track"
+                            onClick={() => addOp({ op: "music-merge" })}
+                          >
+                            + Merge Tracks
                           </Pill>
                         </div>
                       </div>
@@ -8185,6 +8317,266 @@ function OperationEditor({
               numeric
               value={op.angle_deg}
               onChange={(e) => onChange({ ...op, angle_deg: Number(e.target.value) || 0 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "music-transpose" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Semitones (-48..48)</span>
+            <Input
+              type="number"
+              min={-48}
+              max={48}
+              step={1}
+              numeric
+              value={op.semitones}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  semitones: Math.max(-48, Math.min(48, Math.round(Number(e.target.value) || 0))),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "music-tempo" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Target BPM</span>
+            <Input
+              type="number"
+              min={20}
+              max={360}
+              step={2}
+              numeric
+              value={op.bpm ?? ""}
+              placeholder="e.g. 128"
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                onChange({
+                  ...op,
+                  bpm: raw ? Math.max(20, Math.min(360, Number(raw) || 120)) : null,
+                });
+              }}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Or Scale (x)</span>
+            <Input
+              type="number"
+              min={0.25}
+              max={4}
+              step={0.05}
+              numeric
+              value={op.scale ?? ""}
+              placeholder="e.g. 1.2"
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                onChange({
+                  ...op,
+                  scale: raw ? Math.max(0.25, Math.min(4, Number(raw) || 1)) : null,
+                });
+              }}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "music-quantize" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Grid</span>
+            <Select
+              ariaLabel="Quantize grid"
+              value={String(op.grid_divisions)}
+              options={[
+                { value: "4", label: "1/4 (Quarter)" },
+                { value: "8", label: "1/8 (Eighth)" },
+                { value: "12", label: "1/12 (Triplet)" },
+                { value: "16", label: "1/16 (Sixteenth)" },
+                { value: "32", label: "1/32 (Thirty-second)" },
+              ]}
+              onChange={(next) => onChange({ ...op, grid_divisions: Number(next) || 16 })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Strength (0..1)</span>
+            <Input
+              type="number"
+              min={0}
+              max={1}
+              step={0.1}
+              numeric
+              value={op.strength}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  strength: Math.max(0, Math.min(1, Number(e.target.value) || 0)),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "music-velocity-normalize" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Target Vel</span>
+            <Input
+              type="number"
+              min={1}
+              max={127}
+              numeric
+              value={op.target}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  target: Math.max(1, Math.min(127, Math.round(Number(e.target.value) || 96))),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Min</span>
+            <Input
+              type="number"
+              min={1}
+              max={127}
+              numeric
+              value={op.min_vel}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  min_vel: Math.max(1, Math.min(127, Math.round(Number(e.target.value) || 32))),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max</span>
+            <Input
+              type="number"
+              min={1}
+              max={127}
+              numeric
+              value={op.max_vel}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  max_vel: Math.max(1, Math.min(127, Math.round(Number(e.target.value) || 120))),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "music-filter-tracks" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Keep Tracks</span>
+            <Input
+              type="text"
+              value={op.keep_tracks.join(", ")}
+              placeholder="e.g. Piano, Lead"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  keep_tracks: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Strip Drums</span>
+            <Select
+              ariaLabel="Strip percussion"
+              value={op.strip_percussion ? "yes" : "no"}
+              options={[
+                { value: "yes", label: "Yes (Drop Ch 10)" },
+                { value: "no", label: "Keep Drums" },
+              ]}
+              onChange={(next) => onChange({ ...op, strip_percussion: next === "yes" })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "music-trim" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Start Beat</span>
+            <Input
+              type="number"
+              min={0}
+              step={1}
+              numeric
+              value={op.start_beats}
+              onChange={(e) =>
+                onChange({ ...op, start_beats: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>End Beat</span>
+            <Input
+              type="number"
+              min={0.5}
+              step={1}
+              numeric
+              value={op.end_beats ?? ""}
+              placeholder="End"
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                onChange({ ...op, end_beats: raw ? Math.max(0.5, Number(raw) || 8) : null });
+              }}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "music-humanize" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Timing (+/- ms)</span>
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              step={2}
+              numeric
+              value={op.timing_ms}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  timing_ms: Math.max(0, Math.min(100, Number(e.target.value) || 12)),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Vel Jitter (+/-)</span>
+            <Input
+              type="number"
+              min={0}
+              max={64}
+              numeric
+              value={op.velocity_range}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  velocity_range: Math.max(0, Math.min(64, Math.round(Number(e.target.value) || 10))),
+                })
+              }
             />
           </label>
         </div>

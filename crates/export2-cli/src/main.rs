@@ -15,7 +15,7 @@ use export2_core::{
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
     inspect_file, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf, merge_geo,
-    merge_localizations, pack_atlas, probe_video_accel, process_bytes_with_options,
+    merge_localizations, merge_music, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -476,6 +476,79 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Music, MIDI, sheet notation, lead sheet & chiptune pipeline (`midi`, `musicxml`, `mxl`, `abc`, `lilypond`, `chordpro`, `rtttl`, `mml`, `midcsv`, `wav`, `svg`).
+    Music(Box<MusicArgs>),
+
+    /// Merge multiple music/MIDI/notation files into one multi-track score or MIDI sequence.
+    MusicMerge {
+        /// Ordered input music files to combine as tracks.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged file path (`.mid`, `.musicxml`, `.mxl`, `.abc`, `.ly`, `.midcsv`, `.wav`, `.svg`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+struct MusicArgs {
+    /// Input music file (`mid`, `musicxml`, `mxl`, `abc`, `ly`, `cho`, `rtttl`, `mml`, `midcsv`).
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format (`midi`, `musicxml`, `mxl`, `abc`, `lilypond`, `chordpro`, `rtttl`, `mml`, `midcsv`, `wav`, `flac`, `svg`, `png`, `pdf`, `lrc`, `srt`).
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Transpose non-percussion notes and chords by semitones (`-48..=48`).
+    #[arg(long, allow_hyphen_values = true)]
+    transpose: Option<i8>,
+    /// Set absolute tempo in BPM (`20..=360`).
+    #[arg(long)]
+    bpm: Option<f64>,
+    /// Scale all tempo events by a factor (`0.25..=4.0`).
+    #[arg(long)]
+    tempo_scale: Option<f64>,
+    /// Quantize note starts to musical grid (`4`, `8`, `12`, `16`, `24`, `32`).
+    #[arg(long)]
+    quantize: Option<u16>,
+    /// Quantize pull strength (`0.0..=1.0`, defaults to `1.0`).
+    #[arg(long, default_value_t = 1.0)]
+    quantize_strength: f64,
+    /// Normalize note velocities toward target (`1..=127`, e.g. `96`).
+    #[arg(long)]
+    normalize_velocity: Option<u8>,
+    /// Keep only tracks matching these name substrings or 1-based indices.
+    #[arg(long)]
+    keep_track: Vec<String>,
+    /// Strip tracks matching these name substrings or 1-based indices.
+    #[arg(long)]
+    strip_track: Vec<String>,
+    /// Strip MIDI channel 10 (index 9) percussion tracks.
+    #[arg(long)]
+    strip_percussion: bool,
+    /// Trim starting at beat offset (0-based quarter notes).
+    #[arg(long)]
+    trim_start_beats: Option<f64>,
+    /// Trim ending at exclusive beat offset (quarter notes).
+    #[arg(long)]
+    trim_end_beats: Option<f64>,
+    /// Humanize micro-timing by +/- milliseconds (`0..=100`).
+    #[arg(long)]
+    humanize_ms: Option<f64>,
+    /// Humanize velocity by +/- range (`0..=64`, defaults to `10`).
+    #[arg(long, default_value_t = 10)]
+    humanize_vel: u8,
+    /// Collapse all tracks into a single unified multi-voice track.
+    #[arg(long)]
+    merge_tracks: bool,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1310,6 +1383,8 @@ fn main() -> Result<()> {
                 max_cad_entities,
                 max_cad_width_mm,
                 min_cad_feature_mm,
+                max_music_polyphony: None,
+                max_music_notes: None,
             },
             fix,
             json,
@@ -1517,6 +1592,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_cad_merge(&inputs, &output, format),
+        Command::Music(args) => cmd_music(&args),
+        Command::MusicMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_music_merge(&inputs, &output, format),
     }
 }
 
@@ -1974,6 +2055,123 @@ fn cmd_cad(args: &CadArgs) -> Result<()> {
     } else {
         println!(
             "Export² cad: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_music_merge(inputs: &[PathBuf], output: &Path, explicit_format: Option<Format>) -> Result<()> {
+    let mut loaded: Vec<(Format, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let fmt = Format::detect(Some(p), &bytes)
+            .with_context(|| format!("detecting format for {}", p.display()))?;
+        loaded.push((fmt, bytes));
+    }
+    let slices: Vec<(Format, &[u8])> = loaded.iter().map(|(f, b)| (*f, b.as_slice())).collect();
+    let target = explicit_format
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Midi);
+    let merged = merge_music(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² music-merge: {} files -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_music(args: &MusicArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if let Some(semitones) = args.transpose {
+        ops.push(Operation::MusicTranspose { semitones });
+    }
+    if args.bpm.is_some() || args.tempo_scale.is_some() {
+        ops.push(Operation::MusicTempo {
+            bpm: args.bpm,
+            scale: args.tempo_scale,
+        });
+    }
+    if let Some(grid_divisions) = args.quantize {
+        ops.push(Operation::MusicQuantize {
+            grid_divisions,
+            strength: args.quantize_strength,
+        });
+    }
+    if let Some(target) = args.normalize_velocity {
+        ops.push(Operation::MusicVelocityNormalize {
+            target,
+            min_vel: 32,
+            max_vel: 120,
+        });
+    }
+    if !args.keep_track.is_empty() || !args.strip_track.is_empty() || args.strip_percussion {
+        ops.push(Operation::MusicFilterTracks {
+            keep_tracks: args.keep_track.clone(),
+            strip_tracks: args.strip_track.clone(),
+            strip_percussion: args.strip_percussion,
+        });
+    }
+    if args.trim_start_beats.is_some() || args.trim_end_beats.is_some() {
+        ops.push(Operation::MusicTrim {
+            start_beats: args.trim_start_beats.unwrap_or(0.0),
+            end_beats: args.trim_end_beats,
+        });
+    }
+    if let Some(timing_ms) = args.humanize_ms {
+        ops.push(Operation::MusicHumanize {
+            timing_ms,
+            velocity_range: args.humanize_vel,
+        });
+    }
+    if args.merge_tracks {
+        ops.push(Operation::MusicMerge);
+    }
+    let target = args.format.or_else(|| {
+        args.output
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(|e| e.parse::<Format>().ok())
+    });
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "music_after": res.after.music,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² music: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),

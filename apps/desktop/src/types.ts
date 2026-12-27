@@ -167,7 +167,15 @@ export type Format =
   | "excellon"
   | "kicad-pcb"
   | "iges"
-  | "dst";
+  | "dst"
+  | "musicxml"
+  | "mxl"
+  | "abc"
+  | "lilypond"
+  | "chordpro"
+  | "rtttl"
+  | "mml"
+  | "midcsv";
 
 export type MediaKind =
   | "raster"
@@ -185,7 +193,8 @@ export type MediaKind =
   | "localization"
   | "geo"
   | "bio"
-  | "cad";
+  | "cad"
+  | "music";
 
 export interface LayerInfo {
   name: string;
@@ -396,6 +405,36 @@ export interface CadInfo {
   preview_layers: CadLayerPreview[];
 }
 
+export interface MusicTrackPreview {
+  name: string;
+  channel: number;
+  program: number;
+  instrument: string;
+  note_count: number;
+  pitch_range: string;
+}
+
+export interface MusicInfo {
+  music_kind: string;
+  title?: string | null;
+  composer?: string | null;
+  track_count: number;
+  note_count: number;
+  duration_secs: number;
+  tempo_bpm: number;
+  time_signature: string;
+  key_signature: string;
+  ppq: number;
+  min_pitch?: number | null;
+  max_pitch?: number | null;
+  pitch_range?: string | null;
+  max_polyphony: number;
+  has_lyrics: boolean;
+  lyric_count: number;
+  chord_count: number;
+  preview_tracks: MusicTrackPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -415,6 +454,7 @@ export interface AssetInspection {
   geo?: GeoInfo | null;
   bio?: BioInfo | null;
   cad?: CadInfo | null;
+  music?: MusicInfo | null;
   export_targets: Format[];
 }
 
@@ -658,6 +698,19 @@ export type Operation =
   | { op: "cad-extrude"; depth_mm: number }
   | { op: "cad-mirror"; axis: "x" | "y" }
   | { op: "cad-rotate"; angle_deg: number }
+  | { op: "music-transpose"; semitones: number }
+  | { op: "music-tempo"; bpm?: number | null; scale?: number | null }
+  | { op: "music-quantize"; grid_divisions: number; strength: number }
+  | { op: "music-velocity-normalize"; target: number; min_vel: number; max_vel: number }
+  | {
+      op: "music-filter-tracks";
+      keep_tracks: string[];
+      strip_tracks: string[];
+      strip_percussion: boolean;
+    }
+  | { op: "music-trim"; start_beats: number; end_beats?: number | null }
+  | { op: "music-humanize"; timing_ms: number; velocity_range: number }
+  | { op: "music-merge" }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {

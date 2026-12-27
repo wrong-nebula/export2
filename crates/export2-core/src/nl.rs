@@ -693,6 +693,68 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
         };
         ops.push(Operation::CadRotate { angle_deg });
     }
+    if lower.contains("transpose") {
+        let semitones = if lower.contains("octave down") || lower.contains("-12") {
+            -12
+        } else if lower.contains("octave") || lower.contains("+12") {
+            12
+        } else if let Some(n) = extract_number_with_prefix(&lower, "down ") {
+            -(n.min(48) as i8)
+        } else if let Some(n) = extract_number_with_prefix(&lower, "up ") {
+            n.min(48) as i8
+        } else if let Some(n) = extract_number_with_prefix(&lower, "transpose ") {
+            n.min(48) as i8
+        } else {
+            2
+        };
+        ops.push(Operation::MusicTranspose { semitones });
+    }
+    if lower.contains("bpm") || lower.contains("tempo") {
+        let bpm = extract_number_with_suffix(&lower, "bpm")
+            .or_else(|| extract_number_with_prefix(&lower, "tempo "))
+            .map(|n| f64::from(n).clamp(20.0, 360.0));
+        if bpm.is_some() {
+            ops.push(Operation::MusicTempo { bpm, scale: None });
+        }
+    }
+    if lower.contains("quantize") {
+        let grid_divisions = if lower.contains("32nd") || lower.contains("1/32") {
+            32
+        } else if lower.contains("8th") || lower.contains("1/8") {
+            8
+        } else if lower.contains("quarter") || lower.contains("1/4") {
+            4
+        } else {
+            16
+        };
+        ops.push(Operation::MusicQuantize {
+            grid_divisions,
+            strength: 1.0,
+        });
+    }
+    if lower.contains("normalize velocity") || lower.contains("balance velocity") {
+        ops.push(Operation::MusicVelocityNormalize {
+            target: 96,
+            min_vel: 32,
+            max_vel: 120,
+        });
+    }
+    if lower.contains("strip drums") || lower.contains("strip percussion") || lower.contains("remove drums") {
+        ops.push(Operation::MusicFilterTracks {
+            keep_tracks: Vec::new(),
+            strip_tracks: Vec::new(),
+            strip_percussion: true,
+        });
+    }
+    if lower.contains("humanize") {
+        ops.push(Operation::MusicHumanize {
+            timing_ms: 12.0,
+            velocity_range: 10,
+        });
+    }
+    if lower.contains("merge tracks") || lower.contains("collapse tracks") || lower.contains("type 0") {
+        ops.push(Operation::MusicMerge);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -946,6 +1008,18 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("tajima", Format::Dst),
         ("embroidery", Format::Dst),
         ("dst", Format::Dst),
+        ("musicxml", Format::MusicXml),
+        ("mxl", Format::Mxl),
+        ("abc notation", Format::Abc),
+        ("abc", Format::Abc),
+        ("lilypond", Format::LilyPond),
+        ("chordpro", Format::ChordPro),
+        ("rtttl", Format::Rtttl),
+        ("ringtone", Format::Rtttl),
+        ("mml", Format::Mml),
+        ("chiptune", Format::Mml),
+        ("midcsv", Format::MidCsv),
+        ("midicsv", Format::MidCsv),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),
