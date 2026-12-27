@@ -124,6 +124,18 @@ pub struct AssetPolicy {
     /// Maximum allowed P95 HTTP request latency in milliseconds (HAR/WARC captures).
     #[serde(default)]
     pub max_web_p95_ms: Option<f64>,
+    /// Flag log, trace, or metric files containing unredacted PII (emails, secret tokens, `IPv4s`).
+    #[serde(default)]
+    pub forbid_log_pii: bool,
+    /// Maximum allowed `ERROR` + `FATAL` entries in a log or trace file.
+    #[serde(default)]
+    pub max_log_errors: Option<usize>,
+    /// Maximum allowed P95 span/request latency in milliseconds in log or trace files.
+    #[serde(default)]
+    pub max_log_p95_ms: Option<f64>,
+    /// Maximum allowed entry count in a log, trace, flamegraph, or metric file.
+    #[serde(default)]
+    pub max_log_entries: Option<usize>,
 }
 
 /// A single budget violation detected on an asset.
@@ -343,7 +355,8 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                 || info.format.is_cad()
                 || info.format.is_music()
                 || info.format.is_archive()
-                || info.format.is_web(),
+                || info.format.is_web()
+                || info.format.is_log(),
         });
     }
     if !matches!(
@@ -357,6 +370,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Music
             | crate::format::MediaKind::Archive
             | crate::format::MediaKind::Web
+            | crate::format::MediaKind::Log
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -379,6 +393,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Music
             | crate::format::MediaKind::Archive
             | crate::format::MediaKind::Web
+            | crate::format::MediaKind::Log
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -777,6 +792,56 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: false,
         });
     }
+    if policy.forbid_log_pii
+        && let Some(log) = &info.log
+        && log.pii_findings > 0
+    {
+        out.push(PolicyViolation {
+            code: "log-pii".to_owned(),
+            message: format!(
+                "log/telemetry stream contains {} unredacted PII finding(s)",
+                log.pii_findings
+            ),
+            fixable: true,
+        });
+    }
+    if let Some(max_err) = policy.max_log_errors
+        && let Some(log) = &info.log
+        && log.error_count > max_err
+    {
+        out.push(PolicyViolation {
+            code: "max-log-errors".to_owned(),
+            message: format!(
+                "log/telemetry error count ({}) exceeds budget ({max_err})",
+                log.error_count
+            ),
+            fixable: false,
+        });
+    }
+    if let Some(max_p95) = policy.max_log_p95_ms
+        && let Some(log) = &info.log
+        && let Some(p95) = log.p95_ms
+        && p95 > max_p95
+    {
+        out.push(PolicyViolation {
+            code: "log-p95-latency".to_owned(),
+            message: format!("telemetry P95 latency ({p95:.1} ms) exceeds budget ({max_p95:.1} ms)"),
+            fixable: false,
+        });
+    }
+    if let Some(max_ent) = policy.max_log_entries
+        && let Some(log) = &info.log
+        && log.entry_count > max_ent
+    {
+        out.push(PolicyViolation {
+            code: "max-log-entries".to_owned(),
+            message: format!(
+                "log/telemetry entry count ({}) exceeds budget ({max_ent})",
+                log.entry_count
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -909,6 +974,18 @@ fn build_fix_ops(
         && let Some(limit) = policy.max_web_items
     {
         ops.push(Operation::WebLimit { limit });
+    }
+    if has("log-pii") {
+        ops.push(Operation::LogRedactPii {
+            redact_emails: true,
+            redact_tokens: true,
+            redact_ips: true,
+        });
+    }
+    if has("max-log-entries")
+        && let Some(limit) = policy.max_log_entries
+    {
+        ops.push(Operation::LogLimit { limit });
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

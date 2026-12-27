@@ -893,6 +893,31 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("extract link") || lower.contains("list link") {
         ops.push(Operation::WebExtractLinks { unique_only: true });
     }
+    if lower.contains("redact log") || lower.contains("scrub log") || lower.contains("anonymize log") {
+        ops.push(Operation::LogRedactPii {
+            redact_emails: true,
+            redact_tokens: true,
+            redact_ips: true,
+        });
+    }
+    if lower.contains("errors only") || lower.contains("only errors") || lower.contains("filter errors") {
+        ops.push(Operation::LogFilter {
+            min_severity: Some("error".to_owned()),
+            service: None,
+            query: None,
+            min_status: None,
+            max_status: None,
+        });
+    }
+    if lower.contains("dedupe log") || lower.contains("collapse stack") {
+        ops.push(Operation::LogDedupe);
+    }
+    if lower.contains("sample log") || lower.contains("downsample log") {
+        ops.push(Operation::LogSample {
+            every_n: 5,
+            keep_errors: true,
+        });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1182,6 +1207,20 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("opml", Format::Opml),
         ("mhtml", Format::Mhtml),
         ("mht", Format::Mhtml),
+        ("syslog", Format::Syslog),
+        ("cef", Format::Cef),
+        ("leef", Format::Leef),
+        ("clf", Format::Clf),
+        ("accesslog", Format::Clf),
+        ("logfmt", Format::Logfmt),
+        ("otlp", Format::Otlp),
+        ("ctrace", Format::ChromeTrace),
+        ("chrometrace", Format::ChromeTrace),
+        ("folded", Format::Folded),
+        ("flamegraph", Format::Folded),
+        ("prom", Format::Prom),
+        ("openmetrics", Format::Prom),
+        ("prometheus", Format::Prom),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

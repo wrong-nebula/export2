@@ -61,6 +61,9 @@ pub struct AssetInspection {
     /// Email, messaging, syndication feed, and web capture inspection metadata (`EML`, `MBOX`, `HAR`, `WARC`, `RSS`, `ATOM`, `JSONFEED`, `OPML`, `MHTML`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<WebInfo>,
+    /// Logs, telemetry, distributed traces, flamegraphs, and metrics inspection metadata (`Syslog`, `CEF`, `LEEF`, `CLF`, `Logfmt`, `OTLP`, `ChromeTrace`, `Folded`, `Prom`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -91,6 +94,7 @@ impl AssetInspection {
             music: None,
             archive: None,
             web: None,
+            log: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -742,4 +746,62 @@ pub struct WebInfo {
     /// Up to 24 leading item summaries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_items: Vec<WebItemPreview>,
+}
+
+/// Preview record for a single log line, security event, trace span, flamegraph stack, or metric sample.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogEntryPreview {
+    /// Timestamp string when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
+    /// Normalized severity level (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`).
+    pub severity: String,
+    /// Service, application, host, or stack root name.
+    pub service: String,
+    /// Message text, span name, collapsed stack, or metric summary.
+    pub message: String,
+    /// HTTP status code when present (`CLF`, `OTLP`, `Logfmt`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// Span duration or latency in milliseconds when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<f64>,
+    /// Numeric sample count, byte count, or Prometheus metric value when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+}
+
+/// Structural, severity, latency, and privacy summary for log, trace, flamegraph, and metric files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogInfo {
+    /// Subdomain kind (`"logs"`, `"access"`, `"trace"`, `"flamegraph"`, `"metrics"`).
+    pub log_kind: String,
+    /// Total number of parsed entries, spans, stacks, or metric samples.
+    pub entry_count: usize,
+    /// Count of `ERROR` and `FATAL` entries.
+    pub error_count: usize,
+    /// Count of `WARN` entries.
+    pub warn_count: usize,
+    /// Count of detected unredacted PII occurrences (emails, secret tokens, `IPv4s`).
+    pub pii_findings: usize,
+    /// Combined duration in milliseconds across timed spans/requests.
+    pub total_duration_ms: f64,
+    /// Median (P50) duration in milliseconds when timing data is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p50_ms: Option<f64>,
+    /// 95th percentile (P95) duration in milliseconds when timing data is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_ms: Option<f64>,
+    /// 99th percentile (P99) duration in milliseconds when timing data is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p99_ms: Option<f64>,
+    /// Up to 16 unique services, apps, or flamegraph roots.
+    #[serde(default)]
+    pub services: Vec<String>,
+    /// Severity frequency histogram (`(level, count)` pairs).
+    #[serde(default)]
+    pub severities: Vec<(String, usize)>,
+    /// Up to 24 leading entries for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_entries: Vec<LogEntryPreview>,
 }

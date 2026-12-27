@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 190);
+    assert_eq!(Format::all().len(), 199);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -4177,4 +4177,170 @@ fn wave17_email_feeds_web_captures_roundtrip_ops_audit_merge_and_explode() {
     let wd = diff_res.diff.web_diff.as_ref().expect("web_diff present");
     assert!(wd.pii_delta < 0);
     assert!(wd.tracking_delta < 0);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 18 logs, telemetry, traces, flamegraphs, metrics, diff, audit, merge, and explode test"
+)]
+fn wave18_logs_telemetry_traces_flamegraphs_and_metrics() {
+    use export2_core::{AssetPolicy, check_bytes, compile_natural_language_recipe, diff_bytes, explode_bytes, merge_logs};
+    use std::path::Path;
+
+    let logfmt = concat!(
+        "ts=2026-12-27T10:00:00Z level=info service=checkout host=10.2.1.4 status=200 duration_ms=28.5 msg=\"order ok\" user=alice@example.com\n",
+        "ts=2026-12-27T10:00:01Z level=error service=payments host=10.2.1.9 status=503 duration_ms=412.0 msg=\"gateway timeout retry=3\" token=tok_secret_991122\n",
+        "ts=2026-12-27T10:00:02Z level=warn service=inventory host=10.2.1.6 status=200 duration_ms=94.2 msg=\"low stock\"\n",
+        "ts=2026-12-27T10:00:02Z level=warn service=inventory host=10.2.1.6 status=200 duration_ms=94.2 msg=\"low stock\"\n",
+    )
+    .as_bytes();
+
+    // 1. Inspect Logfmt: entries, errors, PII, latency percentiles
+    let info = inspect_bytes(logfmt, Some(Path::new("app.logfmt"))).expect("inspect logfmt");
+    assert_eq!(info.format, Format::Logfmt);
+    let log_info = info.log.as_ref().expect("log info");
+    assert_eq!(log_info.entry_count, 4);
+    assert_eq!(log_info.error_count, 1);
+    assert_eq!(log_info.warn_count, 2);
+    assert!(log_info.pii_findings > 0);
+    assert!(log_info.p95_ms.is_some());
+
+    // 2. Cross-convert across all 9 Wave 18 formats + structured & visual exports
+    for target in [
+        Format::Syslog,
+        Format::Cef,
+        Format::Leef,
+        Format::Clf,
+        Format::Logfmt,
+        Format::Otlp,
+        Format::ChromeTrace,
+        Format::Folded,
+        Format::Prom,
+        Format::JsonData,
+        Format::Csv,
+        Format::Markdown,
+        Format::Html,
+        Format::Svg,
+        Format::Png,
+    ] {
+        let out = process_bytes(logfmt, Some(Path::new("app.logfmt")), &[], Some(target), None)
+            .unwrap_or_else(|e| panic!("logfmt -> {target} failed: {e}"));
+        assert_ne!(out.bytes.len(), 0);
+        if target.is_log() {
+            let hint_name = format!("out.{}", target.extension());
+            let reinsp = inspect_bytes(&out.bytes, Some(Path::new(&hint_name)))
+                .unwrap_or_else(|e| panic!("re-inspect {target} failed: {e}"));
+            assert_eq!(reinsp.format, target);
+            assert!(reinsp.log.as_ref().expect("re-inspected log info").entry_count >= 1);
+        } else if target == Format::Svg {
+            let s = String::from_utf8_lossy(&out.bytes);
+            assert!(s.contains("id=\"log-timeline\""));
+            assert!(s.contains("id=\"log-metrics-badge\""));
+            assert!(s.contains("id=\"log-privacy-bar\""));
+        } else if target == Format::Png {
+            assert!(out.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
+    }
+
+    // 3. Redact PII + Dedupe + ExtractFields + TimeShift + Sort -> Logfmt
+    let cleaned = process_bytes(
+        logfmt,
+        Some(Path::new("app.logfmt")),
+        &[
+            Operation::LogRedactPii {
+                redact_emails: true,
+                redact_tokens: true,
+                redact_ips: true,
+            },
+            Operation::LogDedupe,
+            Operation::LogExtractFields { keep_fields: vec![] },
+            Operation::LogTimeShift { offset_ms: 60_000 },
+            Operation::LogSort {
+                by: "duration".to_owned(),
+                descending: true,
+            },
+        ],
+        Some(Format::Logfmt),
+        None,
+    )
+    .expect("redact + dedupe + shift + sort");
+    let clean_log = cleaned.after.log.as_ref().expect("clean log info");
+    assert_eq!(clean_log.entry_count, 3);
+    assert_eq!(clean_log.pii_findings, 0);
+    let clean_txt = String::from_utf8_lossy(&cleaned.bytes);
+    assert!(!clean_txt.contains("alice@example.com"));
+    assert!(!clean_txt.contains("tok_secret_991122"));
+    assert!(!clean_txt.contains("10.2.1.4"));
+    assert!(clean_txt.contains("2026-12-27T10:01:0"));
+
+    // 4. Filter errors only + Sample + Limit
+    let errs = process_bytes(
+        logfmt,
+        Some(Path::new("app.logfmt")),
+        &[Operation::LogFilter {
+            min_severity: Some("error".to_owned()),
+            service: Some("payments".to_owned()),
+            query: None,
+            min_status: Some(500),
+            max_status: Some(599),
+        }],
+        Some(Format::Otlp),
+        None,
+    )
+    .expect("filter errors -> otlp");
+    assert_eq!(errs.after.log.as_ref().expect("otlp log").entry_count, 1);
+
+    // 5. Folded flamegraph stack summing via LogDedupe
+    let folded = b"main;http;parse 100\nmain;http;parse 50\nmain;worker;encode 200\n";
+    let collapsed = process_bytes(
+        folded,
+        Some(Path::new("cpu.folded")),
+        &[
+            Operation::LogDedupe,
+            Operation::LogSort {
+                by: "value".to_owned(),
+                descending: true,
+            },
+        ],
+        Some(Format::Folded),
+        None,
+    )
+    .expect("collapse folded stacks");
+    assert_eq!(collapsed.after.log.as_ref().expect("folded").entry_count, 2);
+    assert!(String::from_utf8_lossy(&collapsed.bytes).contains("main;http;parse 150"));
+
+    // 6. Merge mixed streams + Explode by service + Cross-format LogDiff
+    let syslog = b"<134>1 2026-12-27T10:00:05Z edge-01 auth-api 99 - - login ok\n";
+    let merged = merge_logs(&[("app.logfmt", logfmt), ("edge.syslog", syslog)], Format::Logfmt)
+        .expect("merge logs");
+    let merged_info = inspect_bytes(&merged, Some(Path::new("merged.logfmt"))).expect("inspect merged");
+    assert_eq!(merged_info.log.as_ref().expect("merged log").entry_count, 5);
+
+    let exploded = explode_bytes(logfmt, Some(Path::new("app.logfmt"))).expect("explode logfmt");
+    assert_eq!(exploded.source_format, Format::Logfmt);
+    assert!(exploded.receipt.file_count >= 4); // 3 services + log-index.json
+
+    let diff = diff_bytes(logfmt, Some(Path::new("before.logfmt")), &cleaned.bytes, Some(Path::new("after.logfmt")))
+        .expect("diff logs");
+    let ld = diff.diff.log_diff.as_ref().expect("log_diff present");
+    assert!(ld.pii_delta < 0);
+    assert_eq!(ld.entry_count_before, 4);
+    assert_eq!(ld.entry_count_after, 3);
+
+    // 7. Policy check + auto-fix for log-pii and max-log-entries
+    let pol = AssetPolicy {
+        forbid_log_pii: true,
+        max_log_entries: Some(2),
+        ..Default::default()
+    };
+    let chk = check_bytes("app.logfmt", logfmt, &pol, true).expect("check + fix logs");
+    assert!(chk.fixed);
+    assert_eq!(chk.violations.len(), 0);
+
+    // 8. NL compiler emits log-* ops
+    let compiled = compile_natural_language_recipe("redact log and filter errors only export to otlp");
+    assert_eq!(compiled.recipe.rules[0].export.format, Some(Format::Otlp));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LogRedactPii { .. })));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::LogFilter { .. })));
 }

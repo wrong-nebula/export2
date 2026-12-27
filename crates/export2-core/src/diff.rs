@@ -57,6 +57,34 @@ pub struct WebDiff {
     pub p95_delta_ms: Option<f64>,
 }
 
+/// Structural, severity, privacy, and latency regression diff between two log/telemetry streams.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogDiff {
+    /// Entry count in `before`.
+    pub entry_count_before: usize,
+    /// Entry count in `after`.
+    pub entry_count_after: usize,
+    /// Change in `ERROR` + `FATAL` entries (`after - before`).
+    pub error_delta: i64,
+    /// Change in `WARN` entries (`after - before`).
+    pub warn_delta: i64,
+    /// Change in detected PII findings (`after - before`).
+    pub pii_delta: i64,
+    /// Services present in `after` but not `before`.
+    pub added_services: Vec<String>,
+    /// Services present in `before` but not `after`.
+    pub removed_services: Vec<String>,
+    /// P95 duration in milliseconds for `before` (when timing data is present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_ms_before: Option<f64>,
+    /// P95 duration in milliseconds for `after` (when timing data is present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_ms_after: Option<f64>,
+    /// P95 duration delta in milliseconds (`after - before`), positive = slower.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_delta_ms: Option<f64>,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -94,6 +122,9 @@ pub struct AssetDiff {
     /// Structural, privacy, and latency diff when comparing two email, feed, or web capture assets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_diff: Option<WebDiff>,
+    /// Structural, severity, privacy, and latency diff when comparing two log, trace, or metric streams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_diff: Option<LogDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -181,6 +212,12 @@ pub fn diff_bytes(
         None
     };
 
+    let log_diff = if before.format.is_log() && after.format.is_log() {
+        crate::engines::logs::diff_logs(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -204,6 +241,7 @@ pub fn diff_bytes(
             max_channel_delta,
             archive_diff,
             web_diff,
+            log_diff,
         },
         heatmap_png,
     })

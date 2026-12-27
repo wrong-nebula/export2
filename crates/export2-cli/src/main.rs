@@ -15,7 +15,7 @@ use export2_core::{
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
     inspect_file, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf,
-    merge_geo, merge_localizations, merge_music, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
+    merge_geo, merge_localizations, merge_logs, merge_music, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -169,6 +169,15 @@ enum Command {
         /// Maximum allowed P95 HTTP request latency in milliseconds (HAR/WARC).
         #[arg(long)]
         max_web_p95_ms: Option<f64>,
+        /// Flag log/telemetry files with unredacted PII (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_log_pii: bool,
+        /// Maximum allowed ERROR/FATAL entries in a log or trace file.
+        #[arg(long)]
+        max_log_errors: Option<usize>,
+        /// Maximum allowed P95 latency in milliseconds in log/trace files.
+        #[arg(long)]
+        max_log_p95_ms: Option<f64>,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -536,6 +545,83 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Logs, telemetry, traces, flamegraphs & metrics pipeline (`syslog`, `cef`, `leef`, `clf`, `logfmt`, `otlp`, `ctrace`, `folded`, `prom`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Log(Box<LogArgs>),
+
+    /// Merge multiple log, trace, flamegraph, or metric streams into one unified output.
+    LogMerge {
+        /// Ordered input log/telemetry files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.logfmt`, `.syslog`, `.cef`, `.leef`, `.clf`, `.otlp`, `.ctrace`, `.folded`, `.prom`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to log/telemetry pipeline switches")]
+struct LogArgs {
+    /// Input log, security event, trace, flamegraph, or metric file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Minimum severity (`trace`, `debug`, `info`, `warn`, `error`, `fatal`).
+    #[arg(long)]
+    min_severity: Option<String>,
+    /// Filter entries by service or host substring.
+    #[arg(long)]
+    service: Option<String>,
+    /// Substring query matched across message, service, and fields.
+    #[arg(long)]
+    query: Option<String>,
+    /// Minimum HTTP status code (inclusive).
+    #[arg(long)]
+    min_status: Option<u16>,
+    /// Maximum HTTP status code (inclusive).
+    #[arg(long)]
+    max_status: Option<u16>,
+    /// Redact emails, Bearer/API/password tokens, and IPv4 addresses.
+    #[arg(long)]
+    redact_pii: bool,
+    /// Deduplicate repeated log entries (or merge identical flamegraph stacks).
+    #[arg(long)]
+    dedupe: bool,
+    /// Sort entries by `timestamp`, `severity`, `duration`, or `value`.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending (used with `--sort`).
+    #[arg(long)]
+    desc: bool,
+    /// Shift all parsed timestamps by signed milliseconds (e.g. `+3600000` or `-500`).
+    #[arg(long, allow_hyphen_values = true)]
+    time_shift_ms: Option<i64>,
+    /// Extract inline `key=value` fields from message text.
+    #[arg(long)]
+    extract_fields: bool,
+    /// Keep only these field keys when extracting fields (repeatable).
+    #[arg(long)]
+    keep_field: Vec<String>,
+    /// Deterministic stride sampling (keep 1 in every N entries).
+    #[arg(long)]
+    sample: Option<usize>,
+    /// Do not force-retain ERROR/FATAL entries when sampling.
+    #[arg(long)]
+    drop_errors_on_sample: bool,
+    /// Cap retained entry count.
+    #[arg(long)]
+    limit: Option<usize>,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1553,6 +1639,9 @@ fn main() -> Result<()> {
             forbid_web_tracking,
             forbid_web_auth_fail,
             max_web_p95_ms,
+            forbid_log_pii,
+            max_log_errors,
+            max_log_p95_ms,
             fix,
             json,
         } => cmd_check(
@@ -1592,6 +1681,10 @@ fn main() -> Result<()> {
                 max_web_items: None,
                 forbid_web_auth_fail,
                 max_web_p95_ms,
+                forbid_log_pii,
+                max_log_errors,
+                max_log_p95_ms,
+                max_log_entries: None,
             },
             fix,
             json,
@@ -1817,6 +1910,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_web_merge(&inputs, &output, format),
+        Command::Log(args) => cmd_log(&args),
+        Command::LogMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_log_merge(&inputs, &output, format),
     }
 }
 
@@ -2558,6 +2657,128 @@ fn cmd_web(args: &WebArgs) -> Result<()> {
     } else {
         println!(
             "Export² web: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_log_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("app.logfmt")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::Logfmt);
+    let merged = merge_logs(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² log-merge: {} inputs -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_log(args: &LogArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.min_severity.is_some()
+        || args.service.is_some()
+        || args.query.is_some()
+        || args.min_status.is_some()
+        || args.max_status.is_some()
+    {
+        ops.push(Operation::LogFilter {
+            min_severity: args.min_severity.clone(),
+            service: args.service.clone(),
+            query: args.query.clone(),
+            min_status: args.min_status,
+            max_status: args.max_status,
+        });
+    }
+    if args.redact_pii {
+        ops.push(Operation::LogRedactPii {
+            redact_emails: true,
+            redact_tokens: true,
+            redact_ips: true,
+        });
+    }
+    if args.dedupe {
+        ops.push(Operation::LogDedupe);
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::LogSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    if let Some(offset_ms) = args.time_shift_ms {
+        ops.push(Operation::LogTimeShift { offset_ms });
+    }
+    if args.extract_fields || !args.keep_field.is_empty() {
+        ops.push(Operation::LogExtractFields {
+            keep_fields: args.keep_field.clone(),
+        });
+    }
+    if let Some(every_n) = args.sample {
+        ops.push(Operation::LogSample {
+            every_n,
+            keep_errors: !args.drop_errors_on_sample,
+        });
+    }
+    if let Some(limit) = args.limit {
+        ops.push(Operation::LogLimit { limit });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "log_after": res.after.log,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² log: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),

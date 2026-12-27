@@ -12,7 +12,7 @@ use export2_core::{
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
     measure_video_quality, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
-    merge_documents_to_pdf, merge_geo, merge_localizations, merge_music, merge_web, pack_atlas,
+    merge_documents_to_pdf, merge_geo, merge_localizations, merge_logs, merge_music, merge_web, pack_atlas,
     probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
@@ -204,6 +204,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "archive_merge" => tool_archive_merge(args),
         "web_convert" => tool_web_convert(args),
         "web_merge" => tool_web_merge(args),
+        "log_convert" => tool_log_convert(args),
+        "log_merge" => tool_log_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -497,6 +499,19 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         max_web_p95_ms: args.get("max_web_p95_ms").and_then(Value::as_f64),
+        forbid_log_pii: args
+            .get("forbid_log_pii")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_log_errors: args
+            .get("max_log_errors")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok()),
+        max_log_p95_ms: args.get("max_log_p95_ms").and_then(Value::as_f64),
+        max_log_entries: args
+            .get("max_log_entries")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok()),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -1980,7 +1995,198 @@ fn tool_web_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 190 formats and 147 operations in one JSON object")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps all 8 symbolic log/telemetry operation arguments onto export2-core"
+)]
+fn tool_log_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+
+    let mut ops = Vec::new();
+    let min_severity = args
+        .get("min_severity")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let service = args
+        .get("service")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let query = args.get("query").and_then(Value::as_str).map(str::to_owned);
+    let min_status = args
+        .get("min_status")
+        .and_then(Value::as_u64)
+        .and_then(|n| u16::try_from(n).ok());
+    let max_status = args
+        .get("max_status")
+        .and_then(Value::as_u64)
+        .and_then(|n| u16::try_from(n).ok());
+    if min_severity.is_some()
+        || service.is_some()
+        || query.is_some()
+        || min_status.is_some()
+        || max_status.is_some()
+    {
+        ops.push(Operation::LogFilter {
+            min_severity,
+            service,
+            query,
+            min_status,
+            max_status,
+        });
+    }
+    if args
+        .get("redact_pii")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::LogRedactPii {
+            redact_emails: args
+                .get("redact_emails")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            redact_tokens: args
+                .get("redact_tokens")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            redact_ips: args
+                .get("redact_ips")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        });
+    }
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::LogDedupe);
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        ops.push(Operation::LogSort {
+            by: by.to_owned(),
+            descending: args
+                .get("descending")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+    if let Some(offset_ms) = args.get("time_shift_ms").and_then(Value::as_i64) {
+        ops.push(Operation::LogTimeShift { offset_ms });
+    }
+    let keep_fields: Vec<String> = args
+        .get("keep_fields")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if args
+        .get("extract_fields")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || !keep_fields.is_empty()
+    {
+        ops.push(Operation::LogExtractFields { keep_fields });
+    }
+    if let Some(every_n) = args
+        .get("sample")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+    {
+        ops.push(Operation::LogSample {
+            every_n,
+            keep_errors: args
+                .get("keep_errors")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        });
+    }
+    if let Some(limit) = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+    {
+        ops.push(Operation::LogLimit { limit });
+    }
+
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "log_after": res.after.log,
+    }))
+}
+
+fn tool_log_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Logfmt);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("app.logfmt")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_logs(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 199 formats and 155 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -2128,6 +2334,14 @@ fn tool_list_formats() -> Value {
             "web-limit",
             "web-canonicalize-urls",
             "web-extract-links",
+            "log-filter",
+            "log-redact-pii",
+            "log-dedupe",
+            "log-sort",
+            "log-time-shift",
+            "log-extract-fields",
+            "log-sample",
+            "log-limit",
             "optimize",
             "exec",
     ];
@@ -2768,6 +2982,47 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input email, feed, or web capture paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default inferred from output or mbox)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "log_convert",
+            "description": "Inspect, audit, transform (filter by severity/service/query/HTTP status, redact PII/tokens/IPs, dedupe or collapse stacks, sort, shift timestamps, extract key=value fields, deterministic sampling, limit), render timeline/flamegraph SVG/PNG or JSON/CSV/Markdown/HTML reports, and cross-convert 9 pure-Rust log & telemetry formats (syslog, cef, leef, clf, logfmt, otlp, ctrace, folded, prom).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input log, security event, trace, flamegraph, or metric file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "min_severity": { "type": "string", "description": "Minimum severity: trace, debug, info, warn, error, or fatal." },
+                    "service": { "type": "string", "description": "Filter by service or host substring." },
+                    "query": { "type": "string", "description": "Substring query matched across message, service, and fields." },
+                    "min_status": { "type": "integer", "description": "Minimum HTTP status code." },
+                    "max_status": { "type": "integer", "description": "Maximum HTTP status code." },
+                    "redact_pii": { "type": "boolean", "description": "Redact emails, tokens/passwords, and IPv4s." },
+                    "dedupe": { "type": "boolean", "description": "Deduplicate log entries or sum identical flamegraph stacks." },
+                    "sort": { "type": "string", "description": "Sort key: timestamp, severity, duration, or value." },
+                    "descending": { "type": "boolean", "description": "Sort descending when true." },
+                    "time_shift_ms": { "type": "integer", "description": "Shift timestamps by signed milliseconds." },
+                    "extract_fields": { "type": "boolean", "description": "Extract inline key=value fields from messages." },
+                    "keep_fields": { "type": "array", "items": { "type": "string" }, "description": "Optional field keys to keep." },
+                    "sample": { "type": "integer", "description": "Keep 1 in every N entries." },
+                    "keep_errors": { "type": "boolean", "description": "Always retain ERROR/FATAL entries when sampling (default true)." },
+                    "limit": { "type": "integer", "description": "Maximum number of entries to keep." }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "log_merge",
+            "description": "Merge multiple log, trace, flamegraph, or metric streams (syslog, cef, leef, clf, logfmt, otlp, ctrace, folded, prom) into one unified output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input log/telemetry paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default inferred from output or logfmt)." }
                 },
                 "required": ["inputs", "output"]
             }

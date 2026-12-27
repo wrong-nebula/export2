@@ -193,7 +193,16 @@ export type Format =
   | "atom"
   | "jsonfeed"
   | "opml"
-  | "mhtml";
+  | "mhtml"
+  | "syslog"
+  | "cef"
+  | "leef"
+  | "clf"
+  | "logfmt"
+  | "otlp"
+  | "ctrace"
+  | "folded"
+  | "prom";
 
 export type MediaKind =
   | "raster"
@@ -214,7 +223,8 @@ export type MediaKind =
   | "cad"
   | "music"
   | "archive"
-  | "web";
+  | "web"
+  | "log";
 
 export interface LayerInfo {
   name: string;
@@ -512,6 +522,31 @@ export interface WebInfo {
   preview_items: WebItemPreview[];
 }
 
+export interface LogEntryPreview {
+  timestamp?: string | null;
+  severity: string;
+  service: string;
+  message: string;
+  status?: number | null;
+  duration_ms?: number | null;
+  value?: number | null;
+}
+
+export interface LogInfo {
+  log_kind: string;
+  entry_count: number;
+  error_count: number;
+  warn_count: number;
+  pii_findings: number;
+  total_duration_ms: number;
+  p50_ms?: number | null;
+  p95_ms?: number | null;
+  p99_ms?: number | null;
+  services: string[];
+  severities: [string, number][];
+  preview_entries: LogEntryPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -534,6 +569,7 @@ export interface AssetInspection {
   music?: MusicInfo | null;
   archive?: ArchiveInfo | null;
   web?: WebInfo | null;
+  log?: LogInfo | null;
   export_targets: Format[];
 }
 
@@ -828,6 +864,26 @@ export type Operation =
   | { op: "web-limit"; limit: number }
   | { op: "web-canonicalize-urls"; strip_fragments: boolean; force_https: boolean }
   | { op: "web-extract-links"; unique_only: boolean }
+  | {
+      op: "log-filter";
+      min_severity?: string | null;
+      service?: string | null;
+      query?: string | null;
+      min_status?: number | null;
+      max_status?: number | null;
+    }
+  | {
+      op: "log-redact-pii";
+      redact_emails: boolean;
+      redact_tokens: boolean;
+      redact_ips: boolean;
+    }
+  | { op: "log-dedupe" }
+  | { op: "log-sort"; by: string; descending: boolean }
+  | { op: "log-time-shift"; offset_ms: number }
+  | { op: "log-extract-fields"; keep_fields: string[] }
+  | { op: "log-sample"; every_n: number; keep_errors: boolean }
+  | { op: "log-limit"; limit: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -929,6 +985,18 @@ export interface AssetDiff {
     pii_delta: number;
     tracking_delta: number;
     error_count_delta: number;
+    p95_ms_before?: number | null;
+    p95_ms_after?: number | null;
+    p95_delta_ms?: number | null;
+  } | null;
+  log_diff?: {
+    entry_count_before: number;
+    entry_count_after: number;
+    error_delta: number;
+    warn_delta: number;
+    pii_delta: number;
+    added_services: string[];
+    removed_services: string[];
     p95_ms_before?: number | null;
     p95_ms_after?: number | null;
     p95_delta_ms?: number | null;

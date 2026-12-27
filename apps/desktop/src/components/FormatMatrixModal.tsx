@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Logs & Telemetry"
     | "Email, Feeds & Web"
     | "Archives & Packages"
     | "Music & Notation"
@@ -43,6 +44,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Logs, Telemetry & Traces (9)
+  { format: "syslog", ext: ".syslog", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "RFC 5424 & RFC 3164 Syslog stream: severity filter, PII/IP redaction, clock shift, timeline SVG/PNG <-> Logfmt/CEF/OTLP", sampleId: "sample-syslog" },
+  { format: "cef", ext: ".cef", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "ArcSight Common Event Format (CEF:0) SIEM security events: scrub IPs/tokens, filter severity <-> LEEF/Syslog/CSV/JSON", sampleId: "sample-cef" },
+  { format: "leef", ext: ".leef", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "IBM QRadar Log Event Extended Format (LEEF:1.0) security logs <-> CEF, Syslog, Logfmt, Markdown & SVG timeline", sampleId: "sample-leef" },
+  { format: "clf", ext: ".clf", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "Apache/Nginx Common & Combined HTTP Access Log: filter 4xx/5xx status, scrub client IPs, dedupe <-> Logfmt/OTLP/CSV", sampleId: "sample-clf" },
+  { format: "logfmt", ext: ".logfmt", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "Structured key=value logs (Go, Heroku, Kubernetes): extract fields, sample 1/N, shift timestamps <-> Syslog/OTLP/Prom", sampleId: "sample-logfmt" },
+  { format: "otlp", ext: ".otlp", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "OpenTelemetry Protocol JSON (resourceSpans/resourceLogs): P50/P95/P99 span waterfall SVG/PNG & trace diff <-> Chrome Trace", sampleId: "sample-otlp" },
+  { format: "ctrace", ext: ".ctrace", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "Chrome Trace Event JSON (traceEvents): span duration sorting, latency percentile audit & flamegraph export <-> OTLP/Folded", sampleId: "sample-ctrace" },
+  { format: "folded", ext: ".folded", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "Brendan Gregg collapsed CPU flamegraph stacks (a;b;c N): stack dedupe/sum, top-N hot paths & flamegraph SVG/PNG <-> OTLP", sampleId: "sample-folded" },
+  { format: "prom", ext: ".prom", category: "Logs & Telemetry", io: "Read / Write", engine: "export2-wasm", summary: "Prometheus / OpenMetrics exposition format (# HELP, # TYPE, labeled samples) <-> JSON, CSV, Logfmt, Markdown & SVG", sampleId: "sample-prom" },
+
   // Email, Feeds & Web Captures (9)
   { format: "eml", ext: ".eml", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "RFC 5322 / MIME email (multipart, Base64/QP, attachments): redact PII/tokens, strip trackers/attachments <-> MBOX/MD/HTML/SVG", sampleId: "sample-eml" },
   { format: "mbox", ext: ".mbox", category: "Email, Feeds & Web", io: "Read / Write", engine: "export2-wasm", summary: "Unix mailbox archive (multi-message threads with >From escaping): dedupe, filter by sender/query, explode to EML & Markdown digest", sampleId: "sample-mbox" },
@@ -285,6 +297,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Logs & Telemetry",
   "Email, Feeds & Web",
   "Archives & Packages",
   "Music & Notation",

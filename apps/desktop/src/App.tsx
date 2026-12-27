@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1287,6 +1287,74 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "web-extract-links", unique_only: true }),
   },
   {
+    key: "log-filter",
+    label: "Filter Logs / Traces",
+    desc: "Keep entries matching minimum severity, service/host, query, or HTTP status",
+    group: "Logs & Telemetry",
+    create: () => ({
+      op: "log-filter",
+      min_severity: "warn",
+      service: null,
+      query: null,
+      min_status: null,
+      max_status: null,
+    }),
+  },
+  {
+    key: "log-redact-pii",
+    label: "Redact Log PII & Tokens",
+    desc: "Scrub emails, Bearer/API/password tokens, and IPv4s across logs and attributes",
+    group: "Logs & Telemetry",
+    create: () => ({
+      op: "log-redact-pii",
+      redact_emails: true,
+      redact_tokens: true,
+      redact_ips: true,
+    }),
+  },
+  {
+    key: "log-dedupe",
+    label: "Dedupe Logs / Collapse Stacks",
+    desc: "Collapse duplicate log lines or sum identical flamegraph stack paths",
+    group: "Logs & Telemetry",
+    create: () => ({ op: "log-dedupe" }),
+  },
+  {
+    key: "log-sort",
+    label: "Sort Telemetry Entries",
+    desc: "Order log lines, spans, or samples by timestamp, severity, duration, or value",
+    group: "Logs & Telemetry",
+    create: () => ({ op: "log-sort", by: "duration", descending: true }),
+  },
+  {
+    key: "log-time-shift",
+    label: "Shift Log Timestamps",
+    desc: "Adjust parsed timestamps by signed milliseconds to align skewed clocks",
+    group: "Logs & Telemetry",
+    create: () => ({ op: "log-time-shift", offset_ms: 0 }),
+  },
+  {
+    key: "log-extract-fields",
+    label: "Extract KV Fields",
+    desc: "Promote inline key=value tokens from messages into structured fields",
+    group: "Logs & Telemetry",
+    create: () => ({ op: "log-extract-fields", keep_fields: [] }),
+  },
+  {
+    key: "log-sample",
+    label: "Downsample Logs (1/N)",
+    desc: "Deterministic stride sampling while optionally keeping all ERROR/FATAL entries",
+    group: "Logs & Telemetry",
+    create: () => ({ op: "log-sample", every_n: 5, keep_errors: true }),
+  },
+  {
+    key: "log-limit",
+    label: "Limit Log Entries",
+    desc: "Retain at most N log lines, trace spans, stacks, or metric samples",
+    group: "Logs & Telemetry",
+    create: () => ({ op: "log-limit", limit: 100 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1647,6 +1715,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   music: ["music-transpose", "music-tempo", "music-quantize", "music-humanize"],
   archive: ["archive-filter", "archive-normalize", "archive-dedupe", "archive-manifest"],
   web: ["web-redact-pii", "web-strip-headers", "web-dedupe", "web-strip-html"],
+  log: ["log-redact-pii", "log-filter", "log-dedupe", "log-sort"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -3002,6 +3071,7 @@ export function App() {
       music: ["svg", "wav", "midi", "musicxml", "abc"],
       archive: ["zip", "tar.gz", "tar", "svg", "jsondata"],
       web: ["svg", "markdown", "jsondata", "rss", "mbox"],
+      log: ["svg", "logfmt", "otlp", "csv", "jsondata"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -4827,6 +4897,85 @@ export function App() {
                             }
                           >
                             + Extract Links
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.inspection.log && (
+                      <div className="dock-row">
+                        <span className="dock-label">
+                          Logs &amp; Telemetry ({selected.inspection.log.entry_count} entries ·{" "}
+                          {selected.inspection.log.log_kind.toUpperCase()}
+                          {selected.inspection.log.error_count > 0
+                            ? ` · ${selected.inspection.log.error_count} errors`
+                            : ""}
+                          {selected.inspection.log.pii_findings > 0
+                            ? ` · ${selected.inspection.log.pii_findings} PII`
+                            : ""}
+                          {selected.inspection.log.p95_ms != null
+                            ? ` · P95 ${Math.round(selected.inspection.log.p95_ms)}ms`
+                            : ""}
+                          )
+                        </span>
+                        <div className="pill-list">
+                          <Pill
+                            title="Redact emails, Bearer/API/password tokens, and IPv4 addresses"
+                            onClick={() =>
+                              addOp({
+                                op: "log-redact-pii",
+                                redact_emails: true,
+                                redact_tokens: true,
+                                redact_ips: true,
+                              })
+                            }
+                          >
+                            + Redact PII
+                          </Pill>
+                          <Pill
+                            title="Keep only ERROR and FATAL entries"
+                            onClick={() =>
+                              addOp({
+                                op: "log-filter",
+                                min_severity: "error",
+                                service: null,
+                                query: null,
+                                min_status: null,
+                                max_status: null,
+                              })
+                            }
+                          >
+                            + Errors Only
+                          </Pill>
+                          <Pill
+                            title="Deduplicate repeated logs or sum identical flamegraph stacks"
+                            onClick={() => addOp({ op: "log-dedupe" })}
+                          >
+                            + Dedupe / Collapse
+                          </Pill>
+                          <Pill
+                            title="Sort slowest spans or hottest stacks first"
+                            onClick={() =>
+                              addOp({ op: "log-sort", by: "duration", descending: true })
+                            }
+                          >
+                            + Slowest First
+                          </Pill>
+                          <Pill
+                            title="Extract inline key=value tokens into structured fields"
+                            onClick={() =>
+                              addOp({ op: "log-extract-fields", keep_fields: [] })
+                            }
+                          >
+                            + Extract Fields
+                          </Pill>
+                          <Pill
+                            title="Downsample 1 in 5 entries while preserving all errors"
+                            onClick={() =>
+                              addOp({ op: "log-sample", every_n: 5, keep_errors: true })
+                            }
+                          >
+                            + Sample 1/5
                           </Pill>
                         </div>
                       </div>
@@ -9520,6 +9669,195 @@ function OperationEditor({
               onChange={(e) => onChange({ ...op, unique_only: e.target.checked })}
             />
             <span>Unique links only</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-filter" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Min Severity</span>
+            <Select
+              ariaLabel="Minimum log severity"
+              value={op.min_severity ?? ""}
+              options={[
+                { value: "", label: "Any" },
+                { value: "debug", label: "DEBUG+" },
+                { value: "info", label: "INFO+" },
+                { value: "warn", label: "WARN+" },
+                { value: "error", label: "ERROR+" },
+                { value: "fatal", label: "FATAL" },
+              ]}
+              onChange={(next) => onChange({ ...op, min_severity: next || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Service / Host</span>
+            <Input
+              type="text"
+              placeholder="payments"
+              value={op.service ?? ""}
+              onChange={(e) => onChange({ ...op, service: e.target.value.trim() || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Query</span>
+            <Input
+              type="text"
+              placeholder="timeout"
+              value={op.query ?? ""}
+              onChange={(e) => onChange({ ...op, query: e.target.value.trim() || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Min HTTP Status</span>
+            <Input
+              type="number"
+              min={100}
+              max={599}
+              placeholder="500"
+              value={op.min_status ?? ""}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  min_status: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-redact-pii" && (
+        <div className="op-row">
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.redact_emails}
+              onChange={(e) => onChange({ ...op, redact_emails: e.target.checked })}
+            />
+            <span>Emails</span>
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.redact_tokens}
+              onChange={(e) => onChange({ ...op, redact_tokens: e.target.checked })}
+            />
+            <span>Tokens / Passwords</span>
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.redact_ips}
+              onChange={(e) => onChange({ ...op, redact_ips: e.target.checked })}
+            />
+            <span>IPv4s</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort By</span>
+            <Select
+              ariaLabel="Log sort key"
+              value={op.by}
+              options={[
+                { value: "timestamp", label: "Timestamp" },
+                { value: "severity", label: "Severity" },
+                { value: "duration", label: "Duration (ms)" },
+                { value: "value", label: "Value / Samples" },
+              ]}
+              onChange={(next) => onChange({ ...op, by: next })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-time-shift" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Offset (ms)</span>
+            <Input
+              type="number"
+              step={1000}
+              value={op.offset_ms}
+              onChange={(e) => onChange({ ...op, offset_ms: Number(e.target.value) || 0 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-extract-fields" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Keep Fields (optional, comma-separated)</span>
+            <Input
+              type="text"
+              placeholder="status, duration_ms, trace_id"
+              value={op.keep_fields.join(", ")}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  keep_fields: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-sample" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Keep Every N</span>
+            <Input
+              type="number"
+              min={1}
+              max={1000}
+              value={op.every_n}
+              onChange={(e) =>
+                onChange({ ...op, every_n: Math.max(1, Number(e.target.value) || 1) })
+              }
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.keep_errors}
+              onChange={(e) => onChange({ ...op, keep_errors: e.target.checked })}
+            />
+            <span>Always Keep Errors</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "log-limit" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Max Entries</span>
+            <Input
+              type="number"
+              min={1}
+              max={16384}
+              value={op.limit}
+              onChange={(e) =>
+                onChange({ ...op, limit: Math.max(1, Number(e.target.value) || 1) })
+              }
+            />
           </label>
         </div>
       )}

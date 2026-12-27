@@ -324,6 +324,24 @@ function summarizeOp(op: Operation): string {
       return op.force_https ? "canonicalize URLs (HTTPS)" : "canonicalize URLs";
     case "web-extract-links":
       return op.unique_only ? "extract unique links" : "extract all links";
+    case "log-filter":
+      return op.min_severity
+        ? `>= ${op.min_severity.toUpperCase()}`
+        : op.service || op.query || "filter logs";
+    case "log-redact-pii":
+      return "redact PII / tokens / IPs";
+    case "log-dedupe":
+      return "dedupe / collapse stacks";
+    case "log-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "log-time-shift":
+      return `shift ${op.offset_ms >= 0 ? "+" : ""}${op.offset_ms}ms`;
+    case "log-extract-fields":
+      return op.keep_fields.length > 0 ? `keep ${op.keep_fields.join(",")}` : "extract KV fields";
+    case "log-sample":
+      return `sample 1/${op.every_n}`;
+    case "log-limit":
+      return `limit ${op.limit} entries`;
     case "optimize":
       return "compact output";
   }

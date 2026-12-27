@@ -125,6 +125,15 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::JsonFeed
         | Format::Opml
         | Format::Mhtml => crate::engines::web::explode_web(format, bytes, &stem)?,
+        Format::Syslog
+        | Format::Cef
+        | Format::Leef
+        | Format::Clf
+        | Format::Logfmt
+        | Format::Otlp
+        | Format::ChromeTrace
+        | Format::Folded
+        | Format::Prom => crate::engines::logs::explode_logs(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

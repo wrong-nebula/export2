@@ -719,6 +719,28 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     ),
                 });
             }
+            Operation::LogLimit { limit } if *limit == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "log-limit requires limit >= 1".to_owned(),
+                });
+            }
+            Operation::LogSample { every_n, .. } if *every_n == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "log-sample requires every_n >= 1".to_owned(),
+                });
+            }
+            Operation::LogSort { by, .. }
+                if !matches!(
+                    by.trim().to_ascii_lowercase().as_str(),
+                    "timestamp" | "time" | "severity" | "level" | "duration" | "latency" | "value" | "samples"
+                ) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "log-sort requires `by` in timestamp|severity|duration|value, got `{by}`"
+                    ),
+                });
+            }
             _ => {}
         }
     }
@@ -2203,6 +2225,71 @@ pub enum Operation {
         #[serde(default = "default_true")]
         unique_only: bool,
     },
+    /// Filter log, trace, or metric entries by minimum severity, service/host, query text, or HTTP status range.
+    LogFilter {
+        /// Minimum severity (`trace`, `debug`, `info`, `warn`, `error`, `fatal`).
+        #[serde(default)]
+        min_severity: Option<String>,
+        /// Substring matched against service or host name.
+        #[serde(default)]
+        service: Option<String>,
+        /// Substring query matched against message, service, or structured fields.
+        #[serde(default)]
+        query: Option<String>,
+        /// Minimum HTTP status code (inclusive).
+        #[serde(default)]
+        min_status: Option<u16>,
+        /// Maximum HTTP status code (inclusive).
+        #[serde(default)]
+        max_status: Option<u16>,
+    },
+    /// Redact emails, Bearer/API/password tokens, and `IPv4` addresses across log messages, hosts, and fields.
+    LogRedactPii {
+        /// Redact email addresses when `true`.
+        #[serde(default = "default_true")]
+        redact_emails: bool,
+        /// Redact Bearer/API/password/secret tokens when `true`.
+        #[serde(default = "default_true")]
+        redact_tokens: bool,
+        /// Redact `IPv4` addresses when `true`.
+        #[serde(default = "default_true")]
+        redact_ips: bool,
+    },
+    /// Deduplicate repeated log entries (or merge identical flamegraph stacks by summing sample counts).
+    LogDedupe,
+    /// Sort log, trace, flamegraph, or metric entries by `"timestamp"`, `"severity"`, `"duration"`, or `"value"`.
+    LogSort {
+        /// Sort key (`"timestamp"`, `"severity"`, `"duration"`, or `"value"`).
+        #[serde(default = "default_log_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Shift all parsed timestamps by `offset_ms` milliseconds to align clocks across hosts or timezones.
+    LogTimeShift {
+        /// Signed offset in milliseconds (e.g. `+3600000` or `-500`).
+        offset_ms: i64,
+    },
+    /// Extract inline `key=value` fields from message bodies and optionally retain only `keep_fields`.
+    LogExtractFields {
+        /// Optional list of field keys to keep (empty keeps all extracted fields).
+        #[serde(default)]
+        keep_fields: Vec<String>,
+    },
+    /// Deterministic stride sampling (keep 1 in every `every_n` entries, optionally always preserving `ERROR`/`FATAL`).
+    LogSample {
+        /// Keep every Nth entry (`>= 1`).
+        every_n: usize,
+        /// Always preserve `ERROR` and `FATAL` entries when `true`.
+        #[serde(default = "default_true")]
+        keep_errors: bool,
+    },
+    /// Cap the number of retained log, trace, flamegraph, or metric entries.
+    LogLimit {
+        /// Maximum entries to retain (`>= 1`).
+        limit: usize,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2265,6 +2352,10 @@ const fn default_archive_chmod_mode() -> u32 {
 
 fn default_web_sort_by() -> String {
     "date".to_owned()
+}
+
+fn default_log_sort_by() -> String {
+    "timestamp".to_owned()
 }
 
 const fn default_music_swing_grid() -> u16 {
@@ -2691,6 +2782,14 @@ impl Operation {
             Self::WebLimit { .. } => "web-limit",
             Self::WebCanonicalizeUrls { .. } => "web-canonicalize-urls",
             Self::WebExtractLinks { .. } => "web-extract-links",
+            Self::LogFilter { .. } => "log-filter",
+            Self::LogRedactPii { .. } => "log-redact-pii",
+            Self::LogDedupe => "log-dedupe",
+            Self::LogSort { .. } => "log-sort",
+            Self::LogTimeShift { .. } => "log-time-shift",
+            Self::LogExtractFields { .. } => "log-extract-fields",
+            Self::LogSample { .. } => "log-sample",
+            Self::LogLimit { .. } => "log-limit",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

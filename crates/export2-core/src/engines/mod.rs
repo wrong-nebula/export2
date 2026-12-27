@@ -12,6 +12,7 @@ pub(crate) mod formats_ext;
 pub(crate) mod geo;
 pub(crate) mod glb;
 pub(crate) mod localization;
+pub(crate) mod logs;
 pub(crate) mod lottie;
 pub(crate) mod mesh_pro;
 pub(crate) mod music;

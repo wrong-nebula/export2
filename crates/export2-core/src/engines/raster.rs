@@ -567,6 +567,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         music: None,
         archive: None,
         web: None,
+        log: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1261,6 +1262,14 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::WebLimit { .. }
             | Operation::WebCanonicalizeUrls { .. }
             | Operation::WebExtractLinks { .. }
+            | Operation::LogFilter { .. }
+            | Operation::LogRedactPii { .. }
+            | Operation::LogDedupe
+            | Operation::LogSort { .. }
+            | Operation::LogTimeShift { .. }
+            | Operation::LogExtractFields { .. }
+            | Operation::LogSample { .. }
+            | Operation::LogLimit { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

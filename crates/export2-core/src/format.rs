@@ -52,6 +52,8 @@ pub enum MediaKind {
     Archive,
     /// Email, messaging, syndication feeds, and web captures (`EML`, `MBOX`, `HAR`, `WARC`, `RSS`, `ATOM`, `JSONFEED`, `OPML`, `MHTML`).
     Web,
+    /// Logs, security events, distributed traces, flamegraphs, and metrics (`Syslog`, `CEF`, `LEEF`, `CLF`, `Logfmt`, `OTLP`, `ChromeTrace`, `Folded`, `Prom`).
+    Log,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -447,10 +449,29 @@ pub enum Format {
     Opml,
     /// RFC 2557 MIME aggregate HTML web snapshot (`.mhtml`, `.mht`).
     Mhtml,
+    /// RFC 5424 / RFC 3164 structured syslog stream (`.syslog`).
+    Syslog,
+    /// `ArcSight` Common Event Format security logs (`.cef`).
+    Cef,
+    /// IBM `QRadar` Log Event Extended Format (`.leef`).
+    Leef,
+    /// Apache / Nginx Common & Combined HTTP Access Log (`.clf`, `.accesslog`).
+    Clf,
+    /// Structured `key=value` logfmt stream (`.logfmt`).
+    Logfmt,
+    /// `OpenTelemetry` Protocol JSON spans & logs (`.otlp`).
+    Otlp,
+    /// Chrome Trace Event JSON profile (`.ctrace`, `.trace`).
+    #[serde(rename = "ctrace")]
+    ChromeTrace,
+    /// Collapsed CPU flamegraph stack profile (`.folded`).
+    Folded,
+    /// Prometheus / `OpenMetrics` exposition format (`.prom`, `.openmetrics`).
+    Prom,
 }
 
 impl Format {
-    /// Returns a slice of all 190 core media formats supported by `export2-core`.
+    /// Returns a slice of all 199 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -482,6 +503,8 @@ impl Format {
             Self::Rtttl, Self::Mml, Self::MidCsv, Self::Zip, Self::Tar, Self::TarGz, Self::Gzip,
             Self::Cpio, Self::Ar, Self::Deb, Self::Whl, Self::Jar, Self::Eml, Self::Mbox,
             Self::Har, Self::Warc, Self::Rss, Self::Atom, Self::JsonFeed, Self::Opml, Self::Mhtml,
+            Self::Syslog, Self::Cef, Self::Leef, Self::Clf, Self::Logfmt, Self::Otlp,
+            Self::ChromeTrace, Self::Folded, Self::Prom,
         ]
     }
 }
@@ -1071,6 +1094,24 @@ const WEB_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const LOG_EXPORT_TARGETS: &[Format] = &[
+    Format::Syslog,
+    Format::Cef,
+    Format::Leef,
+    Format::Clf,
+    Format::Logfmt,
+    Format::Otlp,
+    Format::ChromeTrace,
+    Format::Folded,
+    Format::Prom,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1265,6 +1306,15 @@ impl Format {
             Self::JsonFeed => "jsonfeed",
             Self::Opml => "opml",
             Self::Mhtml => "mhtml",
+            Self::Syslog => "syslog",
+            Self::Cef => "cef",
+            Self::Leef => "leef",
+            Self::Clf => "clf",
+            Self::Logfmt => "logfmt",
+            Self::Otlp => "otlp",
+            Self::ChromeTrace => "ctrace",
+            Self::Folded => "folded",
+            Self::Prom => "prom",
         }
     }
 
@@ -1453,6 +1503,15 @@ impl Format {
             | Self::JsonFeed
             | Self::Opml
             | Self::Mhtml => MediaKind::Web,
+            Self::Syslog
+            | Self::Cef
+            | Self::Leef
+            | Self::Clf
+            | Self::Logfmt
+            | Self::Otlp
+            | Self::ChromeTrace
+            | Self::Folded
+            | Self::Prom => MediaKind::Log,
         }
     }
 
@@ -1540,6 +1599,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Web)
     }
 
+    /// Returns `true` when this format is a log, telemetry, trace, flamegraph, or metric format.
+    #[must_use]
+    pub const fn is_log(self) -> bool {
+        matches!(self.kind(), MediaKind::Log)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -1585,7 +1650,9 @@ impl Format {
             | Self::SubJson
             | Self::JsonData
             | Self::Xcstrings
-            | Self::Arb => "application/json",
+            | Self::Arb
+            | Self::Otlp
+            | Self::ChromeTrace => "application/json",
             Self::Css => "text/css",
             Self::DotLottie | Self::Zip => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -1632,7 +1699,13 @@ impl Format {
             | Self::LilyPond
             | Self::ChordPro
             | Self::Rtttl
-            | Self::Mml => "text/plain",
+            | Self::Mml
+            | Self::Syslog
+            | Self::Cef
+            | Self::Leef
+            | Self::Clf
+            | Self::Logfmt
+            | Self::Folded => "text/plain",
             Self::MusicXml => "application/vnd.recordare.musicxml+xml",
             Self::Mxl => "application/vnd.recordare.musicxml",
             Self::Dxf => "image/vnd.dxf",
@@ -1726,6 +1799,7 @@ impl Format {
             Self::JsonFeed => "application/feed+json",
             Self::Opml => "text/x-opml",
             Self::Mhtml => "multipart/related",
+            Self::Prom => "text/plain; version=0.0.4",
         }
     }
 
@@ -1947,6 +2021,15 @@ impl Format {
             | Self::JsonFeed
             | Self::Opml
             | Self::Mhtml => WEB_EXPORT_TARGETS,
+            Self::Syslog
+            | Self::Cef
+            | Self::Leef
+            | Self::Clf
+            | Self::Logfmt
+            | Self::Otlp
+            | Self::ChromeTrace
+            | Self::Folded
+            | Self::Prom => LOG_EXPORT_TARGETS,
         }
     }
 
@@ -2057,6 +2140,15 @@ impl Format {
                     "jsonfeed" => return Ok(Self::JsonFeed),
                     "opml" => return Ok(Self::Opml),
                     "mhtml" | "mht" => return Ok(Self::Mhtml),
+                    "syslog" => return Ok(Self::Syslog),
+                    "cef" => return Ok(Self::Cef),
+                    "leef" => return Ok(Self::Leef),
+                    "clf" | "accesslog" => return Ok(Self::Clf),
+                    "logfmt" => return Ok(Self::Logfmt),
+                    "otlp" => return Ok(Self::Otlp),
+                    "ctrace" | "trace" => return Ok(Self::ChromeTrace),
+                    "folded" => return Ok(Self::Folded),
+                    "prom" | "openmetrics" => return Ok(Self::Prom),
                     _ => {}
                 }
             }
@@ -2507,6 +2599,34 @@ impl Format {
             if trimmed.contains("\"log\"") && trimmed.contains("\"entries\"") && trimmed.contains("\"request\"") {
                 return Some(Self::Har);
             }
+            if trimmed.contains("\"resourceSpans\"") || trimmed.contains("\"resourceLogs\"") {
+                return Some(Self::Otlp);
+            }
+            if trimmed.contains("\"traceEvents\"") {
+                return Some(Self::ChromeTrace);
+            }
+        }
+        if trimmed.starts_with("CEF:0|") || trimmed.contains(" CEF:0|") {
+            return Some(Self::Cef);
+        }
+        if trimmed.starts_with("LEEF:1.") || trimmed.starts_with("LEEF:2.") || trimmed.contains(" LEEF:") {
+            return Some(Self::Leef);
+        }
+        if trimmed.starts_with('<')
+            && trimmed.len() > 8
+            && let Some(gt) = trimmed.as_bytes()[1..5.min(trimmed.len())]
+                .iter()
+                .position(|&b| b == b'>')
+            && gt > 0
+            && trimmed.as_bytes()[1..=gt].iter().all(u8::is_ascii_digit)
+            && trimmed.as_bytes().get(gt + 2).is_some_and(u8::is_ascii_digit)
+        {
+            return Some(Self::Syslog);
+        }
+        if (trimmed.starts_with("# HELP ") || trimmed.starts_with("# TYPE "))
+            && trimmed.contains('\n')
+        {
+            return Some(Self::Prom);
         }
         if looks_like_bio_vcf(trimmed) {
             return Some(Self::BioVcf);
@@ -3373,6 +3493,15 @@ impl fmt::Display for Format {
             Self::JsonFeed => "jsonfeed",
             Self::Opml => "opml",
             Self::Mhtml => "mhtml",
+            Self::Syslog => "syslog",
+            Self::Cef => "cef",
+            Self::Leef => "leef",
+            Self::Clf => "clf",
+            Self::Logfmt => "logfmt",
+            Self::Otlp => "otlp",
+            Self::ChromeTrace => "ctrace",
+            Self::Folded => "folded",
+            Self::Prom => "prom",
         })
     }
 }
@@ -3580,6 +3709,15 @@ impl FromStr for Format {
             "jsonfeed" | "feed.json" => Ok(Self::JsonFeed),
             "opml" => Ok(Self::Opml),
             "mhtml" | "mht" => Ok(Self::Mhtml),
+            "syslog" => Ok(Self::Syslog),
+            "cef" => Ok(Self::Cef),
+            "leef" => Ok(Self::Leef),
+            "clf" | "accesslog" => Ok(Self::Clf),
+            "logfmt" => Ok(Self::Logfmt),
+            "otlp" => Ok(Self::Otlp),
+            "ctrace" | "trace" | "chrometrace" => Ok(Self::ChromeTrace),
+            "folded" | "flamegraph" => Ok(Self::Folded),
+            "prom" | "openmetrics" | "prometheus" => Ok(Self::Prom),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

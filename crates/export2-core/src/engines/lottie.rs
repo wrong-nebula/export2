@@ -79,6 +79,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         music: None,
         archive: None,
         web: None,
+        log: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -361,6 +362,14 @@ pub(crate) fn process(
             | Operation::WebLimit { .. }
             | Operation::WebCanonicalizeUrls { .. }
             | Operation::WebExtractLinks { .. }
+            | Operation::LogFilter { .. }
+            | Operation::LogRedactPii { .. }
+            | Operation::LogDedupe
+            | Operation::LogSort { .. }
+            | Operation::LogTimeShift { .. }
+            | Operation::LogExtractFields { .. }
+            | Operation::LogSample { .. }
+            | Operation::LogLimit { .. }
             | Operation::Exec { .. } => {}
         }
     }

@@ -15,6 +15,7 @@ import {
   wasmGeoMerge,
   wasmInspect,
   wasmLocMerge,
+  wasmLogMerge,
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
@@ -297,6 +298,15 @@ const FORMAT_MIME: Record<Format, string> = {
   jsonfeed: "application/feed+json",
   opml: "text/x-opml",
   mhtml: "multipart/related",
+  syslog: "text/plain",
+  cef: "text/plain",
+  leef: "text/plain",
+  clf: "text/plain",
+  logfmt: "text/plain",
+  otlp: "application/json",
+  ctrace: "application/json",
+  folded: "text/plain",
+  prom: "text/plain",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1514,6 +1524,36 @@ export async function combineMergeWeb(params: {
   };
 }
 
+export async function combineMergeLogs(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  entryCount: number;
+  errorCount: number;
+  piiFindings: number;
+  p95Ms?: number | null;
+}> {
+  const res = await wasmLogMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    entryCount: res.entryCount,
+    errorCount: res.errorCount,
+    piiFindings: res.piiFindings,
+    p95Ms: res.p95Ms,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1652,6 +1692,18 @@ export function buildCliCommand(
     !hasMusicOp &&
     !hasArchiveOp &&
     ops.some((o) => o.op.startsWith("web-"));
+  const hasLogOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    ops.some((o) => o.op.startsWith("log-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1663,6 +1715,7 @@ export function buildCliCommand(
     !hasMusicOp &&
     !hasArchiveOp &&
     !hasWebOp &&
+    !hasLogOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1691,9 +1744,11 @@ export function buildCliCommand(
                     ? "archive"
                     : hasWebOp
                       ? "web"
-                      : hasPhotoOp
-                        ? "photo"
-                        : "convert";
+                      : hasLogOp
+                        ? "log"
+                        : hasPhotoOp
+                          ? "photo"
+                          : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -1820,6 +1875,42 @@ export function buildCliCommand(
         case "web-extract-links":
           parts.push("--extract-links");
           if (!op.unique_only) parts.push("--keep-duplicate-links");
+          break;
+      }
+      continue;
+    }
+    if (hasLogOp) {
+      switch (op.op) {
+        case "log-filter":
+          if (op.min_severity) parts.push(`--min-severity ${shellQuote(op.min_severity)}`);
+          if (op.service) parts.push(`--service ${shellQuote(op.service)}`);
+          if (op.query) parts.push(`--query ${shellQuote(op.query)}`);
+          if (op.min_status != null) parts.push(`--min-status ${op.min_status}`);
+          if (op.max_status != null) parts.push(`--max-status ${op.max_status}`);
+          break;
+        case "log-redact-pii":
+          parts.push("--redact-pii");
+          break;
+        case "log-dedupe":
+          parts.push("--dedupe");
+          break;
+        case "log-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
+          break;
+        case "log-time-shift":
+          parts.push(`--time-shift-ms ${op.offset_ms}`);
+          break;
+        case "log-extract-fields":
+          parts.push("--extract-fields");
+          for (const kf of op.keep_fields) parts.push(`--keep-field ${shellQuote(kf)}`);
+          break;
+        case "log-sample":
+          parts.push(`--sample ${op.every_n}`);
+          if (!op.keep_errors) parts.push("--drop-errors-on-sample");
+          break;
+        case "log-limit":
+          parts.push(`--limit ${op.limit}`);
           break;
       }
       continue;
@@ -2698,6 +2789,28 @@ export function buildYamlRecipe(
         lines.push(`        force_https: ${op.force_https}`);
       } else if (op.op === "web-extract-links") {
         lines.push(`        unique_only: ${op.unique_only}`);
+      } else if (op.op === "log-filter") {
+        if (op.min_severity) lines.push(`        min_severity: ${JSON.stringify(op.min_severity)}`);
+        if (op.service) lines.push(`        service: ${JSON.stringify(op.service)}`);
+        if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
+        if (op.min_status != null) lines.push(`        min_status: ${op.min_status}`);
+        if (op.max_status != null) lines.push(`        max_status: ${op.max_status}`);
+      } else if (op.op === "log-redact-pii") {
+        lines.push(`        redact_emails: ${op.redact_emails}`);
+        lines.push(`        redact_tokens: ${op.redact_tokens}`);
+        lines.push(`        redact_ips: ${op.redact_ips}`);
+      } else if (op.op === "log-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "log-time-shift") {
+        lines.push(`        offset_ms: ${op.offset_ms}`);
+      } else if (op.op === "log-extract-fields") {
+        if (op.keep_fields.length > 0) lines.push(`        keep_fields: ${JSON.stringify(op.keep_fields)}`);
+      } else if (op.op === "log-sample") {
+        lines.push(`        every_n: ${op.every_n}`);
+        lines.push(`        keep_errors: ${op.keep_errors}`);
+      } else if (op.op === "log-limit") {
+        lines.push(`        limit: ${op.limit}`);
       }
     }
   }

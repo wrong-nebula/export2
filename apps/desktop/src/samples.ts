@@ -1997,6 +1997,158 @@ export function getSampleAssets(): SampleAsset[] {
           "--mhtml-e2-part--\r\n",
       ),
     },
+    {
+      id: "sample-syslog",
+      label: "Syslog RFC5424",
+      name: "edge-cluster.syslog",
+      kindLabel: "SYSLOG · RFC 5424 + PII",
+      bytesBase64: utf8ToBase64(
+        "<134>1 2026-12-27T08:00:00Z edge-01 auth-api 4102 - [meta env=\"prod\"] Login succeeded for alice@example.com from 198.51.100.14\n" +
+          "<131>1 2026-12-27T08:00:02Z edge-01 payment-api 4109 - - Upstream gateway timeout token=sk_live_demo778899 on 10.42.0.19\n" +
+          "<132>1 2026-12-27T08:00:05Z edge-02 cache-worker 4201 - - Eviction high watermark reached ratio=0.92\n",
+      ),
+    },
+    {
+      id: "sample-cef",
+      label: "ArcSight CEF",
+      name: "waf-events.cef",
+      kindLabel: "CEF · SIEM Security Events",
+      bytesBase64: utf8ToBase64(
+        "CEF:0|Export2WAF|EdgeShield|2.1|1001|SQL Injection Blocked|8|src=203.0.113.45 dhost=api.example.com rt=2026-12-27T09:10:00Z status=403 dur=12.4 msg=Blocked suspicious payload\n" +
+          "CEF:0|Export2WAF|EdgeShield|2.1|1002|Rate Limit Warn|5|src=198.51.100.22 dhost=api.example.com rt=2026-12-27T09:10:03Z status=429 dur=4.2 msg=Client exceeded burst quota\n" +
+          "CEF:0|Export2WAF|EdgeShield|2.1|1003|Health Probe OK|2|src=10.0.0.5 dhost=api.example.com rt=2026-12-27T09:10:06Z status=200 dur=1.8 msg=Probe passed\n",
+      ),
+    },
+    {
+      id: "sample-leef",
+      label: "QRadar LEEF",
+      name: "qradar-audit.leef",
+      kindLabel: "LEEF · 1.0 Audit Trail",
+      bytesBase64: utf8ToBase64(
+        "LEEF:1.0|Export2IAM|SSO|3.0|AUTH_FAIL|sev=8\tsrc=192.0.2.88\tdevTime=2026-12-27T09:15:00Z\tmsg=Invalid MFA code for bob@example.com\n" +
+          "LEEF:1.0|Export2IAM|SSO|3.0|TOKEN_ISSUED|sev=3\tsrc=10.12.4.7\tdevTime=2026-12-27T09:15:05Z\tmsg=Session granted\n",
+      ),
+    },
+    {
+      id: "sample-clf",
+      label: "HTTP Access CLF",
+      name: "nginx-access.clf",
+      kindLabel: "CLF · Combined Access Log",
+      bytesBase64: utf8ToBase64(
+        "203.0.113.10 - alice [2026-12-27T10:00:00Z] \"GET /api/v1/assets HTTP/1.1\" 200 4218 \"-\" \"curl/8.7\"\n" +
+          "198.51.100.77 - - [2026-12-27T10:00:01Z] \"POST /api/v1/checkout HTTP/1.1\" 502 512 \"https://app.example.com\" \"Mozilla/5.0\"\n" +
+          "192.0.2.44 - - [2026-12-27T10:00:02Z] \"GET /api/v1/missing HTTP/1.1\" 404 128 \"-\" \"Mozilla/5.0\"\n",
+      ),
+    },
+    {
+      id: "sample-logfmt",
+      label: "Structured Logfmt",
+      name: "checkout-svc.logfmt",
+      kindLabel: "LOGFMT · Key-Value Stream",
+      bytesBase64: utf8ToBase64(
+        "ts=2026-12-27T10:10:00Z level=info service=checkout host=10.2.1.4 status=200 duration_ms=28.5 msg=\"order created\" user=buyer@example.com\n" +
+          "ts=2026-12-27T10:10:01Z level=error service=payments host=10.2.1.9 status=503 duration_ms=412.0 msg=\"stripe timeout\" token=tok_secret_991122\n" +
+          "ts=2026-12-27T10:10:02Z level=warn service=inventory host=10.2.1.6 status=200 duration_ms=94.2 msg=\"low stock sku=WIDGET-4\"\n" +
+          "ts=2026-12-27T10:10:02Z level=warn service=inventory host=10.2.1.6 status=200 duration_ms=94.2 msg=\"low stock sku=WIDGET-4\"\n",
+      ),
+    },
+    {
+      id: "sample-otlp",
+      label: "OpenTelemetry OTLP",
+      name: "trace-checkout.otlp",
+      kindLabel: "OTLP · Distributed Spans",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            resourceSpans: [
+              {
+                resource: {
+                  attributes: [{ key: "service.name", value: { stringValue: "api-gateway" } }],
+                },
+                scopeSpans: [
+                  {
+                    scope: { name: "export2.otel" },
+                    spans: [
+                      {
+                        traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+                        spanId: "00f067aa0ba902b7",
+                        name: "POST /v1/checkout",
+                        startTimeUnixNano: "1766829600000000000",
+                        endTimeUnixNano: "1766829600245000000",
+                        status: { code: 2 },
+                        attributes: [
+                          { key: "http.status_code", value: { intValue: "502" } },
+                          { key: "client.ip", value: { stringValue: "203.0.113.99" } },
+                        ],
+                      },
+                      {
+                        traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+                        spanId: "b7ad6b7169203331",
+                        name: "SELECT orders_db",
+                        startTimeUnixNano: "1766829600020000000",
+                        endTimeUnixNano: "1766829600068000000",
+                        status: { code: 1 },
+                        attributes: [{ key: "db.system", value: { stringValue: "postgresql" } }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-ctrace",
+      label: "Chrome Trace",
+      name: "render-frame.ctrace",
+      kindLabel: "CTRACE · Trace Events JSON",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            traceEvents: [
+              { name: "DecodeWebP", cat: "codec", ph: "X", ts: 10000, dur: 4200, pid: 1, tid: 1, args: { width: 1024 } },
+              { name: "ToneMapLUT", cat: "shader", ph: "X", ts: 14500, dur: 11800, pid: 1, tid: 2, args: { lut: "AgX" } },
+              { name: "EncodeAVIF", cat: "codec", ph: "X", ts: 26500, dur: 29400, pid: 1, tid: 1, args: { quality: 85 } },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-folded",
+      label: "Flamegraph Folded",
+      name: "cpu-profile.folded",
+      kindLabel: "FOLDED · Collapsed CPU Stacks",
+      bytesBase64: utf8ToBase64(
+        "main;http_serve;json_parse 145\n" +
+          "main;http_serve;db_query;tls_handshake 320\n" +
+          "main;http_serve;db_query;tls_handshake 80\n" +
+          "main;worker_pool;png_encode;deflate 510\n" +
+          "main;worker_pool;svg_render;usvg_parse 215\n",
+      ),
+    },
+    {
+      id: "sample-prom",
+      label: "Prometheus Metrics",
+      name: "gateway-metrics.prom",
+      kindLabel: "PROM · OpenMetrics Samples",
+      bytesBase64: utf8ToBase64(
+        "# HELP http_request_duration_seconds HTTP request latency in seconds\n" +
+          "# TYPE http_request_duration_seconds gauge\n" +
+          "http_request_duration_seconds{service=\"gateway\",status=\"200\"} 0.042\n" +
+          "http_request_duration_seconds{service=\"gateway\",status=\"502\"} 0.318\n" +
+          "# HELP queue_depth_total Pending background worker jobs\n" +
+          "# TYPE queue_depth_total gauge\n" +
+          "queue_depth_total{service=\"worker\"} 17\n" +
+          "# EOF\n",
+      ),
+    },
   ];
   return cachedSamples;
 }
