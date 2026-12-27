@@ -1650,8 +1650,8 @@ fn parse_abc_note_token(bytes: &[u8], i: &mut usize, key_acc: [i8; 7]) -> Option
     }
     let ch = bytes[*i] as char;
     let (step, mut octave) = match ch {
-        'C'..='G' | 'A'..='B' => (ch, 4i8),
-        'c'..='g' | 'a'..='b' => (ch.to_ascii_uppercase(), 5i8),
+        'A'..='G' => (ch, 4i8),
+        'a'..='g' => (ch.to_ascii_uppercase(), 5i8),
         _ => {
             *i = start;
             return None;
