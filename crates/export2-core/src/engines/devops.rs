@@ -11,7 +11,7 @@
 //! - **`GitHub` Actions** (`.gha`): CI/CD workflow `YAML` (`on`, `permissions`, `jobs`, `runs-on`, `steps`, `uses`)
 //! - **Helm Chart / Values** (`.helm`): Helm chart metadata & values `YAML` (`Chart.yaml`, `values.yaml`, `image`, `resources`)
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 use serde_json::{Value as JsonValue, json};
@@ -42,6 +42,7 @@ pub(crate) struct DevopsItem {
     pub(crate) has_limits: bool,
     pub(crate) wide_cidr: bool,
     pub(crate) write_all_perms: bool,
+    pub(crate) risky_shell: bool,
     pub(crate) raw_lines: Vec<String>,
 }
 
@@ -136,6 +137,16 @@ pub(crate) fn process(
                     if *descending { "desc" } else { "asc" }
                 ));
             }
+            Operation::DevopsExtractImages => {
+                let count = apply_extract_images(&mut doc);
+                applied.push(format!("devops-extract-images ({count} unique image/action refs)"));
+            }
+            Operation::DevopsValidateRefs => {
+                let fixed = apply_validate_refs(&mut doc);
+                applied.push(format!(
+                    "devops-validate-refs ({fixed} dangling/cyclic refs resolved, topo-sorted)"
+                ));
+            }
             _ => {}
         }
     }
@@ -172,7 +183,7 @@ pub fn merge_devops(inputs: &[(&str, &[u8])], target: Format) -> Result<Vec<u8>>
     encode_devops(&merged, target)
 }
 
-/// Computes a structural, pinning, secret-leak, and security hardening diff between two `DevOps`/schema files.
+/// Computes a structural, pinning, secret-leak, hardening, and API breaking-change diff between two `DevOps`/schema files.
 pub(crate) fn diff_devops(
     before_fmt: Format,
     before_bytes: &[u8],
@@ -184,16 +195,78 @@ pub(crate) fn diff_devops(
     let info_a = build_devops_info(&doc_a);
     let info_b = build_devops_info(&doc_b);
 
-    let keys_a: BTreeSet<String> = doc_a
+    let map_a: BTreeMap<String, &DevopsItem> = doc_a
         .items
         .iter()
-        .map(|i| format!("{}:{}", i.item_kind, i.name))
+        .map(|i| (format!("{}:{}", i.item_kind, i.name), i))
         .collect();
-    let keys_b: BTreeSet<String> = doc_b
+    let map_b: BTreeMap<String, &DevopsItem> = doc_b
         .items
         .iter()
-        .map(|i| format!("{}:{}", i.item_kind, i.name))
+        .map(|i| (format!("{}:{}", i.item_kind, i.name), i))
         .collect();
+
+    let keys_a: BTreeSet<String> = map_a.keys().cloned().collect();
+    let keys_b: BTreeSet<String> = map_b.keys().cloned().collect();
+    let added_items: Vec<String> = keys_b.difference(&keys_a).take(16).cloned().collect();
+    let removed_items: Vec<String> = keys_a.difference(&keys_b).take(16).cloned().collect();
+
+    let is_api = doc_a.devops_kind == "api" || doc_b.devops_kind == "api";
+    let mut modified_items = Vec::new();
+    let mut breaking_changes = Vec::new();
+
+    if is_api {
+        for rem in &removed_items {
+            if breaking_changes.len() < 16 {
+                breaking_changes.push(format!("removed {rem}"));
+            }
+        }
+    }
+
+    for (key, item_a) in &map_a {
+        let Some(item_b) = map_b.get(key) else {
+            continue;
+        };
+        let mut changed = item_a.image_or_type != item_b.image_or_type
+            || item_a.ports != item_b.ports
+            || item_a.fields != item_b.fields;
+
+        if is_api {
+            let fields_a: BTreeMap<&str, &str> = item_a
+                .fields
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let fields_b: BTreeMap<&str, &str> = item_b
+                .fields
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            for (fk, old_ty) in &fields_a {
+                match fields_b.get(fk) {
+                    None => {
+                        changed = true;
+                        if breaking_changes.len() < 16 {
+                            breaking_changes.push(format!("removed field `{}.{fk}`", item_a.name));
+                        }
+                    }
+                    Some(new_ty) if new_ty != old_ty => {
+                        changed = true;
+                        if breaking_changes.len() < 16 {
+                            breaking_changes.push(format!(
+                                "changed type `{}.{fk}`: {old_ty} -> {new_ty}",
+                                item_a.name
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if changed && modified_items.len() < 16 {
+            modified_items.push(key.clone());
+        }
+    }
 
     Some(DevopsDiff {
         item_count_before: info_a.item_count,
@@ -204,8 +277,10 @@ pub(crate) fn diff_devops(
             - (info_a.secret_findings.len() as i64),
         security_delta: (info_b.security_findings.len() as i64)
             - (info_a.security_findings.len() as i64),
-        added_items: keys_b.difference(&keys_a).take(16).cloned().collect(),
-        removed_items: keys_a.difference(&keys_b).take(16).cloned().collect(),
+        added_items,
+        removed_items,
+        modified_items,
+        breaking_changes,
     })
 }
 
@@ -290,16 +365,47 @@ fn parse_devops(format: Format, bytes: &[u8]) -> Result<DevopsDoc> {
     Ok(doc)
 }
 
-// 1. Dockerfile
+// 1. Dockerfile (with BuildKit `\` continuation folding & shell risk detection)
+fn fold_dockerfile_lines(text: &str) -> Vec<String> {
+    let mut logical = Vec::new();
+    let mut acc = String::new();
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(prefix) = trimmed.strip_suffix('\\') {
+            if !acc.is_empty() {
+                acc.push(' ');
+            }
+            acc.push_str(prefix.trim_end());
+        } else if acc.is_empty() {
+            logical.push(trimmed.to_owned());
+        } else {
+            acc.push(' ');
+            acc.push_str(trimmed);
+            logical.push(std::mem::take(&mut acc));
+        }
+    }
+    if !acc.is_empty() {
+        logical.push(acc);
+    }
+    logical
+}
+
+fn is_risky_shell_cmd(cmd: &str) -> bool {
+    let low = cmd.to_ascii_lowercase();
+    ((low.contains("curl ") || low.contains("wget "))
+        && (low.contains("| sh") || low.contains("| bash") || low.contains("|sh") || low.contains("|bash")))
+        || low.contains("chmod 777")
+        || low.contains("chmod -r 777")
+}
+
 fn parse_dockerfile(text: &str) -> Result<DevopsDoc> {
     let mut items: Vec<DevopsItem> = Vec::new();
     let mut current: Option<DevopsItem> = None;
 
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
+    for line in fold_dockerfile_lines(text) {
         let mut parts = line.splitn(2, char::is_whitespace);
         let instr = parts.next().unwrap_or("").to_ascii_uppercase();
         let rest = parts.next().unwrap_or("").trim();
@@ -331,14 +437,14 @@ fn parse_dockerfile(text: &str) -> Result<DevopsDoc> {
                 item_kind: "stage".to_owned(),
                 image_or_type: Some(img.to_owned()),
                 has_limits: true,
-                raw_lines: vec![line.to_owned()],
+                raw_lines: vec![line],
                 ..DevopsItem::default()
             });
             continue;
         }
 
         if let Some(stage) = current.as_mut() {
-            stage.raw_lines.push(line.to_owned());
+            stage.raw_lines.push(line.clone());
             match instr.as_str() {
                 "EXPOSE" => {
                     for p in rest.split_whitespace() {
@@ -362,13 +468,18 @@ fn parse_dockerfile(text: &str) -> Result<DevopsDoc> {
                 }
                 "COPY" => {
                     for tok in rest.split_whitespace() {
-                        if let Some(from_stage) = tok.strip_prefix("--from=") {
+                        if let Some(from_stage) = tok.strip_prefix("--from=")
+                            && !stage.deps.iter().any(|d| d == from_stage)
+                        {
                             stage.deps.push(from_stage.to_owned());
                         }
                     }
                 }
-                "WORKDIR" | "CMD" | "ENTRYPOINT" | "RUN" => {
-                    stage.fields.push((instr, truncate_str(rest, 80)));
+                "WORKDIR" | "CMD" | "ENTRYPOINT" | "HEALTHCHECK" | "RUN" => {
+                    if instr == "RUN" && is_risky_shell_cmd(rest) {
+                        stage.risky_shell = true;
+                    }
+                    stage.fields.push((instr, truncate_str(rest, 120)));
                 }
                 _ => {}
             }
@@ -465,6 +576,7 @@ fn parse_compose(text: &str) -> Result<DevopsDoc> {
             .and_then(|d| d.get("resources"))
             .and_then(|r| r.get("limits"))
             .is_some();
+        let wide_cidr = ports.iter().any(|p| p.starts_with("0.0.0.0:"));
         items.push(DevopsItem {
             name: name.to_owned(),
             item_kind: "service".to_owned(),
@@ -475,6 +587,7 @@ fn parse_compose(text: &str) -> Result<DevopsDoc> {
             user,
             privileged,
             has_limits,
+            wide_cidr,
             ..DevopsItem::default()
         });
     }
@@ -538,6 +651,16 @@ fn parse_k8s(text: &str) -> Result<DevopsDoc> {
             .and_then(|s| s.get("containers"))
             .or_else(|| val.get("spec").and_then(|s| s.get("containers")))
             .and_then(YamlValue::as_sequence);
+        if val
+            .get("spec")
+            .and_then(|s| s.get("template"))
+            .and_then(|t| t.get("spec"))
+            .and_then(|s| s.get("hostNetwork"))
+            .and_then(YamlValue::as_bool)
+            == Some(true)
+        {
+            privileged = true;
+        }
         if let Some(c_list) = containers {
             for c in c_list {
                 if image.is_none() {
@@ -562,7 +685,9 @@ fn parse_k8s(text: &str) -> Result<DevopsDoc> {
                     }
                 }
                 if let Some(sc) = c.get("securityContext") {
-                    if sc.get("privileged").and_then(YamlValue::as_bool) == Some(true) {
+                    if sc.get("privileged").and_then(YamlValue::as_bool) == Some(true)
+                        || sc.get("allowPrivilegeEscalation").and_then(YamlValue::as_bool) == Some(true)
+                    {
                         privileged = true;
                     }
                     if sc.get("runAsNonRoot").and_then(YamlValue::as_bool) == Some(true) {
@@ -697,7 +822,9 @@ fn parse_terraform(text: &str) -> Result<DevopsDoc> {
             }
             if let Some((k, v)) = line.split_once('=') {
                 let key = k.trim().to_owned();
-                let val = v.trim().trim_matches('"').to_owned();
+                let raw_val = v.trim();
+                let val = raw_val.trim_matches('"').to_owned();
+                extract_hcl_deps(raw_val, &block.name, &mut block.deps);
                 if is_secret_key_name(&key) || looks_like_secret_value(&val) {
                     block.env.push((key.clone(), val.clone()));
                 }
@@ -726,6 +853,56 @@ fn parse_terraform(text: &str) -> Result<DevopsDoc> {
         version: None,
         items,
     })
+}
+
+fn extract_hcl_deps(raw_val: &str, self_name: &str, deps: &mut Vec<String>) {
+    for tok in raw_val.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')) {
+        let parts: Vec<&str> = tok.split('.').collect();
+        if parts.len() >= 2 {
+            let candidate = if matches!(parts[0], "module" | "var" | "local" | "data") {
+                if parts[0] == "data" && parts.len() >= 3 {
+                    parts[2]
+                } else {
+                    parts[1]
+                }
+            } else if parts[0].contains('_') {
+                parts[1]
+            } else {
+                continue;
+            };
+            if !candidate.is_empty()
+                && candidate != self_name
+                && candidate.chars().any(|c| c.is_ascii_alphabetic())
+                && !deps.iter().any(|d| d == candidate)
+            {
+                deps.push(candidate.to_owned());
+            }
+        }
+    }
+}
+
+fn collect_openapi_refs(val: &JsonValue, self_name: &str, deps: &mut Vec<String>) {
+    match val {
+        JsonValue::Object(map) => {
+            if let Some(ref_str) = map.get("$ref").and_then(JsonValue::as_str)
+                && let Some(target) = ref_str.rsplit('/').next()
+                && !target.is_empty()
+                && target != self_name
+                && !deps.iter().any(|d| d == target)
+            {
+                deps.push(target.to_owned());
+            }
+            for child in map.values() {
+                collect_openapi_refs(child, self_name, deps);
+            }
+        }
+        JsonValue::Array(arr) => {
+            for child in arr {
+                collect_openapi_refs(child, self_name, deps);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn split_hcl_header(head: &str) -> Vec<String> {
@@ -795,10 +972,14 @@ fn parse_openapi(text: &str) -> Result<DevopsDoc> {
                     if !summary.is_empty() {
                         fields.push(("summary".to_owned(), summary.to_owned()));
                     }
+                    let mut deps = Vec::new();
+                    let ep_name = format!("{} {path}", method.to_ascii_uppercase());
+                    collect_openapi_refs(spec, &ep_name, &mut deps);
                     items.push(DevopsItem {
-                        name: format!("{} {path}", method.to_ascii_uppercase()),
+                        name: ep_name,
                         item_kind: "endpoint".to_owned(),
                         image_or_type: Some(method.to_ascii_uppercase()),
+                        deps,
                         fields,
                         has_limits: true,
                         user: Some("api".to_owned()),
@@ -829,6 +1010,8 @@ fn parse_openapi(text: &str) -> Result<DevopsDoc> {
                     fields.push((pk.clone(), pt.to_owned()));
                 }
             }
+            let mut deps = Vec::new();
+            collect_openapi_refs(schema, name, &mut deps);
             items.push(DevopsItem {
                 name: name.clone(),
                 item_kind: "schema".to_owned(),
@@ -837,6 +1020,7 @@ fn parse_openapi(text: &str) -> Result<DevopsDoc> {
                     .and_then(JsonValue::as_str)
                     .map(str::to_owned)
                     .or_else(|| Some("object".to_owned())),
+                deps,
                 fields,
                 has_limits: true,
                 user: Some("api".to_owned()),
@@ -914,6 +1098,17 @@ fn parse_graphql(text: &str) -> Result<DevopsDoc> {
             if let Some((fname, ftype)) = line.split_once(':') {
                 let field_name = fname.split('(').next().unwrap_or(fname).trim();
                 let field_type = ftype.split('#').next().unwrap_or(ftype).trim();
+                let base_ty = field_type.trim_matches(|c: char| matches!(c, '[' | ']' | '!' | ' '));
+                if !base_ty.is_empty()
+                    && base_ty != obj.name
+                    && !matches!(
+                        base_ty,
+                        "ID" | "String" | "Int" | "Float" | "Boolean" | "ENUM"
+                    )
+                    && !obj.deps.iter().any(|d| d == base_ty)
+                {
+                    obj.deps.push(base_ty.to_owned());
+                }
                 obj.fields
                     .push((field_name.to_owned(), field_type.to_owned()));
             } else if obj.item_kind == "enum" {
@@ -938,6 +1133,28 @@ fn parse_graphql(text: &str) -> Result<DevopsDoc> {
         version: None,
         items,
     })
+}
+
+fn is_proto_scalar(ty: &str) -> bool {
+    matches!(
+        ty,
+        "string"
+            | "bytes"
+            | "bool"
+            | "int32"
+            | "int64"
+            | "uint32"
+            | "uint64"
+            | "sint32"
+            | "sint64"
+            | "fixed32"
+            | "fixed64"
+            | "sfixed32"
+            | "sfixed64"
+            | "float"
+            | "double"
+            | "ENUM"
+    ) || ty.starts_with("map<")
 }
 
 // 7. Protocol Buffers (.proto)
@@ -988,6 +1205,17 @@ fn parse_protobuf(text: &str) -> Result<DevopsDoc> {
         if let Some(obj) = current.as_mut() {
             if let Some(rpc_rest) = line.strip_prefix("rpc ") {
                 let rpc_name = rpc_rest.split('(').next().unwrap_or("Rpc").trim();
+                for seg in rpc_rest.split('(').skip(1) {
+                    if let Some(inner) = seg.split(')').next() {
+                        let msg = inner.trim().trim_start_matches("stream ").trim();
+                        if !msg.is_empty()
+                            && msg != obj.name
+                            && !obj.deps.iter().any(|d| d == msg)
+                        {
+                            obj.deps.push(msg.to_owned());
+                        }
+                    }
+                }
                 obj.fields
                     .push((rpc_name.to_owned(), truncate_str(rpc_rest, 60)));
             } else if let Some((lhs, _)) = line.split_once('=') {
@@ -995,6 +1223,13 @@ fn parse_protobuf(text: &str) -> Result<DevopsDoc> {
                 if toks.len() >= 2 {
                     let fname = toks[toks.len() - 1];
                     let ftype = toks[..toks.len() - 1].join(" ");
+                    let base_ty = toks[toks.len() - 2];
+                    if !is_proto_scalar(base_ty)
+                        && base_ty != obj.name
+                        && !obj.deps.iter().any(|d| d == base_ty)
+                    {
+                        obj.deps.push(base_ty.to_owned());
+                    }
                     obj.fields.push((fname.to_owned(), ftype));
                 } else if toks.len() == 1 {
                     obj.fields.push((toks[0].to_owned(), "ENUM".to_owned()));
@@ -1192,11 +1427,18 @@ fn parse_helm(text: &str) -> Result<DevopsDoc> {
 // 6 Symbolic DevOps & Schema Operations
 // ---------------------------------------------------------------------------
 
+fn is_commit_sha_pinned(img: &str) -> bool {
+    img.rsplit_once('@').is_some_and(|(_, rev)| {
+        rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
 fn is_unpinned_image(img: &str) -> bool {
     let trimmed = img.trim();
     if trimmed.is_empty()
         || trimmed.eq_ignore_ascii_case("scratch")
         || trimmed.contains("@sha256:")
+        || is_commit_sha_pinned(trimmed)
         || (trimmed.contains('_') && !trimmed.contains(':') && !trimmed.contains('/'))
         || matches!(
             trimmed,
@@ -1353,10 +1595,31 @@ fn apply_harden(doc: &mut DevopsDoc) -> usize {
                     *v = v.replace("0.0.0.0/0", "10.0.0.0/8");
                 }
             }
+            for p in &mut item.ports {
+                if let Some(rest) = p.strip_prefix("0.0.0.0:") {
+                    *p = format!("127.0.0.1:{rest}");
+                }
+            }
             count += 1;
         }
         if item.write_all_perms {
             item.write_all_perms = false;
+            count += 1;
+        }
+        if item.risky_shell {
+            item.risky_shell = false;
+            for (k, v) in &mut item.fields {
+                if k == "RUN" && is_risky_shell_cmd(v) {
+                    let safe = v
+                        .replace("chmod -R 777", "chmod -R 755")
+                        .replace("chmod 777", "chmod 755")
+                        .replace("| bash", "| tee /tmp/verified.sh")
+                        .replace("| sh", "| tee /tmp/verified.sh")
+                        .replace("|bash", "| tee /tmp/verified.sh")
+                        .replace("|sh", "| tee /tmp/verified.sh");
+                    *v = safe;
+                }
+            }
             count += 1;
         }
         let needs_user = matches!(
@@ -1449,6 +1712,7 @@ fn apply_sort(doc: &mut DevopsDoc, by: &str, descending: bool) {
             .items
             .sort_by_key(|a| a.item_kind.to_ascii_lowercase()),
         "risk" => doc.items.sort_by_key(item_risk_score),
+        "deps" | "topo" | "topological" => topo_sort_items(&mut doc.items),
         _ => doc.items.sort_by_key(|a| a.name.to_ascii_lowercase()),
     }
     if descending {
@@ -1456,10 +1720,268 @@ fn apply_sort(doc: &mut DevopsDoc, by: &str, descending: bool) {
     }
 }
 
+fn topo_sort_items(items: &mut Vec<DevopsItem>) {
+    let n = items.len();
+    if n <= 1 {
+        return;
+    }
+    let name_to_idx: BTreeMap<String, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| (item.name.to_ascii_lowercase(), i))
+        .collect();
+    let mut indegree = vec![0usize; n];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+
+    for (idx, item) in items.iter().enumerate() {
+        let mut seen_edge = BTreeSet::new();
+        for dep in &item.deps {
+            if let Some(&dep_idx) = name_to_idx.get(&dep.to_ascii_lowercase())
+                && dep_idx != idx
+                && seen_edge.insert(dep_idx)
+            {
+                dependents[dep_idx].push(idx);
+                indegree[idx] += 1;
+            }
+        }
+    }
+
+    let mut queue = VecDeque::new();
+    for (idx, &deg) in indegree.iter().enumerate() {
+        if deg == 0 {
+            queue.push_back(idx);
+        }
+    }
+
+    let mut order = Vec::with_capacity(n);
+    let mut placed = vec![false; n];
+    while let Some(u) = queue.pop_front() {
+        if placed[u] {
+            continue;
+        }
+        placed[u] = true;
+        order.push(u);
+        for &v in &dependents[u] {
+            indegree[v] = indegree[v].saturating_sub(1);
+            if indegree[v] == 0 && !placed[v] {
+                queue.push_back(v);
+            }
+        }
+    }
+    for (idx, &is_placed) in placed.iter().enumerate() {
+        if !is_placed {
+            order.push(idx);
+        }
+    }
+
+    let mut slots: Vec<Option<DevopsItem>> = items.drain(..).map(Some).collect();
+    for idx in order {
+        if let Some(item) = slots[idx].take() {
+            items.push(item);
+        }
+    }
+}
+
+fn is_non_image_type_label(trimmed: &str) -> bool {
+    trimmed.is_empty()
+        || (trimmed.contains('_') && !trimmed.contains(':') && !trimmed.contains('/'))
+        || matches!(
+            trimmed,
+            "object"
+                | "array"
+                | "string"
+                | "integer"
+                | "number"
+                | "boolean"
+                | "GET"
+                | "POST"
+                | "PUT"
+                | "DELETE"
+                | "PATCH"
+                | "HEAD"
+                | "OPTIONS"
+                | "type"
+                | "input"
+                | "enum"
+                | "interface"
+                | "union"
+                | "scalar"
+                | "message"
+                | "service"
+        )
+}
+
+fn apply_extract_images(doc: &mut DevopsDoc) -> usize {
+    let mut seen = BTreeSet::new();
+    let mut refs: Vec<DevopsItem> = Vec::new();
+    for item in &doc.items {
+        if let Some(img) = &item.image_or_type {
+            let trimmed = img.trim();
+            if !is_non_image_type_label(trimmed) && seen.insert(trimmed.to_owned()) {
+                refs.push(DevopsItem {
+                    name: sanitize_slug(&format!("{}_{}", item.name, trimmed)),
+                    item_kind: "image-ref".to_owned(),
+                    image_or_type: Some(trimmed.to_owned()),
+                    fields: vec![
+                        ("source".to_owned(), item.name.clone()),
+                        (
+                            "pinned".to_owned(),
+                            (!is_unpinned_image(trimmed)).to_string(),
+                        ),
+                    ],
+                    has_limits: true,
+                    user: Some("10001:10001".to_owned()),
+                    ..DevopsItem::default()
+                });
+            }
+        }
+        for (k, v) in &item.fields {
+            if k == "uses" && !v.trim().is_empty() && seen.insert(v.trim().to_owned()) {
+                let act = v.trim().to_owned();
+                refs.push(DevopsItem {
+                    name: sanitize_slug(&format!("action_{act}")),
+                    item_kind: "action-ref".to_owned(),
+                    image_or_type: Some(act.clone()),
+                    fields: vec![
+                        ("uses".to_owned(), act.clone()),
+                        ("source".to_owned(), item.name.clone()),
+                        ("pinned".to_owned(), (!is_unpinned_image(&act)).to_string()),
+                    ],
+                    has_limits: true,
+                    user: Some("ci".to_owned()),
+                    ..DevopsItem::default()
+                });
+            }
+        }
+    }
+    if refs.is_empty() {
+        return doc.items.len();
+    }
+    let count = refs.len();
+    doc.items = refs;
+    count
+}
+
+fn apply_validate_refs(doc: &mut DevopsDoc) -> usize {
+    let valid_names: BTreeSet<String> = doc
+        .items
+        .iter()
+        .map(|i| i.name.to_ascii_lowercase())
+        .collect();
+    let mut fixed = 0usize;
+
+    // 1. Prune self-references, duplicate deps, and dangling refs not present in doc.items
+    for item in &mut doc.items {
+        let self_low = item.name.to_ascii_lowercase();
+        let before = item.deps.len();
+        let mut seen = BTreeSet::new();
+        item.deps.retain(|d| {
+            let dl = d.to_ascii_lowercase();
+            dl != self_low && valid_names.contains(&dl) && seen.insert(dl)
+        });
+        fixed += before.saturating_sub(item.deps.len());
+    }
+
+    // 2. Break cycles by removing DFS back-edges
+    let n = doc.items.len();
+    let name_to_idx: BTreeMap<String, usize> = doc
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| (it.name.to_ascii_lowercase(), i))
+        .collect();
+    let mut state = vec![0u8; n]; // 0 = unvisited, 1 = visiting, 2 = done
+    let mut back_edges: Vec<(usize, String)> = Vec::new();
+
+    for start in 0..n {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+        state[start] = 1;
+        while let Some((u, next_e)) = stack.last_mut() {
+            let u_idx = *u;
+            if *next_e < doc.items[u_idx].deps.len() {
+                let dep_name = doc.items[u_idx].deps[*next_e].clone();
+                *next_e += 1;
+                if let Some(&v) = name_to_idx.get(&dep_name.to_ascii_lowercase()) {
+                    if state[v] == 1 {
+                        back_edges.push((u_idx, dep_name));
+                    } else if state[v] == 0 {
+                        state[v] = 1;
+                        stack.push((v, 0));
+                    }
+                }
+            } else {
+                state[u_idx] = 2;
+                stack.pop();
+            }
+        }
+    }
+
+    for (u_idx, dep_name) in back_edges {
+        let before = doc.items[u_idx].deps.len();
+        doc.items[u_idx]
+            .deps
+            .retain(|d| !d.eq_ignore_ascii_case(&dep_name));
+        fixed += before.saturating_sub(doc.items[u_idx].deps.len());
+    }
+
+    // 3. Topologically order items so dependencies precede dependents
+    topo_sort_items(&mut doc.items);
+    fixed
+}
+
+fn detect_dep_cycles(doc: &DevopsDoc) -> Vec<String> {
+    let n = doc.items.len();
+    let name_to_idx: BTreeMap<String, usize> = doc
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| (it.name.to_ascii_lowercase(), i))
+        .collect();
+    let mut state = vec![0u8; n];
+    let mut cycles = BTreeSet::new();
+
+    for start in 0..n {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+        state[start] = 1;
+        while let Some((u, next_e)) = stack.last_mut() {
+            let u_idx = *u;
+            if *next_e < doc.items[u_idx].deps.len() {
+                let dep_low = doc.items[u_idx].deps[*next_e].to_ascii_lowercase();
+                *next_e += 1;
+                if let Some(&v) = name_to_idx.get(&dep_low) {
+                    if state[v] == 1 {
+                        cycles.insert(format!(
+                            "{} -> {} (cycle)",
+                            doc.items[u_idx].name, doc.items[v].name
+                        ));
+                    } else if state[v] == 0 {
+                        state[v] = 1;
+                        stack.push((v, 0));
+                    }
+                }
+            } else {
+                state[u_idx] = 2;
+                stack.pop();
+            }
+        }
+    }
+    cycles.into_iter().take(8).collect()
+}
+
 // ---------------------------------------------------------------------------
 // Inspection & Audit Builder
 // ---------------------------------------------------------------------------
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "aggregates image pinning, secret, security, cycle, and compliance score telemetry"
+)]
 pub(crate) fn build_devops_info(doc: &DevopsDoc) -> DevopsInfo {
     let mut unpinned_images = Vec::new();
     let mut secret_findings = Vec::new();
@@ -1507,6 +2029,10 @@ pub(crate) fn build_devops_info(doc: &DevopsDoc) -> DevopsInfo {
             security_findings.push(format!("{}: permissions: write-all", item.name));
             item_risk = Some("write-all".to_owned());
         }
+        if item.risky_shell {
+            security_findings.push(format!("{}: risky shell command (curl|sh or chmod 777)", item.name));
+            item_risk = Some("risky-shell".to_owned());
+        }
         let needs_user = matches!(
             item.item_kind.as_str(),
             "stage" | "service" | "Deployment" | "StatefulSet" | "DaemonSet" | "Pod" | "Job"
@@ -1550,6 +2076,15 @@ pub(crate) fn build_devops_info(doc: &DevopsDoc) -> DevopsInfo {
         }
     }
 
+    let circular_deps = detect_dep_cycles(doc);
+    let penalty = secret_findings
+        .len()
+        .saturating_mul(25)
+        .saturating_add(security_findings.len().saturating_mul(15))
+        .saturating_add(unpinned_images.len().saturating_mul(10))
+        .saturating_add(circular_deps.len().saturating_mul(15));
+    let compliance_score = 100u8.saturating_sub(u8::try_from(penalty.min(100)).unwrap_or(100));
+
     DevopsInfo {
         devops_kind: doc.devops_kind.clone(),
         item_count: doc.items.len(),
@@ -1557,6 +2092,8 @@ pub(crate) fn build_devops_info(doc: &DevopsDoc) -> DevopsInfo {
         secret_findings,
         security_findings,
         dependencies: dependencies.into_iter().take(16).collect(),
+        circular_deps,
+        compliance_score,
         preview_items,
     }
 }
@@ -1603,8 +2140,20 @@ fn encode_dockerfile(doc: &DevopsDoc) -> Vec<u8> {
             .unwrap_or("alpine:3.21");
         let alias = sanitize_slug(&item.name);
         let _ = writeln!(out, "FROM {img} AS {alias}");
+        for dep in &item.deps {
+            let _ = writeln!(out, "COPY --from={} /app /app", sanitize_slug(dep));
+        }
         for (k, v) in &item.env {
             let _ = writeln!(out, "ENV {k}=\"{v}\"");
+        }
+        for (k, v) in &item.fields {
+            if matches!(
+                k.as_str(),
+                "WORKDIR" | "RUN" | "HEALTHCHECK" | "ENTRYPOINT" | "CMD"
+            ) && !v.is_empty()
+            {
+                let _ = writeln!(out, "{k} {v}");
+            }
         }
         for p in &item.ports {
             let _ = writeln!(out, "EXPOSE {p}");
@@ -2131,8 +2680,9 @@ pub(crate) fn render_devops_svg(doc: &DevopsDoc, info: &DevopsInfo) -> String {
     );
 
     let sub = format!(
-        "{} items | {} unpinned | {} secrets | {} security risks | {} deps",
+        "{} items | score {}/100 | {} unpinned | {} secrets | {} risks | {} deps",
         info.item_count,
+        info.compliance_score,
         info.unpinned_images.len(),
         info.secret_findings.len(),
         info.security_findings.len(),
@@ -2145,21 +2695,23 @@ pub(crate) fn render_devops_svg(doc: &DevopsDoc, info: &DevopsInfo) -> String {
     );
 
     let (pill_col, pill_txt, pill_lbl) = if !info.secret_findings.is_empty() {
-        ("#ef4444", "#fca5a5", format!("{} SECRETS", info.secret_findings.len()))
+        ("#ef4444", "#fca5a5", format!("SCORE {} | {} SECRETS", info.compliance_score, info.secret_findings.len()))
+    } else if !info.circular_deps.is_empty() {
+        ("#f43f5e", "#fda4af", format!("SCORE {} | CYCLIC DEPS", info.compliance_score))
     } else if !info.security_findings.is_empty() || !info.unpinned_images.is_empty() {
-        ("#f59e0b", "#fcd34d", "HARDEN NEEDED".to_owned())
+        ("#f59e0b", "#fcd34d", format!("SCORE {} | HARDEN", info.compliance_score))
     } else {
-        ("#10b981", "#6ee7b7", "HARDENED OK".to_owned())
+        ("#10b981", "#6ee7b7", format!("SCORE {} | HARDENED", info.compliance_score))
     };
     let _ = writeln!(
         svg,
-        "<rect x=\"780\" y=\"20\" width=\"156\" height=\"26\" rx=\"6\" fill=\"{pill_col}\" fill-opacity=\"0.16\" stroke=\"{pill_col}\" stroke-width=\"1\"/>\
-<text x=\"858\" y=\"37\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\" font-size=\"11\" font-weight=\"700\" fill=\"{pill_txt}\">{}</text>",
+        "<rect x=\"744\" y=\"20\" width=\"192\" height=\"26\" rx=\"6\" fill=\"{pill_col}\" fill-opacity=\"0.16\" stroke=\"{pill_col}\" stroke-width=\"1\"/>\
+<text x=\"840\" y=\"37\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\" font-size=\"11\" font-weight=\"700\" fill=\"{pill_txt}\">{}</text>",
         xml_escape(&pill_lbl)
     );
 
     svg.push_str("<g id=\"devops-diagram\">");
-    svg.push_str("<rect x=\"24\" y=\"82\" width=\"912\" height=\"424\" rx=\"10\" fill=\"#0f172a\" stroke=\"#1e293b\" stroke-width=\"1\"/>");
+    svg.push_str("<rect x=\"24\" y=\"82\" width=\"912\" height=\"356\" rx=\"10\" fill=\"#0f172a\" stroke=\"#1e293b\" stroke-width=\"1\"/>");
     let hdr = match info.devops_kind.as_str() {
         "container" => "CONTAINER STAGES & COMPOSE SERVICE TOPOLOGY",
         "k8s" => "KUBERNETES WORKLOADS, SERVICES & SECURITY CONTEXT",
@@ -2174,10 +2726,10 @@ pub(crate) fn render_devops_svg(doc: &DevopsDoc, info: &DevopsInfo) -> String {
         xml_escape(hdr)
     );
 
-    for (idx, p) in info.preview_items.iter().take(10).enumerate() {
-        let y = 118.0 + (idx as f64) * 36.0;
+    for (idx, p) in info.preview_items.iter().take(8).enumerate() {
+        let y = 118.0 + (idx as f64) * 38.0;
         let (accent, badge_lbl) = match p.risk.as_deref() {
-            Some("secret" | "privileged") => ("#f87171", p.risk.as_deref().unwrap_or("RISK").to_ascii_uppercase()),
+            Some("secret" | "privileged" | "risky-shell") => ("#f87171", p.risk.as_deref().unwrap_or("RISK").to_ascii_uppercase()),
             Some(r) => ("#fbbf24", r.to_ascii_uppercase()),
             None => ("#34d399", "OK".to_owned()),
         };
@@ -2185,29 +2737,48 @@ pub(crate) fn render_devops_svg(doc: &DevopsDoc, info: &DevopsInfo) -> String {
         let det = p.detail.as_deref().unwrap_or("-");
         let _ = writeln!(
             svg,
-            "<rect x=\"40\" y=\"{y:.1}\" width=\"880\" height=\"29\" rx=\"6\" fill=\"#1e293b\" fill-opacity=\"0.55\" stroke=\"{accent}\" stroke-opacity=\"0.45\" stroke-width=\"1\"/>\
-<rect x=\"40\" y=\"{y:.1}\" width=\"5\" height=\"29\" rx=\"2\" fill=\"{accent}\"/>\
+            "<rect x=\"40\" y=\"{y:.1}\" width=\"880\" height=\"30\" rx=\"6\" fill=\"#1e293b\" fill-opacity=\"0.55\" stroke=\"{accent}\" stroke-opacity=\"0.45\" stroke-width=\"1\"/>\
+<rect x=\"40\" y=\"{y:.1}\" width=\"5\" height=\"30\" rx=\"2\" fill=\"{accent}\"/>\
 <text x=\"56\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"11.5\" font-weight=\"600\" fill=\"#f8fafc\">[{}] {}</text>\
 <text x=\"470\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">{}</text>\
 <text x=\"775\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"10\" fill=\"#64748b\">{}</text>\
 <text x=\"908\" y=\"{:.1}\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" font-weight=\"700\" fill=\"{accent}\">{}</text>",
-            y + 18.5,
+            y + 19.0,
             xml_escape(&truncate_str(&p.item_kind, 12)),
             xml_escape(&truncate_str(&p.name, 30)),
-            y + 18.5,
+            y + 19.0,
             xml_escape(&truncate_str(img, 32)),
-            y + 18.5,
+            y + 19.0,
             xml_escape(&truncate_str(det, 18)),
-            y + 18.5,
+            y + 19.0,
             xml_escape(&badge_lbl),
         );
     }
-    if !info.dependencies.is_empty() {
+    svg.push_str("</g>");
+
+    svg.push_str("<g id=\"devops-dep-graph\">");
+    svg.push_str("<rect x=\"24\" y=\"448\" width=\"912\" height=\"60\" rx=\"8\" fill=\"#0f172a\" stroke=\"#1e293b\" stroke-width=\"1\"/>");
+    svg.push_str("<text x=\"40\" y=\"466\" font-family=\"ui-sans-serif,system-ui,sans-serif\" font-size=\"10\" font-weight=\"700\" fill=\"#818cf8\">DEPENDENCY GRAPH</text>");
+    if !info.circular_deps.is_empty() {
         let _ = writeln!(
             svg,
-            "<text x=\"40\" y=\"496\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#38bdf8\">DEPS: {}</text>",
-            xml_escape(&truncate_str(&info.dependencies.join("  |  "), 84))
+            "<text x=\"176\" y=\"466\" font-family=\"ui-monospace,monospace\" font-size=\"10\" font-weight=\"700\" fill=\"#f87171\">CYCLE DETECTED: {}</text>",
+            xml_escape(&truncate_str(&info.circular_deps.join(" | "), 68))
         );
+    }
+    if info.dependencies.is_empty() {
+        svg.push_str("<text x=\"40\" y=\"492\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#64748b\">Standalone manifest (no internal dependency edges)</text>");
+    } else {
+        for (idx, edge) in info.dependencies.iter().take(4).enumerate() {
+            let x = 40.0 + (idx as f64) * 222.0;
+            let _ = writeln!(
+                svg,
+                "<rect x=\"{x:.1}\" y=\"475\" width=\"212\" height=\"24\" rx=\"5\" fill=\"#1e1b4b\" stroke=\"#6366f1\" stroke-opacity=\"0.55\" stroke-width=\"1\"/>\
+<text x=\"{:.1}\" y=\"491\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\" font-size=\"10\" fill=\"#c7d2fe\">{}</text>",
+                x + 106.0,
+                xml_escape(&truncate_str(edge, 26))
+            );
+        }
     }
     svg.push_str("</g>");
 

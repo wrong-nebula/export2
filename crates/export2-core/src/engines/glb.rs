@@ -561,6 +561,8 @@ fn apply_3d_op(
         | Operation::DevopsFilter { .. }
         | Operation::DevopsDedupe
         | Operation::DevopsSort { .. }
+        | Operation::DevopsExtractImages
+        | Operation::DevopsValidateRefs
         | Operation::Exec { .. } => {}
     }
     Ok(())

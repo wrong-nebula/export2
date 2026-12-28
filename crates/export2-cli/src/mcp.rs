@@ -563,6 +563,10 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("require_hardened_devops")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        forbid_cyclic_devops_deps: args
+            .get("forbid_cyclic_devops_deps")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -2663,6 +2667,20 @@ fn tool_devops_convert(args: &Value) -> Result<Value, String> {
                 .unwrap_or(false),
         });
     }
+    if args
+        .get("extract_images")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::DevopsExtractImages);
+    }
+    if args
+        .get("validate_refs")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::DevopsValidateRefs);
+    }
     let res = process_file_with_options_and_progress(
         &input,
         &output,
@@ -2909,6 +2927,8 @@ fn tool_list_formats() -> Value {
             "devops-filter",
             "devops-dedupe",
             "devops-sort",
+            "devops-extract-images",
+            "devops-validate-refs",
             "optimize",
             "exec",
     ];
@@ -3687,8 +3707,10 @@ fn tool_definitions() -> Value {
                     "kind": { "type": "string", "description": "Filter by item kind (Deployment, resource, endpoint, type, message, job)." },
                     "query": { "type": "string", "description": "Filter by name, image, or field substring." },
                     "dedupe": { "type": "boolean", "description": "Deduplicate items by (kind, name)." },
-                    "sort": { "type": "string", "description": "Sort key: name, kind, or risk." },
-                    "descending": { "type": "boolean" }
+                    "sort": { "type": "string", "description": "Sort key: name, kind, risk, or deps (topological order)." },
+                    "descending": { "type": "boolean" },
+                    "extract_images": { "type": "boolean", "description": "Extract a deduplicated supply-chain BOM of container images, CI runners, and GitHub Actions refs." },
+                    "validate_refs": { "type": "boolean", "description": "Prune dangling depends_on/needs/COPY --from refs, break cycles, and topologically sort items." }
                 },
                 "required": ["input", "output"]
             }

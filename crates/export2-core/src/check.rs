@@ -169,6 +169,9 @@ pub struct AssetPolicy {
     /// Flag unhardened `DevOps` files (root containers, `privileged: true`, `0.0.0.0/0`, missing limits, `write-all`).
     #[serde(default)]
     pub require_hardened_devops: bool,
+    /// Flag circular dependency chains across stages, Compose services, Terraform resources, CI jobs, or schemas.
+    #[serde(default)]
+    pub forbid_cyclic_devops_deps: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -1020,6 +1023,20 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if policy.forbid_cyclic_devops_deps
+        && let Some(dev) = &info.devops
+        && !dev.circular_deps.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "devops-cyclic-deps".to_owned(),
+            message: format!(
+                "DevOps artifact has {} circular dependency chain(s): {}",
+                dev.circular_deps.len(),
+                dev.circular_deps.first().map_or("", String::as_str)
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -1202,6 +1219,9 @@ fn build_fix_ops(
     }
     if has("devops-unhardened") {
         ops.push(Operation::DevopsHarden);
+    }
+    if has("devops-cyclic-deps") {
+        ops.push(Operation::DevopsValidateRefs);
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

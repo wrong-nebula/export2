@@ -1531,9 +1531,23 @@ const OP_CATALOG: OpCatalogItem[] = [
   {
     key: "devops-sort",
     label: "Sort DevOps / Schema Items",
-    desc: "Order resources, endpoints, or schema types by name, kind, or security risk",
+    desc: "Order resources, endpoints, or schema types by name, kind, risk, or dependency order",
     group: "Cloud & DevOps",
     create: () => ({ op: "devops-sort", by: "name", descending: false }),
+  },
+  {
+    key: "devops-extract-images",
+    label: "Extract Image & Action BOM",
+    desc: "Build a deduplicated supply-chain inventory of container images, CI runners, and GitHub Actions",
+    group: "Cloud & DevOps",
+    create: () => ({ op: "devops-extract-images" }),
+  },
+  {
+    key: "devops-validate-refs",
+    label: "Validate Refs & Topo-Sort",
+    desc: "Prune dangling depends_on/needs/COPY --from refs, break cycles, and sort topologically",
+    group: "Cloud & DevOps",
+    create: () => ({ op: "devops-validate-refs" }),
   },
   {
     key: "vision-cutout",
@@ -10422,6 +10436,7 @@ function OperationEditor({
                 { value: "name", label: "Name" },
                 { value: "kind", label: "Kind" },
                 { value: "risk", label: "Security Risk" },
+                { value: "deps", label: "Dependency Order (Topo)" },
               ]}
               onChange={(next) => onChange({ ...op, by: next })}
             />

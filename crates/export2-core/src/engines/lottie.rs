@@ -398,6 +398,8 @@ pub(crate) fn process(
             | Operation::DevopsFilter { .. }
             | Operation::DevopsDedupe
             | Operation::DevopsSort { .. }
+            | Operation::DevopsExtractImages
+            | Operation::DevopsValidateRefs
             | Operation::Exec { .. } => {}
         }
     }

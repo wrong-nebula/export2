@@ -1298,6 +1298,8 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::DevopsFilter { .. }
             | Operation::DevopsDedupe
             | Operation::DevopsSort { .. }
+            | Operation::DevopsExtractImages
+            | Operation::DevopsValidateRefs
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

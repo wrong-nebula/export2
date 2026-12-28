@@ -152,6 +152,12 @@ pub struct DevopsDiff {
     /// Resources, endpoints, or schema types removed from `before` (up to 16).
     #[serde(default)]
     pub removed_items: Vec<String>,
+    /// Items whose image, ports, fields, or schema types changed between `before` and `after` (up to 16).
+    #[serde(default)]
+    pub modified_items: Vec<String>,
+    /// API schema breaking changes detected across `OpenAPI`, `GraphQL`, or `Protobuf` (removed endpoints/types/fields or type changes, up to 16).
+    #[serde(default)]
+    pub breaking_changes: Vec<String>,
 }
 
 /// Structural and perceptual pixel diff between two assets.

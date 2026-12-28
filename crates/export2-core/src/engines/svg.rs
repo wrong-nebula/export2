@@ -568,6 +568,8 @@ fn apply_single_svg_op(
         | Operation::DevopsFilter { .. }
         | Operation::DevopsDedupe
         | Operation::DevopsSort { .. }
+        | Operation::DevopsExtractImages
+        | Operation::DevopsValidateRefs
         | Operation::Exec { .. } => {}
     }
     Ok(())

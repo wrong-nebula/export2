@@ -2438,15 +2438,19 @@ pub enum Operation {
     },
     /// Deduplicate repeated `DevOps` resources, services, endpoints, schema types, or CI jobs by `(kind, name)`.
     DevopsDedupe,
-    /// Sort `DevOps` or schema items by `"name"`, `"kind"`, or `"risk"`.
+    /// Sort `DevOps` or schema items by `"name"`, `"kind"`, `"risk"`, or `"deps"` (topological order).
     DevopsSort {
-        /// Sort key (`"name"`, `"kind"`, or `"risk"`).
+        /// Sort key (`"name"`, `"kind"`, `"risk"`, or `"deps"`).
         #[serde(default = "default_devops_sort_by")]
         by: String,
         /// Sort descending when `true`.
         #[serde(default)]
         descending: bool,
     },
+    /// Extract a deduplicated supply-chain BOM of container images, CI runners, and `GitHub` Actions references.
+    DevopsExtractImages,
+    /// Prune dangling `depends_on`/`needs`/`COPY --from` references, break dependency cycles, and topologically sort items.
+    DevopsValidateRefs,
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2992,6 +2996,8 @@ impl Operation {
             Self::DevopsFilter { .. } => "devops-filter",
             Self::DevopsDedupe => "devops-dedupe",
             Self::DevopsSort { .. } => "devops-sort",
+            Self::DevopsExtractImages => "devops-extract-images",
+            Self::DevopsValidateRefs => "devops-validate-refs",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }
