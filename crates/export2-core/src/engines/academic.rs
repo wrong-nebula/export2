@@ -1159,11 +1159,11 @@ fn parse_endnote(text: &str) -> Result<AcademicDoc> {
             }
             continue;
         }
-        if !line.starts_with('%') || line.len() < 3 {
+        if !line.starts_with('%') || line.len() < 3 || !line.is_char_boundary(2) {
             continue;
         }
         let code = line.as_bytes()[1];
-        let val = line[2..].trim();
+        let val = line.get(2..).unwrap_or("").trim();
         if code == b'0' {
             if let Some(mut c) = cur.take() {
                 if c.key.is_empty() {
@@ -1764,9 +1764,9 @@ fn parse_graphml(text: &str) -> AcademicDoc {
         let inner = if self_closing {
             rest = &rest[tag_end + 1..];
             ""
-        } else if let Some(close_pos) = rest.find("</node>") {
-            let content = &rest[tag_end + 1..close_pos];
-            rest = &rest[close_pos + "</node>".len()..];
+        } else if let Some(rel_close) = rest[tag_end + 1..].find("</node>") {
+            let content = &rest[tag_end + 1..tag_end + 1 + rel_close];
+            rest = &rest[tag_end + 1 + rel_close + "</node>".len()..];
             content
         } else {
             rest = &rest[tag_end + 1..];
@@ -1836,9 +1836,9 @@ fn parse_graphml(text: &str) -> AcademicDoc {
         let inner = if self_closing {
             edge_rest = &edge_rest[tag_end + 1..];
             ""
-        } else if let Some(close_pos) = edge_rest.find("</edge>") {
-            let content = &edge_rest[tag_end + 1..close_pos];
-            edge_rest = &edge_rest[close_pos + "</edge>".len()..];
+        } else if let Some(rel_close) = edge_rest[tag_end + 1..].find("</edge>") {
+            let content = &edge_rest[tag_end + 1..tag_end + 1 + rel_close];
+            edge_rest = &edge_rest[tag_end + 1 + rel_close + "</edge>".len()..];
             content
         } else {
             edge_rest = &edge_rest[tag_end + 1..];
@@ -1886,12 +1886,12 @@ fn parse_graphml_data_tags(inner: &str) -> BTreeMap<String, String> {
         };
         let open = &rest[..tag_end];
         let key = extract_attr(open, "key").unwrap_or_default();
-        if let Some(close) = rest.find("</data>") {
-            let val = xml_unescape(rest[tag_end + 1..close].trim());
+        if let Some(rel_close) = rest[tag_end + 1..].find("</data>") {
+            let val = xml_unescape(rest[tag_end + 1..tag_end + 1 + rel_close].trim());
             if !key.is_empty() && !val.is_empty() {
                 map.insert(key, val);
             }
-            rest = &rest[close + "</data>".len()..];
+            rest = &rest[tag_end + 1 + rel_close + "</data>".len()..];
         } else {
             break;
         }
@@ -3526,8 +3526,10 @@ fn extract_org_citations(line: &str) -> Vec<String> {
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
+    if s.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    {
+        s.get(prefix.len()..)
     } else {
         None
     }

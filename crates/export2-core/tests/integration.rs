@@ -5564,4 +5564,10 @@ fn wave22_academic_citations_latex_and_knowledge_graphs() {
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::AcadStripDrafts)));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::AcadRedactAuthors)));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::AcadCompactGraph)));
+
+    // 5. Fuzz regression: non-UTF-8 mutated Turtle / EndNote / GraphML must never panic on char boundaries
+    let fuzz_ttl = b"\x40\x70\x72\x65\x66\x80\x78\x20\x73\x63\x23\x65\x6d\x61\x3a\x20\x61\x68\x74\x74\x70\x04\x3a\x2f\x2f\x73\x63\x42";
+    let _ = inspect_bytes(fuzz_ttl, Some(Path::new("scholarly-kg.ttl")));
+    let _ = inspect_bytes(b"%\x80abc\n", Some(Path::new("bad.enw")));
+    let _ = inspect_bytes(b"<graphml><node </node> id=\"x\"></graphml>", Some(Path::new("bad.graphml")));
 }
