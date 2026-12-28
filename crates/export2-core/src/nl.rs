@@ -1126,6 +1126,31 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             target_hz: hz.clamp(1.0, 10_000.0),
         });
     }
+    if lower.contains("strip hidden tile") || lower.contains("strip game layers") || lower.contains("strip hidden game") {
+        ops.push(Operation::GameStripHiddenLayers);
+    }
+    if lower.contains("scale voxels") || lower.contains("downsample voxels") {
+        ops.push(Operation::GameScaleVoxels { factor: 0.5 });
+    }
+    if lower.contains("resample mocap") || lower.contains("resample bvh") {
+        let fps = extract_number_with_suffix(&lower, "fps").map_or(30.0, f64::from);
+        ops.push(Operation::GameResampleMocap {
+            target_fps: fps.clamp(1.0, 240.0),
+        });
+    }
+    if lower.contains("prune unused") || lower.contains("prune dialogue") || lower.contains("prune orphan") {
+        ops.push(Operation::GamePruneUnused);
+    }
+    if lower.contains("quantize palette") || lower.contains("quantize vox") {
+        let cols = extract_number_with_suffix(&lower, "colors").map_or(16, |n| (n as usize).clamp(2, 256));
+        ops.push(Operation::GameQuantizePalette { max_colors: cols });
+    }
+    if lower.contains("normalize pbr") || lower.contains("fix mtl") {
+        ops.push(Operation::GameNormalizePbr);
+    }
+    if lower.contains("strip yarn comments") || lower.contains("strip mtl comments") {
+        ops.push(Operation::GameStripComments);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1519,6 +1544,18 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("nii", Format::Nifti),
         ("wfdb", Format::Wfdb),
         ("astm", Format::Astm),
+        ("vox", Format::Vox),
+        ("magicavoxel", Format::Vox),
+        ("bvh", Format::Bvh),
+        ("tmx", Format::Tmx),
+        ("tiled", Format::Tmx),
+        ("ldtk", Format::Ldtk),
+        ("aseprite", Format::Aseprite),
+        ("bmfont", Format::Bmfont),
+        ("fnt", Format::Bmfont),
+        ("atlas", Format::Atlas),
+        ("mtl", Format::Mtl),
+        ("yarn", Format::Yarn),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

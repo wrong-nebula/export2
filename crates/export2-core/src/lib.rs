@@ -41,8 +41,8 @@ pub use crate::combine::{
 #[cfg(feature = "native")]
 pub use crate::combine::{assemble_gif, contact_sheet, pack_atlas};
 pub use crate::diff::{
-    AcademicDiff, ArchiveDiff, AssetDiff, DevopsDiff, DiffResult, FinanceDiff, LogDiff, MedDiff,
-    MlDiff, NetworkDiff, SecurityDiff, WebDiff, diff_bytes,
+    AcademicDiff, ArchiveDiff, AssetDiff, DevopsDiff, DiffResult, FinanceDiff, GameDiff, LogDiff,
+    MedDiff, MlDiff, NetworkDiff, SecurityDiff, WebDiff, diff_bytes,
 };
 #[cfg(feature = "native")]
 pub use crate::diff::diff_files;
@@ -54,6 +54,7 @@ pub use crate::engines::data::merge_data_to_xlsx;
 pub use crate::engines::devops::merge_devops;
 pub use crate::engines::document::{merge_documents_to_pdf, merge_pdfs};
 pub use crate::engines::finance::merge_finance;
+pub use crate::engines::game::merge_game;
 pub use crate::engines::geo::merge_geo;
 pub use crate::engines::localization::merge_localizations;
 pub use crate::engines::logs::merge_logs;
@@ -70,7 +71,7 @@ pub use crate::inspect::{
     AcademicInfo, AcademicItemPreview, AnimationInfo, ArchiveEntryPreview, ArchiveInfo,
     AssetInspection, BioInfo, BioRecordPreview,
     CadInfo, CadLayerPreview, CatalogPreviewRow, DataColumnInfo, DataInfo, DevopsInfo,
-    DevopsItemPreview, DocumentInfo, FinanceInfo, FinanceTxnPreview,
+    DevopsItemPreview, DocumentInfo, FinanceInfo, FinanceTxnPreview, GameInfo, GameItemPreview,
     GeoFeaturePreview, GeoInfo, LayerInfo, LocalizationInfo, LogEntryPreview, LogInfo, MaterialInfo,
     MedInfo, MedItemPreview, MlInfo, MlItemPreview, MusicInfo, MusicTrackPreview, NetworkInfo, NetworkRecordPreview, PhotoInfo, Scene3dInfo,
     SecurityInfo, SecurityItemPreview, SubtitleCuePreview, SubtitleInfo, VideoInfo, WebInfo,

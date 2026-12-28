@@ -87,6 +87,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         academic: None,
         ml: None,
         med: None,
+        game: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -443,6 +444,16 @@ pub(crate) fn process(
             | Operation::MedSort { .. }
             | Operation::MedFlagAbnormal
             | Operation::MedResampleSignal { .. }
+            | Operation::GameStripHiddenLayers
+            | Operation::GameScaleVoxels { .. }
+            | Operation::GameTrimMocap { .. }
+            | Operation::GameResampleMocap { .. }
+            | Operation::GamePruneUnused
+            | Operation::GameQuantizePalette { .. }
+            | Operation::GameFilterRegions { .. }
+            | Operation::GameNormalizePbr
+            | Operation::GameStripComments
+            | Operation::GameSort { .. }
             | Operation::Exec { .. } => {}
         }
     }

@@ -22,6 +22,7 @@ import {
   combineMergeLogs,
   combineMergeMl,
   combineMergeMed,
+  combineMergeGame,
   combineMergeMusic,
   combineMergeNetwork,
   combineMergePdf,
@@ -43,7 +44,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin" | "merge-acad" | "merge-ml" | "merge-med";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin" | "merge-acad" | "merge-ml" | "merge-med" | "merge-game";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -223,6 +224,7 @@ export function CombineView({
   const [acadMergeFmt, setAcadMergeFmt] = useState<"bib" | "ris" | "csljson" | "enw" | "tex" | "ttl" | "jsonld" | "graphml" | "svg">("bib");
   const [mlMergeFmt, setMlMergeFmt] = useState<"chatjsonl" | "gguf" | "safetensors" | "hftok" | "mleval" | "modelcard" | "svg">("chatjsonl");
   const [medMergeFmt, setMedMergeFmt] = useState<"fhirjson" | "fhirndjson" | "hl7" | "cda" | "astm" | "svg">("fhirjson");
+  const [gameMergeFmt, setGameMergeFmt] = useState<"atlas" | "mtl" | "yarn" | "tmx" | "ldtk" | "vox" | "svg">("atlas");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -381,12 +383,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin" | "merge-acad" | "merge-ml" | "merge-med" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin" | "merge-acad" | "merge-ml" | "merge-med" | "merge-game" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-med") {
+      if (effectiveMode === "merge-game") {
+        const res = await combineMergeGame({ items: activeItems, targetFormat: gameMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.layerCount} layers · ${res.regionCount} regions · ${res.materialCount} mats · ${res.nodeCount} nodes · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-med") {
         const res = await combineMergeMed({ items: activeItems, targetFormat: medMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -666,6 +679,7 @@ export function CombineView({
     acadMergeFmt,
     mlMergeFmt,
     medMergeFmt,
+    gameMergeFmt,
     animFmt,
     fps,
   ]);
@@ -741,6 +755,7 @@ export function CombineView({
             { value: "merge-acad", label: "Merge Academic" },
             { value: "merge-ml", label: "Merge AI/ML" },
             { value: "merge-med", label: "Merge Medical" },
+            { value: "merge-game", label: "Merge Game" },
           ]}
         />
       </div>
@@ -1574,6 +1589,34 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 med-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${medMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-game" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>Output Format</span>
+                      <div className="mini-toggle" role="group" aria-label="Merge Game format">
+                        {(["atlas", "mtl", "yarn", "tmx", "ldtk", "vox", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={gameMergeFmt === f ? "active" : ""}
+                            onClick={() => setGameMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Merges VOX, BVH, TMX, LDtk, Aseprite, BMFont, Texture Atlas, PBR MTL, or Yarn files into one deduplicated <code>.{gameMergeFmt}</code> output.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 game-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${gameMergeFmt}`}
                       </pre>
                     )}
                   </div>

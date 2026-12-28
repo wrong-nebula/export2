@@ -102,6 +102,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         academic: None,
         ml: None,
         med: None,
+        game: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -606,6 +607,16 @@ fn apply_3d_op(
         | Operation::MedSort { .. }
         | Operation::MedFlagAbnormal
         | Operation::MedResampleSignal { .. }
+        | Operation::GameStripHiddenLayers
+        | Operation::GameScaleVoxels { .. }
+        | Operation::GameTrimMocap { .. }
+        | Operation::GameResampleMocap { .. }
+        | Operation::GamePruneUnused
+        | Operation::GameQuantizePalette { .. }
+        | Operation::GameFilterRegions { .. }
+        | Operation::GameNormalizePbr
+        | Operation::GameStripComments
+        | Operation::GameSort { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1286,6 +1297,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         academic: None,
         ml: None,
         med: None,
+        game: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1332,6 +1344,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         academic: None,
         ml: None,
         med: None,
+        game: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

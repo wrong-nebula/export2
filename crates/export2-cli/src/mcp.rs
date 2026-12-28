@@ -13,7 +13,7 @@ use export2_core::{
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
     measure_video_quality, merge_academic, merge_archives, merge_bio, merge_cad,
     merge_data_to_xlsx, merge_devops, merge_documents_to_pdf, merge_finance, merge_geo,
-    merge_localizations, merge_logs, merge_med, merge_ml, merge_music, merge_network,
+    merge_localizations, merge_logs, merge_med, merge_ml, merge_music, merge_network, merge_game,
     merge_security, merge_web, pack_atlas,
     probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
@@ -222,6 +222,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "ml_merge" => tool_ml_merge(args),
         "med_convert" => tool_med_convert(args),
         "med_merge" => tool_med_merge(args),
+        "game_convert" => tool_game_convert(args),
+        "game_merge" => tool_game_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -633,6 +635,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("forbid_dicom_private_tags")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        forbid_game_hidden_layers: args
+            .get("forbid_game_hidden_layers")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_game_missing_refs: args
+            .get("forbid_game_missing_refs")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_game_frames: args
+            .get("max_game_frames")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -3440,7 +3454,152 @@ fn tool_med_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 262 formats and 219 operations in one JSON object")]
+fn tool_game_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+
+    let mut ops = Vec::new();
+    if args
+        .get("strip_hidden_layers")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::GameStripHiddenLayers);
+    }
+    if let Some(factor) = args.get("scale_voxels").and_then(Value::as_f64) {
+        ops.push(Operation::GameScaleVoxels { factor });
+    }
+    let start_frame = args.get("start_frame").and_then(Value::as_u64).map(|n| n as usize);
+    let end_frame = args.get("end_frame").and_then(Value::as_u64).map(|n| n as usize);
+    if start_frame.is_some() || end_frame.is_some() {
+        ops.push(Operation::GameTrimMocap {
+            start_frame: start_frame.unwrap_or(0),
+            end_frame,
+        });
+    }
+    if let Some(target_fps) = args.get("resample_fps").and_then(Value::as_f64) {
+        ops.push(Operation::GameResampleMocap { target_fps });
+    }
+    if args
+        .get("prune_unused")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::GamePruneUnused);
+    }
+    if let Some(max_colors) = args.get("quantize_palette").and_then(Value::as_u64) {
+        ops.push(Operation::GameQuantizePalette {
+            max_colors: max_colors as usize,
+        });
+    }
+    let query = args.get("query").and_then(Value::as_str).map(ToOwned::to_owned);
+    let min_size = args.get("min_size").and_then(Value::as_u64).map(|n| n as u32);
+    if query.is_some() || min_size.is_some() {
+        ops.push(Operation::GameFilterRegions { query, min_size });
+    }
+    if args
+        .get("normalize_pbr")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::GameNormalizePbr);
+    }
+    if args
+        .get("strip_comments")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::GameStripComments);
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        let descending = args
+            .get("descending")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        ops.push(Operation::GameSort {
+            by: by.to_owned(),
+            descending,
+        });
+    }
+
+    let report = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": report.source_format,
+        "output_format": report.output_format,
+        "input_bytes": report.before.byte_size,
+        "output_bytes": report.after.byte_size,
+        "applied_ops": report.applied_ops,
+        "game_after": report.after.game,
+    }))
+}
+
+fn tool_game_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Atlas);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("asset.atlas")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_game(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 271 formats and 231 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -3662,6 +3821,16 @@ fn tool_list_formats() -> Value {
             "med-sort",
             "med-flag-abnormal",
             "med-resample-signal",
+            "game-strip-hidden-layers",
+            "game-scale-voxels",
+            "game-trim-mocap",
+            "game-resample-mocap",
+            "game-prune-unused",
+            "game-quantize-palette",
+            "game-filter-regions",
+            "game-normalize-pbr",
+            "game-strip-comments",
+            "game-sort",
             "optimize",
             "exec",
     ];
@@ -3811,6 +3980,9 @@ fn tool_definitions() -> Value {
                     "forbid_hipaa_phi": { "type": "boolean" },
                     "forbid_med_abnormal": { "type": "boolean" },
                     "forbid_dicom_private_tags": { "type": "boolean" },
+                    "forbid_game_hidden_layers": { "type": "boolean" },
+                    "forbid_game_missing_refs": { "type": "boolean" },
+                    "max_game_frames": { "type": "integer" },
                     "fix": { "type": "boolean", "description": "Automatically repair fixable violations in place." }
                 },
                 "required": ["input"]
@@ -4628,6 +4800,45 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input medical file paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default fhirjson)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "game_convert",
+            "description": "Inspect, strip hidden layers, scale MagicaVoxel voxels, trim/resample BVH mocap & Aseprite frames, quantize palettes, prune unused nodes/regions, normalize MTL PBR scalars/paths, render isometric/rig/atlas SVG/PNG charts, and cross-convert 9 pure-Rust game dev formats (vox, bvh, tmx, ldtk, aseprite, fnt, atlas, mtl, yarn).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input VOX, BVH, TMX, LDtk, Aseprite, BMFont, Atlas, MTL, or Yarn file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "strip_hidden_layers": { "type": "boolean" },
+                    "scale_voxels": { "type": "number" },
+                    "start_frame": { "type": "integer" },
+                    "end_frame": { "type": "integer" },
+                    "resample_fps": { "type": "number" },
+                    "prune_unused": { "type": "boolean" },
+                    "quantize_palette": { "type": "integer" },
+                    "query": { "type": "string" },
+                    "min_size": { "type": "integer" },
+                    "normalize_pbr": { "type": "boolean" },
+                    "strip_comments": { "type": "boolean" },
+                    "sort": { "type": "string", "description": "Sort key: name, size, or id." },
+                    "descending": { "type": "boolean" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "game_merge",
+            "description": "Merge multiple game assets (atlases, PBR materials, dialogue scripts, tilemaps, or voxels) into one deduplicated output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input game asset file paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default atlas)." }
                 },
                 "required": ["inputs", "output"]
             }

@@ -265,7 +265,16 @@ export type Format =
   | "edf"
   | "nifti"
   | "wfdb"
-  | "astm";
+  | "astm"
+  | "vox"
+  | "bvh"
+  | "tmx"
+  | "ldtk"
+  | "aseprite"
+  | "bmfont"
+  | "atlas"
+  | "mtl"
+  | "yarn";
 
 export type MediaKind =
   | "raster"
@@ -294,7 +303,8 @@ export type MediaKind =
   | "finance"
   | "academic"
   | "ml"
-  | "med";
+  | "med"
+  | "game";
 
 export interface LayerInfo {
   name: string;
@@ -804,6 +814,30 @@ export interface MedInfo {
   preview_items: MedItemPreview[];
 }
 
+export interface GameItemPreview {
+  name: string;
+  kind: string;
+  detail: string;
+  value: number;
+}
+
+export interface GameInfo {
+  game_kind: string;
+  dimensions: number[];
+  voxel_count: number;
+  bone_count: number;
+  frame_count: number;
+  fps?: number | null;
+  layer_count: number;
+  hidden_layer_count: number;
+  region_count: number;
+  material_count: number;
+  node_count: number;
+  palette_size: number;
+  ref_issues: string[];
+  preview_items: GameItemPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -834,6 +868,7 @@ export interface AssetInspection {
   academic?: AcademicInfo | null;
   ml?: MlInfo | null;
   med?: MedInfo | null;
+  game?: GameInfo | null;
   export_targets: Format[];
 }
 
@@ -1239,6 +1274,16 @@ export type Operation =
   | { op: "med-sort"; by: string; descending: boolean }
   | { op: "med-flag-abnormal" }
   | { op: "med-resample-signal"; target_hz: number }
+  | { op: "game-strip-hidden-layers" }
+  | { op: "game-scale-voxels"; factor: number }
+  | { op: "game-trim-mocap"; start_frame: number; end_frame?: number | null }
+  | { op: "game-resample-mocap"; target_fps: number }
+  | { op: "game-prune-unused" }
+  | { op: "game-quantize-palette"; max_colors: number }
+  | { op: "game-filter-regions"; query?: string | null; min_size?: number | null }
+  | { op: "game-normalize-pbr" }
+  | { op: "game-strip-comments" }
+  | { op: "game-sort"; by: string; descending: boolean }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1439,6 +1484,15 @@ export interface AssetDiff {
     added_codes: string[];
     removed_codes: string[];
   } | null;
+  game_diff?: {
+    layers_delta: number;
+    frames_delta: number;
+    voxels_delta: number;
+    regions_delta: number;
+    issues_delta: number;
+    added_items: string[];
+    removed_items: string[];
+  } | null;
 }
 
 export interface DiffResponse {
@@ -1510,6 +1564,9 @@ export interface AssetPolicy {
   forbid_hipaa_phi?: boolean;
   forbid_med_abnormal?: boolean;
   forbid_dicom_private_tags?: boolean;
+  forbid_game_hidden_layers?: boolean;
+  forbid_game_missing_refs?: boolean;
+  max_game_frames?: number | null;
 }
 
 export interface PolicyViolation {

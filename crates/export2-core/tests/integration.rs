@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 262);
+    assert_eq!(Format::all().len(), 271);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -6580,4 +6580,181 @@ fn wave24_polish_pass2_dicom_hu_roundtrip_nifti_midslice_fhir_components_cda_and
         "expected idempotent 0 normalized, got {:?}",
         pass2.applied_ops
     );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "end-to-end Wave 25 game dev, voxels, mocap, tilemap, sprite, atlas, PBR material, and dialogue suite")]
+fn wave25_game_dev_vox_bvh_tmx_ldtk_aseprite_bmfont_atlas_mtl_yarn() {
+    use std::path::Path;
+    use export2_core::{
+        AssetPolicy, MediaKind, check_bytes, compile_natural_language_recipe, diff_bytes,
+        explode_bytes, merge_game,
+    };
+
+    // 1. Tiled TMX -> inspect hidden layer -> policy auto-fix -> cross-convert across all 9 game formats + SVG/PNG
+    let tmx = br#"<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" width="4" height="3" tilewidth="16" tileheight="16">
+  <layer id="1" name="Ground" width="4" height="3">
+    <data encoding="csv">1,1,1,1,1,2,2,1,1,1,1,1</data>
+  </layer>
+  <layer id="2" name="Debug" width="4" height="3" visible="0">
+    <data encoding="csv">0,0,0,0,0,3,0,0,0,0,0,0</data>
+  </layer>
+  <objectgroup id="3" name="Entities">
+    <object id="10" name="Spawn" x="16" y="16" width="16" height="16"/>
+  </objectgroup>
+</map>"#;
+    let tmx_info = inspect_bytes(tmx, Some(Path::new("level.tmx"))).expect("inspect tmx");
+    assert_eq!(tmx_info.kind, MediaKind::Game);
+    let g = tmx_info.game.as_ref().expect("game info");
+    assert_eq!(g.layer_count, 2);
+    assert_eq!(g.hidden_layer_count, 1);
+    assert_eq!(g.region_count, 1);
+
+    let hid_pol = AssetPolicy {
+        forbid_game_hidden_layers: true,
+        ..Default::default()
+    };
+    let chk = check_bytes("level.tmx", tmx, &hid_pol, true).expect("autofix hidden game layer");
+    assert!(chk.fixed);
+    assert_eq!(chk.violations.len(), 0);
+    let clean_tmx = chk.fixed_bytes.as_ref().expect("fixed tmx");
+
+    let all_game = [
+        Format::Vox,
+        Format::Bvh,
+        Format::Tmx,
+        Format::Ldtk,
+        Format::Aseprite,
+        Format::Bmfont,
+        Format::Atlas,
+        Format::Mtl,
+        Format::Yarn,
+    ];
+    for target in all_game {
+        let conv = process_bytes(clean_tmx, Some(Path::new("clean.tmx")), &[], Some(target), None)
+            .expect("cross-convert tmx");
+        assert_eq!(conv.output_format, target);
+        let reinsp = inspect_bytes(&conv.bytes, Some(Path::new(&format!("out.{}", target.extension()))))
+            .expect("re-inspect game target");
+        assert_eq!(reinsp.kind, MediaKind::Game);
+        assert!(reinsp.game.is_some());
+    }
+
+    // 2. MagicaVoxel VOX -> scale 0.5x + quantize 8 colors + isometric SVG (#game-palette-bar) & PNG
+    let vox = process_bytes(
+        clean_tmx,
+        Some(Path::new("clean.tmx")),
+        &[],
+        Some(Format::Vox),
+        None,
+    )
+    .expect("generate vox");
+    assert_eq!(Format::sniff_bytes(&vox.bytes), Some(Format::Vox));
+    let vox_q = process_bytes(
+        &vox.bytes,
+        Some(Path::new("model.vox")),
+        &[
+            Operation::GameScaleVoxels { factor: 2.0 },
+            Operation::GameQuantizePalette { max_colors: 8 },
+        ],
+        Some(Format::Vox),
+        None,
+    )
+    .expect("scale + quantize vox");
+    assert_eq!(vox_q.after.game.as_ref().expect("vox game").voxel_count, 4);
+    let vox_svg = process_bytes(&vox_q.bytes, Some(Path::new("model.vox")), &[], Some(Format::Svg), None)
+        .expect("vox -> svg");
+    let vox_svg_txt = String::from_utf8_lossy(&vox_svg.bytes);
+    assert!(vox_svg_txt.contains("id=\"game-chart\""));
+    assert!(vox_svg_txt.contains("id=\"game-stage-panel\""));
+    assert!(vox_svg_txt.contains("id=\"game-audit-panel\""));
+    assert!(vox_svg_txt.contains("id=\"game-palette-bar\""));
+    let vox_png = process_bytes(&vox_q.bytes, Some(Path::new("model.vox")), &[], Some(Format::Png), None)
+        .expect("vox -> png");
+    assert_eq!(&vox_png.bytes[0..8], b"\x89PNG\r\n\x1a\n");
+
+    // 3. BVH skeletal mocap: trim + linear FPS resample + max_game_frames auto-fix + GameDiff
+    let bvh = b"HIERARCHY\nROOT Hips\n{\n  OFFSET 0 0 0\n  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n  JOINT Spine\n  {\n    OFFSET 0 10 0\n    CHANNELS 3 Zrotation Xrotation Yrotation\n    End Site\n    {\n      OFFSET 0 8 0\n    }\n  }\n}\nMOTION\nFrames: 6\nFrame Time: 0.016667\n0 0 0 0 0 0 0 0 0\n0 1 0 0 2 0 1 0 0\n0 2 0 0 4 0 2 0 0\n0 3 0 0 6 0 3 0 0\n0 4 0 0 8 0 4 0 0\n0 5 0 0 10 0 5 0 0\n";
+    let bvh_res = process_bytes(
+        bvh,
+        Some(Path::new("walk.bvh")),
+        &[Operation::GameResampleMocap { target_fps: 30.0 }],
+        Some(Format::Bvh),
+        None,
+    )
+    .expect("resample bvh 60 -> 30fps");
+    let bvh_g = bvh_res.after.game.as_ref().expect("bvh game");
+    assert_eq!(bvh_g.bone_count, 2);
+    assert_eq!(bvh_g.frame_count, 3);
+
+    let frame_pol = AssetPolicy {
+        max_game_frames: Some(2),
+        ..Default::default()
+    };
+    let bvh_fix = check_bytes("walk.bvh", bvh, &frame_pol, true).expect("autofix max_game_frames");
+    assert!(bvh_fix.fixed);
+    assert_eq!(bvh_fix.violations.len(), 0);
+
+    let diff = diff_bytes(bvh, Some(Path::new("before.bvh")), &bvh_res.bytes, Some(Path::new("after.bvh")))
+        .expect("diff bvh");
+    let gd = diff.diff.game_diff.as_ref().expect("game_diff present");
+    assert!(gd.frames_delta < 0);
+
+    // 4. Wavefront PBR MTL normalization + Yarn broken-ref audit + unreachable-node pruning + merge_game + explode_game + NL compiler
+    let mtl = b"# comment\nnewmtl Steel\nKd 1.5 0.5 0.5\nPr 1.8\nPm -0.2\nmap_Kd tex\\steel.png\n";
+    let mtl_pol = AssetPolicy {
+        forbid_game_missing_refs: true,
+        ..Default::default()
+    };
+    let mtl_chk = check_bytes("armor.mtl", mtl, &mtl_pol, false).expect("check mtl paths");
+    assert!(mtl_chk.violations.iter().any(|v| v.code == "game-missing-ref"));
+    let mtl_norm = process_bytes(
+        mtl,
+        Some(Path::new("armor.mtl")),
+        &[Operation::GameNormalizePbr, Operation::GameStripComments],
+        Some(Format::Mtl),
+        None,
+    )
+    .expect("normalize pbr mtl");
+    let mtl_txt = String::from_utf8_lossy(&mtl_norm.bytes);
+    assert!(mtl_txt.contains("tex/steel.png"));
+    assert!(!mtl_txt.contains("# comment"));
+    assert_eq!(mtl_norm.after.game.as_ref().expect("norm mtl").ref_issues.len(), 0);
+
+    let yarn = b"// intro\ntitle: Start\n---\nNPC: Hello!\n-> Go\n  <<jump Town>>\n-> Broken\n  <<jump MissingNode>>\n===\ntitle: Town\n---\nNPC: Welcome.\n===\ntitle: Orphan\n---\nDev: Unreachable.\n===\n";
+    let yarn_chk = check_bytes("quest.yarn", yarn, &mtl_pol, false).expect("check yarn broken jump");
+    assert!(yarn_chk.violations.iter().any(|v| v.code == "game-missing-ref"));
+    let yarn_pruned = process_bytes(
+        yarn,
+        Some(Path::new("quest.yarn")),
+        &[Operation::GamePruneUnused, Operation::GameStripComments],
+        Some(Format::Yarn),
+        None,
+    )
+    .expect("prune unreachable yarn node");
+    assert_eq!(yarn_pruned.after.game.as_ref().expect("pruned yarn").node_count, 2);
+    assert!(!String::from_utf8_lossy(&yarn_pruned.bytes).contains("Orphan"));
+
+    let exploded = explode_bytes(&yarn_pruned.bytes, Some(Path::new("quest.yarn"))).expect("explode yarn");
+    assert!(exploded.receipt.file_count >= 4); // 2 node .yarn + chart.svg + game-audit.json
+
+    let yarn2 = b"title: Shop\n---\nMerchant: Buy potions.\n===\n";
+    let merged = merge_game(&[("a.yarn", &yarn_pruned.bytes), ("b.yarn", yarn2)], Format::Yarn)
+        .expect("merge yarn scripts");
+    let merged_info = inspect_bytes(&merged, Some(Path::new("merged.yarn"))).expect("inspect merged yarn");
+    assert_eq!(merged_info.game.as_ref().expect("merged yarn").node_count, 3);
+
+    let nl = compile_natural_language_recipe("strip hidden game layers prune unused normalize pbr resample bvh 30fps export to ldtk");
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::Ldtk));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GameStripHiddenLayers)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GamePruneUnused)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GameNormalizePbr)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GameResampleMocap { target_fps } if (*target_fps - 30.0).abs() < 0.01)));
+
+    // 5. Fuzz safety on malformed binary VOX, Aseprite, and text TMX/BVH
+    let _ = inspect_bytes(b"VOX \x96\x00\x00\x00truncated", Some(Path::new("bad.vox")));
+    let _ = inspect_bytes(b"\x00\x00\x00\x00\xe0\xa5truncated", Some(Path::new("bad.aseprite")));
+    let _ = inspect_bytes(b"<map><broken", Some(Path::new("bad.tmx")));
+    let _ = inspect_bytes(b"HIERARCHY\n\xff\xfe", Some(Path::new("bad.bvh")));
 }

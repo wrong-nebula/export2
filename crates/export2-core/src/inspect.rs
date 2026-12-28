@@ -85,6 +85,9 @@ pub struct AssetInspection {
     /// Healthcare, clinical record, biosignal waveform, and medical imaging inspection summary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub med: Option<MedInfo>,
+    /// Game dev, voxel, mocap, tilemap, sprite, atlas, PBR material, and dialogue inspection summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -123,6 +126,7 @@ impl AssetInspection {
             academic: None,
             ml: None,
             med: None,
+            game: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -1263,4 +1267,54 @@ pub struct MedInfo {
     /// Up to 24 leading observations, channels, or image metadata rows for instant preview.
     #[serde(default)]
     pub preview_items: Vec<MedItemPreview>,
+}
+
+/// Preview row for a single game asset item (region, glyph, material, layer, bone, or dialogue node).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameItemPreview {
+    /// Item name or identifier.
+    pub name: String,
+    /// Item kind (`"voxel"`, `"bone"`, `"layer"`, `"hidden"`, `"sprite"`, `"glyph"`, `"entity"`, `"material"`, `"dialogue"`).
+    pub kind: String,
+    /// Compact human-readable detail summary.
+    pub detail: String,
+    /// Primary numeric metric for sorting or display.
+    pub value: f64,
+}
+
+/// Structural game dev, voxel, mocap, tilemap, sprite, atlas, PBR material, and dialogue inspection summary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameInfo {
+    /// Subdomain format label (`"MagicaVoxel VOX"`, `"BVH Mocap"`, `"Tiled TMX"`, `"LDtk Level"`, `"Aseprite Sprite"`, `"BMFont Atlas"`, `"Texture Atlas"`, `"Wavefront PBR MTL"`, `"Yarn Dialogue"`).
+    pub game_kind: String,
+    /// Asset dimensions (`[w, h]` or `[w, h, d]`).
+    #[serde(default)]
+    pub dimensions: Vec<u32>,
+    /// Number of occupied 3D voxels (`MagicaVoxel`).
+    pub voxel_count: usize,
+    /// Number of non-end-site skeletal joints (`BVH`).
+    pub bone_count: usize,
+    /// Number of animation or motion capture frames (`BVH`, `Aseprite`).
+    pub frame_count: usize,
+    /// Frame rate in frames per second when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f64>,
+    /// Number of tile or sprite layers (`TMX`, `LDtk`, `Aseprite`).
+    pub layer_count: usize,
+    /// Number of hidden/invisible layers (`TMX`, `LDtk`, `Aseprite`).
+    pub hidden_layer_count: usize,
+    /// Number of atlas regions, glyphs, or level entities.
+    pub region_count: usize,
+    /// Number of PBR material definitions (`MTL`).
+    pub material_count: usize,
+    /// Number of dialogue nodes (`Yarn`).
+    pub node_count: usize,
+    /// Palette color count (`VOX`, `Aseprite`).
+    pub palette_size: usize,
+    /// Detected broken references, out-of-bounds UV regions, or non-portable texture paths (up to 16).
+    #[serde(default)]
+    pub ref_issues: Vec<String>,
+    /// Up to 24 leading game items for instant preview.
+    #[serde(default)]
+    pub preview_items: Vec<GameItemPreview>,
 }
