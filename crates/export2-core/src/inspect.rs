@@ -1159,6 +1159,12 @@ pub struct MlInfo {
     /// Architecture family (e.g. `"llama"`, `"qwen2"`, `"mistral"`, `"lora"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub architecture: Option<String>,
+    /// Declared context window length when present in model metadata (e.g. GGUF `*.context_length`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<u64>,
+    /// Transformer block / hidden layer count when present in model metadata (e.g. GGUF `*.block_count`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_count: Option<u32>,
     /// Declared license string when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,

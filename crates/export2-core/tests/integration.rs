@@ -5865,3 +5865,198 @@ fn wave23_ai_ml_weights_datasets_and_tokenizers() {
     let _ = inspect_bytes(b"\xff\xff\xff\xff\xff\xff\xff\xff{", Some(Path::new("bad.safetensors")));
     let _ = inspect_bytes(b"\x08\x08\x3a\xff\xff\xff\xff\x0f", Some(Path::new("bad.onnx")));
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "end-to-end Wave 23 polish verification")]
+fn wave23_polish_multidtype_nan_sanitize_eval_metrics_multiline_pii_and_vram_breakdown() {
+    use std::path::Path;
+    use export2_core::{AssetPolicy, check_bytes, compile_natural_language_recipe};
+
+    // 1. Multi-dtype NaN/Inf scanning (F16, BF16, F64) + auto-fix via MlSanitizeNan
+    let mut raw = Vec::new();
+    raw.extend_from_slice(&0x3C00u16.to_le_bytes()); // F16 1.0
+    raw.extend_from_slice(&0x7E00u16.to_le_bytes()); // F16 NaN
+    raw.extend_from_slice(&0x3F80u16.to_le_bytes()); // BF16 1.0
+    raw.extend_from_slice(&0x7FC0u16.to_le_bytes()); // BF16 NaN
+    raw.extend_from_slice(&1.0f64.to_le_bytes());
+    raw.extend_from_slice(&f64::INFINITY.to_le_bytes());
+    let hdr = serde_json::json!({
+        "__metadata__": {"model_name": "Nano-BF16", "context_length": "8192", "num_hidden_layers": "32"},
+        "w_f16": {"dtype": "F16", "shape": [2], "data_offsets": [0, 4]},
+        "w_bf16": {"dtype": "BF16", "shape": [2], "data_offsets": [4, 8]},
+        "w_f64": {"dtype": "F64", "shape": [2], "data_offsets": [8, 24]}
+    })
+    .to_string();
+    let mut st = Vec::new();
+    st.extend_from_slice(&(hdr.len() as u64).to_le_bytes());
+    st.extend_from_slice(hdr.as_bytes());
+    st.extend_from_slice(&raw);
+
+    let insp = inspect_bytes(&st, Some(Path::new("multi.safetensors"))).expect("inspect multi-dtype safetensors");
+    let ml = insp.ml.as_ref().expect("ml info");
+    assert_eq!(ml.nan_inf_count, 3);
+    assert_eq!(ml.context_length, Some(8192));
+    assert_eq!(ml.layer_count, Some(32));
+
+    // Auto-fix forbid_ml_nan via MlSanitizeNan
+    let nan_pol = AssetPolicy {
+        forbid_ml_nan: true,
+        ..Default::default()
+    };
+    let fixed = check_bytes("multi.safetensors", &st, &nan_pol, true).expect("check + fix ml nan");
+    assert!(fixed.fixed);
+    assert_eq!(fixed.violations.len(), 0);
+    let fixed_insp = inspect_bytes(
+        fixed.fixed_bytes.as_ref().expect("fixed safetensors bytes"),
+        Some(Path::new("multi.safetensors")),
+    )
+    .expect("re-inspect sanitized safetensors");
+    assert_eq!(fixed_insp.ml.as_ref().expect("ml").nan_inf_count, 0);
+
+    // ONNX raw_data NaN preservation & sanitize round-trip
+    let onnx_out = process_bytes(&st, Some(Path::new("multi.safetensors")), &[], Some(Format::Onnx), None)
+        .expect("safetensors -> onnx with raw_data");
+    assert_eq!(onnx_out.after.ml.as_ref().expect("onnx ml").nan_inf_count, 3);
+    let onnx_clean = process_bytes(
+        &onnx_out.bytes,
+        Some(Path::new("multi.onnx")),
+        &[Operation::MlSanitizeNan],
+        Some(Format::Onnx),
+        None,
+    )
+    .expect("sanitize onnx nan");
+    assert_eq!(onnx_clean.after.ml.as_ref().expect("onnx clean").nan_inf_count, 0);
+
+    // Big-endian NumPy >f8 NaN scan + sanitize
+    let mut npy_hdr = String::from("{'descr': '>f8', 'fortran_order': False, 'shape': (2,), }");
+    while (10 + npy_hdr.len() + 1) % 64 != 0 {
+        npy_hdr.push(' ');
+    }
+    npy_hdr.push('\n');
+    let mut npy = Vec::new();
+    npy.extend_from_slice(b"\x93NUMPY\x01\x00");
+    npy.extend_from_slice(&(npy_hdr.len() as u16).to_le_bytes());
+    npy.extend_from_slice(npy_hdr.as_bytes());
+    npy.extend_from_slice(&1.5f64.to_be_bytes());
+    npy.extend_from_slice(&f64::NAN.to_be_bytes());
+    let npy_insp = inspect_bytes(&npy, Some(Path::new("be.npy"))).expect("inspect BE npy");
+    assert_eq!(npy_insp.ml.as_ref().expect("npy ml").nan_inf_count, 1);
+
+    // 2. Eval report metric selection skips latency_ms/samples even when alphabetically earlier than pass@1
+    let eval_json = br#"{"model":"Nano-7B","results":{"humaneval":{"latency_ms":42.1,"pass@1":0.689,"samples":164}}}"#;
+    let eval_insp = inspect_bytes(eval_json, Some(Path::new("bench.mleval"))).expect("inspect mleval");
+    let eval_ml = eval_insp.ml.as_ref().expect("eval ml");
+    assert_eq!(eval_ml.eval_task_count, 1);
+    assert_eq!(eval_ml.mean_eval_score, Some(0.69));
+    assert_eq!(eval_ml.preview_items[0].kind, "pass@1");
+
+    // 3. Multiline/tab PII + IPv4 + gho_ + rejected DPO field redaction + token truncation
+    let dpo = "{\"prompt\":\"Line1:\\nalice@corp.io\\t10.42.8.19\\tgho_1234567890abcdef1234\",\"chosen\":\"This is a very long assistant response that repeats words over and over again to easily exceed the strict twelve token context window budget during dataset truncation testing.\",\"rejected\":\"Contact bob@corp.io on 192.168.1.50\"}\n";
+    let dpo_insp = inspect_bytes(dpo.as_bytes(), Some(Path::new("dpo.sft.jsonl"))).expect("inspect dpo");
+    let dpo_ml = dpo_insp.ml.as_ref().expect("dpo ml");
+    assert!(dpo_ml.pii_findings.len() >= 5);
+
+    let redacted = process_bytes(
+        dpo.as_bytes(),
+        Some(Path::new("dpo.sft.jsonl")),
+        &[Operation::MlRedactPii],
+        Some(Format::ChatJsonl),
+        None,
+    )
+    .expect("redact multiline pii");
+    let clean_ml = redacted.after.ml.as_ref().expect("clean dpo ml");
+    assert_eq!(clean_ml.pii_findings.len(), 0);
+    let clean_txt = String::from_utf8_lossy(&redacted.bytes);
+    assert!(clean_txt.contains("[REDACTED_EMAIL]"));
+    assert!(clean_txt.contains("[REDACTED_IP]"));
+    assert!(clean_txt.contains("[REDACTED_KEY]"));
+    assert!(clean_txt.contains("\\n"));
+    assert!(clean_txt.contains("\\t"));
+
+    let truncated = process_bytes(
+        &redacted.bytes,
+        Some(Path::new("dpo.sft.jsonl")),
+        &[Operation::MlTruncateTokens { max_tokens: 12 }],
+        Some(Format::ChatJsonl),
+        None,
+    )
+    .expect("truncate dpo tokens");
+    assert!(truncated.after.ml.as_ref().expect("truncated dpo ml").total_tokens <= 12);
+
+    // 4. Inline YAML tags in ModelCard, GGUF long string array KV skipping, pickle policy, & #ml-vram-breakdown SVG
+    let card = b"---\nlicense: mit\ntags: [llm, gguf, \"quantized\"]\n---\n# Inline Tags Card\n";
+    let card_out = process_bytes(card, Some(Path::new("README.modelcard")), &[], Some(Format::ModelCard), None)
+        .expect("round-trip inline tags modelcard");
+    let card_str = String::from_utf8_lossy(&card_out.bytes);
+    assert!(card_str.contains("- llm"));
+    assert!(card_str.contains("- gguf"));
+    assert!(card_str.contains("- quantized"));
+
+    // Build GGUF v3 with a 70-entry string array (>64) followed by context_length + block_count + 1 tensor
+    let mut gguf = Vec::new();
+    gguf.extend_from_slice(b"GGUF");
+    gguf.extend_from_slice(&3u32.to_le_bytes());
+    gguf.extend_from_slice(&1u64.to_le_bytes()); // 1 tensor
+    gguf.extend_from_slice(&3u64.to_le_bytes()); // 3 KVs
+    // KV 1: tokenizer.ggml.tokens (array of 70 strings)
+    let k1 = b"tokenizer.ggml.tokens";
+    gguf.extend_from_slice(&(k1.len() as u64).to_le_bytes());
+    gguf.extend_from_slice(k1);
+    gguf.extend_from_slice(&9u32.to_le_bytes()); // ARRAY
+    gguf.extend_from_slice(&8u32.to_le_bytes()); // STRING elem
+    gguf.extend_from_slice(&70u64.to_le_bytes()); // 70 items
+    for i in 0..70u32 {
+        let tok = format!("tok_{i}");
+        gguf.extend_from_slice(&(tok.len() as u64).to_le_bytes());
+        gguf.extend_from_slice(tok.as_bytes());
+    }
+    // KV 2: llama.context_length = 4096 (u32)
+    let k2 = b"llama.context_length";
+    gguf.extend_from_slice(&(k2.len() as u64).to_le_bytes());
+    gguf.extend_from_slice(k2);
+    gguf.extend_from_slice(&4u32.to_le_bytes()); // UINT32
+    gguf.extend_from_slice(&4096u32.to_le_bytes());
+    // KV 3: llama.block_count = 24 (u32)
+    let k3 = b"llama.block_count";
+    gguf.extend_from_slice(&(k3.len() as u64).to_le_bytes());
+    gguf.extend_from_slice(k3);
+    gguf.extend_from_slice(&4u32.to_le_bytes());
+    gguf.extend_from_slice(&24u32.to_le_bytes());
+    // Tensor 1: blk.0.attn_q.weight [64, 64] Q4_K (12)
+    let tn = b"blk.0.attn_q.weight";
+    gguf.extend_from_slice(&(tn.len() as u64).to_le_bytes());
+    gguf.extend_from_slice(tn);
+    gguf.extend_from_slice(&2u32.to_le_bytes());
+    gguf.extend_from_slice(&64u64.to_le_bytes());
+    gguf.extend_from_slice(&64u64.to_le_bytes());
+    gguf.extend_from_slice(&12u32.to_le_bytes());
+    gguf.extend_from_slice(&0u64.to_le_bytes());
+
+    let gguf_insp = inspect_bytes(&gguf, Some(Path::new("aligned.gguf"))).expect("inspect aligned gguf");
+    let gml = gguf_insp.ml.as_ref().expect("gguf ml");
+    assert_eq!(gml.context_length, Some(4096));
+    assert_eq!(gml.layer_count, Some(24));
+    assert_eq!(gml.tensor_count, 1);
+
+    let svg = process_bytes(&gguf, Some(Path::new("aligned.gguf")), &[], Some(Format::Svg), None)
+        .expect("render gguf svg");
+    let svg_txt = String::from_utf8_lossy(&svg.bytes);
+    assert!(svg_txt.contains("id=\"ml-vram-breakdown\""));
+    assert!(svg_txt.contains("FP16"));
+    assert!(svg_txt.contains("Q8_0"));
+    assert!(svg_txt.contains("Q4_K"));
+
+    // Pickle policy check on a modelcard carrying pickle GLOBAL payload
+    let bad_card = b"---\nlicense: mit\n---\n# Pickle Test\ncposix\nsystem\n";
+    let pickle_pol = AssetPolicy {
+        forbid_ml_pickle: true,
+        ..Default::default()
+    };
+    let pchk = check_bytes("suspect.modelcard", bad_card, &pickle_pol, false).expect("check pickle");
+    assert!(pchk.violations.iter().any(|v| v.code == "ml-unsafe-pickle"));
+
+    // NL compiler for new Wave 23 polish ops
+    let nl = compile_natural_language_recipe("sanitize nan truncate tokens 512tok export to safetensors");
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MlSanitizeNan)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MlTruncateTokens { max_tokens: 512 })));
+}

@@ -430,6 +430,8 @@ pub(crate) fn process(
             | Operation::MlEditMetadata { .. }
             | Operation::MlQuantizeEstimate { .. }
             | Operation::MlSort { .. }
+            | Operation::MlSanitizeNan
+            | Operation::MlTruncateTokens { .. }
             | Operation::Exec { .. } => {}
         }
     }

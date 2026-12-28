@@ -585,6 +585,11 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: format!("music-transpose semitones must be in -48..=48, got {semitones}"),
                 });
             }
+            Operation::MlTruncateTokens { max_tokens } if *max_tokens == 0 => {
+                return Err(Error::InvalidRecipe {
+                    detail: "ml-truncate-tokens max_tokens must be >= 1".to_owned(),
+                });
+            }
             Operation::MusicTempo { bpm, scale } => {
                 if let Some(b) = bpm
                     && (!b.is_finite() || !(20.0..=360.0).contains(b))
@@ -2593,6 +2598,14 @@ pub enum Operation {
         #[serde(default)]
         descending: bool,
     },
+    /// Replace non-finite (`NaN`/`Inf`) float weights (`F32`/`F64`/`F16`/`BF16`) and eval scores with `0.0`.
+    MlSanitizeNan,
+    /// Truncate oversized chat/SFT/DPO example messages to fit within a maximum approximate token budget.
+    MlTruncateTokens {
+        /// Maximum approximate token budget per example (defaults to `2048`).
+        #[serde(default = "default_ml_truncate_tokens")]
+        max_tokens: usize,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2647,6 +2660,10 @@ const fn default_ml_quant_bits() -> u8 {
 
 fn default_ml_sort_by() -> String {
     "name".to_owned()
+}
+
+const fn default_ml_truncate_tokens() -> usize {
+    2048
 }
 
 const fn default_fin_tax_pct() -> f64 {
@@ -3207,6 +3224,8 @@ impl Operation {
             Self::MlEditMetadata { .. } => "ml-edit-metadata",
             Self::MlQuantizeEstimate { .. } => "ml-quantize-estimate",
             Self::MlSort { .. } => "ml-sort",
+            Self::MlSanitizeNan => "ml-sanitize-nan",
+            Self::MlTruncateTokens { .. } => "ml-truncate-tokens",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

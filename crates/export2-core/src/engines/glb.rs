@@ -593,6 +593,8 @@ fn apply_3d_op(
         | Operation::MlEditMetadata { .. }
         | Operation::MlQuantizeEstimate { .. }
         | Operation::MlSort { .. }
+        | Operation::MlSanitizeNan
+        | Operation::MlTruncateTokens { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

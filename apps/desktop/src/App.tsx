@@ -1739,6 +1739,20 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "ml-sort", by: "params", descending: true }),
   },
   {
+    key: "ml-sanitize-nan",
+    label: "Sanitize NaN / Inf Weights",
+    desc: "Zero non-finite F32/F64/F16/BF16 weights and NaN benchmark scores in place",
+    group: "AI & ML",
+    create: () => ({ op: "ml-sanitize-nan" }),
+  },
+  {
+    key: "ml-truncate-tokens",
+    label: "Truncate Context Tokens",
+    desc: "Cap oversized chat/SFT/DPO example messages to fit within a maximum token budget",
+    group: "AI & ML",
+    create: () => ({ op: "ml-truncate-tokens", max_tokens: 2048 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -10941,6 +10955,25 @@ function OperationEditor({
               onChange={(e) => onChange({ ...op, descending: e.target.checked })}
             />
             <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "ml-truncate-tokens" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Max Tokens</span>
+            <Input
+              type="number"
+              min={16}
+              max={131072}
+              step={64}
+              numeric
+              value={op.max_tokens}
+              onChange={(e) =>
+                onChange({ ...op, max_tokens: Math.max(16, Number(e.target.value) || 2048) })
+              }
+            />
           </label>
         </div>
       )}

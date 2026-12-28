@@ -240,9 +240,12 @@ enum Command {
         /// Flag AI/ML datasets, model cards, or tensor metadata containing unredacted PII or API keys (auto-fixable via `--fix`).
         #[arg(long)]
         forbid_ml_pii: bool,
-        /// Flag tensor weight files (`Safetensors`, `NumPy`) containing `NaN` or `Inf` values.
+        /// Flag tensor weight files (`Safetensors`, `NumPy`, `ONNX`) containing `NaN` or `Inf` values (auto-fixable via `--fix`).
         #[arg(long)]
         forbid_ml_nan: bool,
+        /// Flag AI/ML weight artifacts containing unsafe Python pickle headers or `data.pkl` signatures.
+        #[arg(long)]
+        forbid_ml_pickle: bool,
         /// Maximum allowed estimated inference VRAM in megabytes for AI/ML model weights.
         #[arg(long)]
         max_ml_vram_mb: Option<f64>,
@@ -774,6 +777,12 @@ struct MlArgs {
     /// Sort descending (used with `--sort`).
     #[arg(long)]
     desc: bool,
+    /// Replace non-finite (`NaN`/`Inf`) float weights (`F32`/`F64`/`F16`/`BF16`) and eval scores with `0.0`.
+    #[arg(long)]
+    sanitize_nan: bool,
+    /// Truncate oversized chat/SFT/DPO example messages to fit within this approximate token budget.
+    #[arg(long)]
+    truncate_tokens: Option<usize>,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -2145,6 +2154,7 @@ fn main() -> Result<()> {
             forbid_acad_broken_citations,
             forbid_ml_pii,
             forbid_ml_nan,
+            forbid_ml_pickle,
             max_ml_vram_mb,
             fix,
             json,
@@ -2211,6 +2221,7 @@ fn main() -> Result<()> {
                 forbid_acad_broken_citations,
                 forbid_ml_pii,
                 forbid_ml_nan,
+                forbid_ml_pickle,
                 max_ml_vram_mb,
             },
             fix,
@@ -4030,6 +4041,12 @@ fn cmd_ml(args: &MlArgs) -> Result<()> {
             by: by.clone(),
             descending: args.desc,
         });
+    }
+    if args.sanitize_nan {
+        ops.push(Operation::MlSanitizeNan);
+    }
+    if let Some(max_tokens) = args.truncate_tokens {
+        ops.push(Operation::MlTruncateTokens { max_tokens });
     }
     let target = args
         .format

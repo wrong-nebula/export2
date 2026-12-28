@@ -199,9 +199,12 @@ pub struct AssetPolicy {
     /// Flag AI/ML datasets, model cards, or weight metadata containing unmasked PII or API keys (auto-fixable via `--fix`).
     #[serde(default)]
     pub forbid_ml_pii: bool,
-    /// Flag tensor weight files (`Safetensors`, `NumPy`) containing `NaN` or `Inf` values.
+    /// Flag tensor weight files (`Safetensors`, `NumPy`, `ONNX`) containing `NaN` or `Inf` values (auto-fixable via `--fix`).
     #[serde(default)]
     pub forbid_ml_nan: bool,
+    /// Flag AI/ML weight artifacts containing unsafe Python pickle headers or `data.pkl` signatures.
+    #[serde(default)]
+    pub forbid_ml_pickle: bool,
     /// Maximum allowed estimated inference VRAM footprint in megabytes for AI/ML weight files.
     #[serde(default)]
     pub max_ml_vram_mb: Option<f64>,
@@ -440,6 +443,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Archive
             | crate::format::MediaKind::Web
             | crate::format::MediaKind::Log
+            | crate::format::MediaKind::Ml
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -463,6 +467,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Archive
             | crate::format::MediaKind::Web
             | crate::format::MediaKind::Log
+            | crate::format::MediaKind::Ml
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -1203,6 +1208,16 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                 "tensor weights contain {} non-finite (NaN/Inf) value(s)",
                 ml.nan_inf_count
             ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_ml_pickle
+        && let Some(ml) = &info.ml
+        && ml.unsafe_pickle_detected
+    {
+        out.push(PolicyViolation {
+            code: "ml-unsafe-pickle".to_owned(),
+            message: "AI/ML artifact contains unsafe Python pickle header or data.pkl payload".to_owned(),
             fixable: false,
         });
     }
@@ -1422,6 +1437,9 @@ fn build_fix_ops(
     }
     if has("ml-pii") {
         ops.push(Operation::MlRedactPii);
+    }
+    if has("ml-nan-weights") {
+        ops.push(Operation::MlSanitizeNan);
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

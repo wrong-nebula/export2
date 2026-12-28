@@ -165,6 +165,7 @@ propTest(
     const svgTxt = Buffer.from(svg.outputBase64, "base64").toString("utf8");
     expect(svgTxt).toContain('id="ml-chart"');
     expect(svgTxt).toContain('id="ml-audit-panel"');
+    expect(svgTxt).toContain('id="ml-vram-breakdown"');
 
     const png = callWasm<{ outputBase64: string }>("export2_process", {
       bytesBase64: sample.bytesBase64,
@@ -241,6 +242,8 @@ propTest(
       { op: "ml-convert-chat-schema", schema },
       { op: "ml-quantize-estimate", bits: 4 },
       { op: "ml-sort", by: "params", descending: true },
+      { op: "ml-sanitize-nan" },
+      { op: "ml-truncate-tokens", max_tokens: 512 },
     ];
     const cli = buildCliCommand("instruct.sft.jsonl", ops, "chatjsonl");
     expect(cli).toContain("export2 ml ");
@@ -248,10 +251,14 @@ propTest(
     expect(cli).toContain("--dedupe");
     expect(cli).toContain("--chat-schema");
     expect(cli).toContain("--quantize-bits 4");
+    expect(cli).toContain("--sanitize-nan");
+    expect(cli).toContain("--truncate-tokens 512");
     const yaml = buildYamlRecipe("ML Clean", "chatjsonl", ops, "chatjsonl");
     expect(yaml).toContain("op: ml-redact-pii");
     expect(yaml).toContain("op: ml-convert-chat-schema");
     expect(yaml).toContain("op: ml-quantize-estimate");
+    expect(yaml).toContain("op: ml-sanitize-nan");
+    expect(yaml).toContain("op: ml-truncate-tokens");
   }),
 );
 
@@ -282,4 +289,56 @@ propTest(
       }
     },
   ),
+);
+
+// 11. Eval report metric selection skips latency_ms/samples & picks pass@1 accurately
+propTest(
+  "sample-mleval picks primary benchmark metrics (acc, exact_match, pass@1) instead of latency_ms",
+  { maxRuns: 4 },
+  property(gen.constantFrom("sample-mleval"), (sampleId) => {
+    const sample = getSampleAssets().find((s) => s.id === sampleId)!;
+    const res = callWasm<{ inspection: { ml?: MlInfo | null } }>("export2_inspect", {
+      bytesBase64: sample.bytesBase64,
+      fileName: sample.name,
+    });
+    const ml = res.inspection.ml!;
+    expect(ml.eval_task_count).toBe(4);
+    expect(ml.mean_eval_score!).toBeGreaterThan(0.5);
+    expect(ml.mean_eval_score!).toBeLessThan(1.0);
+    const he = ml.preview_items.find((p) => p.name === "humaneval");
+    expect(he).toBeDefined();
+    expect(he!.kind).toBe("pass@1");
+    expect(he!.value).toBeCloseTo(0.689, 3);
+  }),
+);
+
+// 12. ml-sanitize-nan auto-fixes NaN F16/BF16/F32 weights and ml-truncate-tokens caps context budgets
+propTest(
+  "ml-truncate-tokens caps oversized multiline PII datasets after scrubbing",
+  { maxRuns: 8 },
+  property(gen.int({ min: 8, max: 32 }), (budget) => {
+    const longLine = JSON.stringify({
+      messages: [
+        { role: "user", content: `Line1:\nalice@corp.io\t10.20.30.40\t${"word ".repeat(60)}` },
+        { role: "assistant", content: "answer ".repeat(60) },
+      ],
+    });
+    const res = callWasm<{
+      outputBase64: string;
+      after: { ml?: MlInfo | null };
+    }>("export2_process", {
+      bytesBase64: utf8ToB64(longLine + "\n"),
+      fileName: "long.chatjsonl",
+      ops: [
+        { op: "ml-redact-pii" },
+        { op: "ml-truncate-tokens", max_tokens: budget },
+      ],
+      targetFormat: "chatjsonl",
+    });
+    expect(res.after.ml!.pii_findings.length).toBe(0);
+    expect(res.after.ml!.total_tokens).toBeLessThanOrEqual(budget);
+    const decoded = Buffer.from(res.outputBase64, "base64").toString("utf8");
+    expect(decoded).not.toContain("alice@corp.io");
+    expect(decoded).not.toContain("10.20.30.40");
+  }),
 );

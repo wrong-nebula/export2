@@ -600,6 +600,8 @@ fn apply_single_svg_op(
         | Operation::MlEditMetadata { .. }
         | Operation::MlQuantizeEstimate { .. }
         | Operation::MlSort { .. }
+        | Operation::MlSanitizeNan
+        | Operation::MlTruncateTokens { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

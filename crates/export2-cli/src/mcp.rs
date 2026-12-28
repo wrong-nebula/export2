@@ -614,6 +614,10 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("forbid_ml_nan")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        forbid_ml_pickle: args
+            .get("forbid_ml_pickle")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         max_ml_vram_mb: args.get("max_ml_vram_mb").and_then(Value::as_f64),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
@@ -3162,6 +3166,20 @@ fn tool_ml_convert(args: &Value) -> Result<Value, String> {
             descending,
         });
     }
+    if args
+        .get("sanitize_nan")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::MlSanitizeNan);
+    }
+    if let Some(max_tokens) = args
+        .get("truncate_tokens")
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+    {
+        ops.push(Operation::MlTruncateTokens { max_tokens });
+    }
 
     let report = process_file_with_options_and_progress(
         &input,
@@ -3438,6 +3456,8 @@ fn tool_list_formats() -> Value {
             "ml-edit-metadata",
             "ml-quantize-estimate",
             "ml-sort",
+            "ml-sanitize-nan",
+            "ml-truncate-tokens",
             "optimize",
             "exec",
     ];
@@ -3582,6 +3602,7 @@ fn tool_definitions() -> Value {
                     "min_cad_feature_mm": { "type": "number" },
                     "forbid_ml_pii": { "type": "boolean" },
                     "forbid_ml_nan": { "type": "boolean" },
+                    "forbid_ml_pickle": { "type": "boolean" },
                     "max_ml_vram_mb": { "type": "number" },
                     "fix": { "type": "boolean", "description": "Automatically repair fixable violations in place." }
                 },
@@ -4340,7 +4361,9 @@ fn tool_definitions() -> Value {
                     "meta_value": { "type": "string" },
                     "quantize_bits": { "type": "integer", "description": "Target bit width for VRAM projection: 4, 8, or 16." },
                     "sort": { "type": "string", "description": "Sort key: name, params, tokens, or score." },
-                    "descending": { "type": "boolean" }
+                    "descending": { "type": "boolean" },
+                    "sanitize_nan": { "type": "boolean", "description": "Replace non-finite (NaN/Inf) float weights (F32/F64/F16/BF16) and eval scores with 0.0." },
+                    "truncate_tokens": { "type": "integer", "description": "Truncate oversized chat/SFT/DPO example messages to fit within this approximate token budget." }
                 },
                 "required": ["input", "output"]
             }
