@@ -578,6 +578,8 @@ fn apply_single_svg_op(
         | Operation::FinFilter { .. }
         | Operation::FinDedupe
         | Operation::FinSort { .. }
+        | Operation::FinTrialBalance
+        | Operation::FinSplitTax { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

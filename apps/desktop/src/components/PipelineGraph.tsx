@@ -418,6 +418,10 @@ function summarizeOp(op: Operation): string {
       return "dedupe transactions";
     case "fin-sort":
       return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "fin-trial-balance":
+      return "trial balance rollup";
+    case "fin-split-tax":
+      return `split tax (${op.rate_pct}% -> ${op.tax_account})`;
     case "optimize":
       return "compact output";
   }

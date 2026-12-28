@@ -98,8 +98,35 @@ class FinanceHost {
     });
     const svg = Buffer.from(res.outputBase64, "base64").toString("utf8");
     return {
-      hasChart: svg.includes("id=\"fin-chart\"") && svg.includes("id=\"fin-audit-bar\""),
+      hasChart:
+        svg.includes("id=\"fin-chart\"") &&
+        svg.includes("id=\"fin-balance-curve\"") &&
+        svg.includes("id=\"fin-audit-bar\""),
     };
+  }
+
+  trialBalance(): { txnCount: number } {
+    const res = callWasm<{
+      after: { finance?: FinanceInfo | null };
+    }>("export2_process", {
+      bytesBase64: this.bytesBase64,
+      fileName: `books.${this.format}`,
+      ops: [{ op: "fin-trial-balance" }],
+      targetFormat: "beancount",
+    });
+    return { txnCount: res.after.finance?.transaction_count ?? 0 };
+  }
+
+  splitTax(): { txnCount: number } {
+    const res = callWasm<{
+      after: { finance?: FinanceInfo | null };
+    }>("export2_process", {
+      bytesBase64: this.bytesBase64,
+      fileName: `books.${this.format}`,
+      ops: [{ op: "fin-split-tax", rate_pct: 20, tax_account: "Expenses:VAT" }],
+      targetFormat: "beancount",
+    });
+    return { txnCount: res.after.finance?.transaction_count ?? 0 };
   }
 
   mergeStatements(): { txnCount: number; hasPreview: boolean } {
@@ -133,6 +160,8 @@ type Act =
   | { op: "reset" }
   | { op: "convert"; target: Format }
   | { op: "reconcile" }
+  | { op: "trialBalance" }
+  | { op: "splitTax" }
   | { op: "chart" }
   | { op: "merge" }
   | { op: "explode" };
@@ -147,6 +176,10 @@ const sut = host({
         return app.convert(a.target);
       case "reconcile":
         return app.reconcileAndRedact();
+      case "trialBalance":
+        return app.trialBalance();
+      case "splitTax":
+        return app.splitTax();
       case "chart":
         return app.renderChart();
       case "merge":
@@ -171,6 +204,8 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
     const out: Choice<Act>[] = [
       choice<Act>({ op: "reset" }, 1),
       choice<Act>({ op: "reconcile" }, 2),
+      choice<Act>({ op: "trialBalance" }, 1),
+      choice<Act>({ op: "splitTax" }, 1),
       choice<Act>({ op: "chart" }, 1),
       choice<Act>({ op: "merge" }, 1),
       choice<Act>({ op: "explode" }, 1),
@@ -195,6 +230,12 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
       assert(r.pii === 0, "fin-zero-pii", `left ${r.pii} PII findings`);
       assert(r.unbalanced === 0, "fin-zero-unbalanced", `left ${r.unbalanced} unbalanced`);
       assert(r.dupes === 0, "fin-zero-dupes", `left ${r.dupes} duplicates`);
+    } else if (sent.action.op === "trialBalance") {
+      const r = reply as { txnCount: number };
+      assert(r.txnCount >= 1, "fin-trial-balance-nonempty", "0 rollup entries");
+    } else if (sent.action.op === "splitTax") {
+      const r = reply as { txnCount: number };
+      assert(r.txnCount >= 1, "fin-split-tax-nonempty", "0 entries after split-tax");
     } else if (sent.action.op === "chart") {
       const r = reply as { hasChart: boolean };
       assert(r.hasChart, "fin-svg-chart", "missing fin-chart SVG IDs");

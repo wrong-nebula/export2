@@ -221,6 +221,9 @@ enum Command {
         /// Flag duplicate transactions sharing `FITID` or `(date, amount, payee)` (auto-fixable via `--fix`).
         #[arg(long)]
         forbid_fin_duplicates: bool,
+        /// Flag invalid ISO 13616 IBAN MOD-97 or US ABA routing checksums in financial files.
+        #[arg(long)]
+        forbid_fin_invalid_ids: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -717,6 +720,15 @@ struct FinArgs {
     /// Sort descending (used with `--sort`).
     #[arg(long)]
     desc: bool,
+    /// Aggregate all transactions by category into a reconciled trial balance rollup.
+    #[arg(long)]
+    trial_balance: bool,
+    /// Split gross transactions into net + paired tax entries at this percentage rate (e.g. `20.0`).
+    #[arg(long)]
+    split_tax: Option<f64>,
+    /// Destination category/account for `--split-tax` entries (defaults to `Expenses:Taxes`).
+    #[arg(long, default_value = "Expenses:Taxes")]
+    tax_account: String,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -1968,6 +1980,7 @@ fn main() -> Result<()> {
             forbid_fin_pii,
             require_balanced_ledger,
             forbid_fin_duplicates,
+            forbid_fin_invalid_ids,
             fix,
             json,
         } => cmd_check(
@@ -2026,6 +2039,7 @@ fn main() -> Result<()> {
                 forbid_fin_pii,
                 require_balanced_ledger,
                 forbid_fin_duplicates,
+                forbid_fin_invalid_ids,
             },
             fix,
             json,
@@ -3589,6 +3603,15 @@ fn cmd_fin(args: &FinArgs) -> Result<()> {
         ops.push(Operation::FinSort {
             by: by.clone(),
             descending: args.desc,
+        });
+    }
+    if args.trial_balance {
+        ops.push(Operation::FinTrialBalance);
+    }
+    if let Some(rate_pct) = args.split_tax {
+        ops.push(Operation::FinSplitTax {
+            rate_pct,
+            tax_account: args.tax_account.clone(),
         });
     }
     let target = args
@@ -5252,6 +5275,12 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
             fin.unbalanced_count,
             fin.duplicate_count
         );
+        if !fin.validation_warnings.is_empty() {
+            println!("  warnings: {}", fin.validation_warnings.join(" | "));
+        }
+        if !fin.anomalies.is_empty() {
+            println!("  anomalies: {}", fin.anomalies.join(" | "));
+        }
     }
     Ok(())
 }

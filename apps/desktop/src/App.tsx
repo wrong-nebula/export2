@@ -1599,6 +1599,20 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "fin-sort", by: "date", descending: false }),
   },
   {
+    key: "fin-trial-balance",
+    label: "Trial Balance Rollup",
+    desc: "Aggregate all transactions by category into a reconciled double-entry trial balance",
+    group: "Finance & Accounting",
+    create: () => ({ op: "fin-trial-balance" }),
+  },
+  {
+    key: "fin-split-tax",
+    label: "Split VAT / Sales Tax",
+    desc: "Split gross transactions into net + paired tax lines preserving exact net cashflow",
+    group: "Finance & Accounting",
+    create: () => ({ op: "fin-split-tax", rate_pct: 20, tax_account: "Expenses:Taxes" }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -10576,6 +10590,33 @@ function OperationEditor({
               onChange={(e) => onChange({ ...op, descending: e.target.checked })}
             />
             <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "fin-split-tax" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Tax %</span>
+            <Input
+              type="number"
+              step={0.25}
+              min={0.1}
+              max={99}
+              numeric
+              value={op.rate_pct}
+              onChange={(e) =>
+                onChange({ ...op, rate_pct: Math.min(99, Math.max(0.1, Number(e.target.value) || 20)) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Tax Account</span>
+            <Input
+              value={op.tax_account}
+              placeholder="Expenses:Taxes"
+              onChange={(e) => onChange({ ...op, tax_account: e.target.value || "Expenses:Taxes" })}
+            />
           </label>
         </div>
       )}

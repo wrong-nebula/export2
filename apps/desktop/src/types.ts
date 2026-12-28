@@ -680,6 +680,8 @@ export interface FinanceInfo {
   unbalanced_count: number;
   duplicate_count: number;
   pii_findings: string[];
+  validation_warnings?: string[];
+  anomalies?: string[];
   categories: [string, number][];
   preview_txns: FinanceTxnPreview[];
 }
@@ -1071,6 +1073,8 @@ export type Operation =
     }
   | { op: "fin-dedupe" }
   | { op: "fin-sort"; by: string; descending: boolean }
+  | { op: "fin-trial-balance" }
+  | { op: "fin-split-tax"; rate_pct: number; tax_account: string }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1227,8 +1231,11 @@ export interface AssetDiff {
     txn_count_before: number;
     txn_count_after: number;
     net_cashflow_delta: number;
+    inflow_delta?: number;
+    outflow_delta?: number;
     pii_delta: number;
     unbalanced_delta: number;
+    category_deltas?: [string, number][];
     added_txns: string[];
     removed_txns: string[];
   } | null;
@@ -1291,6 +1298,7 @@ export interface AssetPolicy {
   forbid_fin_pii?: boolean;
   require_balanced_ledger?: boolean;
   forbid_fin_duplicates?: boolean;
+  forbid_fin_invalid_ids?: boolean;
 }
 
 export interface PolicyViolation {
