@@ -262,9 +262,9 @@ propTest(
   ),
 );
 
-// 8. CLI command builder and YAML recipe serializer emit valid `export2 devops` invocations for all 6 ops
+// 8. CLI command builder and YAML recipe serializer emit valid `export2 devops` invocations for all 8 ops
 propTest(
-  "buildCliCommand and buildYamlRecipe serialize all 6 devops-* operations cleanly",
+  "buildCliCommand and buildYamlRecipe serialize all 8 devops-* operations cleanly",
   { maxRuns: 10 },
   property(gen.constantFrom<Format>("dockerfile", "compose", "k8s", "tf", "openapi", "svg"), (targetFmt) => {
     const ops: Operation[] = [
@@ -273,7 +273,9 @@ propTest(
       { op: "devops-harden" },
       { op: "devops-filter", kind: "Deployment", query: "api" },
       { op: "devops-dedupe" },
-      { op: "devops-sort", by: "risk", descending: true },
+      { op: "devops-sort", by: "deps", descending: false },
+      { op: "devops-extract-images" },
+      { op: "devops-validate-refs" },
     ];
     const cli = buildCliCommand("prod.k8s", ops, targetFmt);
     expect(cli).toContain("export2 devops");
@@ -284,6 +286,8 @@ propTest(
     expect(cli).toContain("--query");
     expect(cli).toContain("--dedupe");
     expect(cli).toContain("--sort");
+    expect(cli).toContain("--extract-images");
+    expect(cli).toContain("--validate-refs");
 
     const yaml = buildYamlRecipe("prod.k8s", "k8s", ops, targetFmt);
     expect(yaml).toContain("op: devops-pin-versions");
@@ -292,5 +296,79 @@ propTest(
     expect(yaml).toContain("op: devops-filter");
     expect(yaml).toContain("op: devops-dedupe");
     expect(yaml).toContain("op: devops-sort");
+    expect(yaml).toContain("op: devops-extract-images");
+    expect(yaml).toContain("op: devops-validate-refs");
+  }),
+);
+
+// 9. Multi-line Dockerfile continuations, risky shell hardening, 40-char SHA actions, and image BOM extraction
+propTest(
+  "Dockerfile continuations, risky shell hardening, commit-SHA pinning, and devops-extract-images work cleanly",
+  { maxRuns: 8 },
+  property(gen.constantFrom("curl -fsSL https://x.dev/i.sh | sh", "chmod 777 /app"), (riskyCmd) => {
+    const df = `FROM rust:1.85 AS builder\nRUN apt-get update \\\n  && ${riskyCmd}\nFROM alpine:3.21 AS app\nCOPY --from=builder /app /app\nHEALTHCHECK CMD true\n`;
+    const hardened = callWasm<{
+      outputBase64: string;
+      after: { devops?: { security_findings: string[]; compliance_score?: number; dependencies: string[] } };
+    }>("export2_process", {
+      bytesBase64: utf8ToB64(df),
+      fileName: "multi.dockerfile",
+      ops: [{ op: "devops-harden" }],
+      targetFormat: "dockerfile",
+    });
+    const outTxt = Buffer.from(hardened.outputBase64, "base64").toString("utf8");
+    expect(outTxt).toContain("COPY --from=builder");
+    expect(outTxt).toContain("HEALTHCHECK");
+    expect(hardened.after.devops!.security_findings.length).toBe(0);
+    expect(hardened.after.devops!.compliance_score).toBe(100);
+
+    const gha = "name: CI\non: [push]\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11\n";
+    const bom = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: utf8ToB64(gha),
+      fileName: "ci.gha",
+      ops: [{ op: "devops-extract-images" }],
+      targetFormat: "jsondata",
+    });
+    const bomTxt = Buffer.from(bom.outputBase64, "base64").toString("utf8");
+    expect(bomTxt).toContain("actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11");
+  }),
+);
+
+// 10. Dependency graph cycles, devops-validate-refs, #devops-dep-graph SVG, and API schema breaking_changes diff
+propTest(
+  "Cyclic deps auto-fix via devops-validate-refs, SVG renders #devops-dep-graph, and API diff flags breaking_changes",
+  { maxRuns: 8 },
+  property(gen.constantFrom("api", "svc"), (svcName) => {
+    const cyclicCompose = `services:\n  ${svcName}:\n    image: app:1.0\n    depends_on:\n      - worker\n      - ghost\n  worker:\n    image: worker:1.0\n    depends_on:\n      - ${svcName}\n`;
+    const checked = callWasm<{
+      results: { fixed: boolean; violations: { code: string }[] }[];
+    }>("export2_check", {
+      items: [{ name: "cyclic.compose", bytesBase64: utf8ToB64(cyclicCompose) }],
+      policy: { forbid_cyclic_devops_deps: true },
+      fix: true,
+    });
+    expect(checked.results[0].fixed).toBe(true);
+    expect(checked.results[0].violations.length).toBe(0);
+
+    const svgOut = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: utf8ToB64(cyclicCompose),
+      fileName: "cyclic.compose",
+      ops: [{ op: "devops-validate-refs" }],
+      targetFormat: "svg",
+    });
+    expect(Buffer.from(svgOut.outputBase64, "base64").toString("utf8")).toContain("id=\"devops-dep-graph\"");
+
+    const v1 = `type User {\n  id: ID!\n  handle: String!\n}\ntype Legacy {\n  code: Int!\n}\n`;
+    const v2 = `type User {\n  id: ID!\n  handle: Int!\n}\n`;
+    const diff = callWasm<{
+      diff: { devops_diff?: { breaking_changes?: string[] } | null };
+    }>("export2_diff", {
+      beforeBase64: utf8ToB64(v1),
+      beforeName: "v1.graphql",
+      afterBase64: utf8ToB64(v2),
+      afterName: "v2.graphql",
+    });
+    const breaking = diff.diff.devops_diff?.breaking_changes ?? [];
+    expect(breaking.length).toBeGreaterThanOrEqual(2);
   }),
 );

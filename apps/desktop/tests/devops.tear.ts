@@ -94,7 +94,41 @@ class DevopsHost {
     const svg = Buffer.from(res.outputBase64, "base64").toString("utf8");
     return {
       hasDiagram:
-        svg.includes("id=\"devops-diagram\"") && svg.includes("id=\"devops-audit-bar\""),
+        svg.includes("id=\"devops-diagram\"") &&
+        svg.includes("id=\"devops-dep-graph\"") &&
+        svg.includes("id=\"devops-audit-bar\""),
+    };
+  }
+
+  validateRefs(): { itemCount: number; circularCount: number } {
+    const res = callWasm<{
+      outputBase64: string;
+      after: { devops?: DevopsInfo | null };
+    }>("export2_process", {
+      bytesBase64: this.bytesBase64,
+      fileName: `stack.${this.format}`,
+      ops: [{ op: "devops-validate-refs" }],
+      targetFormat: this.format,
+    });
+    this.bytesBase64 = res.outputBase64;
+    this.itemCount = res.after.devops?.item_count ?? 0;
+    return {
+      itemCount: this.itemCount,
+      circularCount: res.after.devops?.circular_deps?.length ?? 0,
+    };
+  }
+
+  extractImages(): { itemCount: number } {
+    const res = callWasm<{
+      after: { devops?: DevopsInfo | null };
+    }>("export2_process", {
+      bytesBase64: this.bytesBase64,
+      fileName: `stack.${this.format}`,
+      ops: [{ op: "devops-extract-images" }],
+      targetFormat: "k8s",
+    });
+    return {
+      itemCount: res.after.devops?.item_count ?? 0,
     };
   }
 
@@ -129,6 +163,8 @@ type Act =
   | { op: "reset" }
   | { op: "convert"; target: Format }
   | { op: "harden" }
+  | { op: "validateRefs" }
+  | { op: "extractImages" }
   | { op: "diagram" }
   | { op: "merge" }
   | { op: "explode" };
@@ -143,6 +179,10 @@ const sut = host({
         return app.convert(a.target);
       case "harden":
         return app.hardenAndPin();
+      case "validateRefs":
+        return app.validateRefs();
+      case "extractImages":
+        return app.extractImages();
       case "diagram":
         return app.renderDiagram();
       case "merge":
@@ -167,6 +207,8 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
     const out: Choice<Act>[] = [
       choice<Act>({ op: "reset" }, 1),
       choice<Act>({ op: "harden" }, 2),
+      choice<Act>({ op: "validateRefs" }, 1),
+      choice<Act>({ op: "extractImages" }, 1),
       choice<Act>({ op: "diagram" }, 1),
       choice<Act>({ op: "merge" }, 1),
       choice<Act>({ op: "explode" }, 1),
@@ -191,6 +233,13 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
       assert(r.unpinned === 0, "devops-zero-unpinned", `left ${r.unpinned} unpinned`);
       assert(r.secrets === 0, "devops-zero-secrets", `left ${r.secrets} secrets`);
       assert(r.risks === 0, "devops-zero-risks", `left ${r.risks} security risks`);
+    } else if (sent.action.op === "validateRefs") {
+      const r = reply as { itemCount: number; circularCount: number };
+      assert(r.itemCount >= 1, "devops-nonempty-after-validate-refs", "0 items after validate-refs");
+      assert(r.circularCount === 0, "devops-zero-cycles", `left ${r.circularCount} cycles`);
+    } else if (sent.action.op === "extractImages") {
+      const r = reply as { itemCount: number };
+      assert(r.itemCount >= 1, "devops-nonempty-after-extract-images", "0 items after extract-images");
     } else if (sent.action.op === "diagram") {
       const r = reply as { hasDiagram: boolean };
       assert(r.hasDiagram, "devops-svg-diagram", "missing devops-diagram SVG IDs");

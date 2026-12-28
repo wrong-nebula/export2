@@ -644,6 +644,8 @@ export interface DevopsInfo {
   secret_findings: string[];
   security_findings: string[];
   dependencies: string[];
+  circular_deps?: string[];
+  compliance_score?: number;
   preview_items: DevopsItemPreview[];
 }
 
@@ -1018,6 +1020,8 @@ export type Operation =
   | { op: "devops-filter"; kind?: string | null; query?: string | null }
   | { op: "devops-dedupe" }
   | { op: "devops-sort"; by: string; descending: boolean }
+  | { op: "devops-extract-images" }
+  | { op: "devops-validate-refs" }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1147,6 +1151,8 @@ export interface AssetDiff {
     weak_findings_delta: number;
     added_items: string[];
     removed_items: string[];
+    modified_items?: string[];
+    breaking_changes?: string[];
   } | null;
   network_diff?: {
     record_count_before: number;
@@ -1165,6 +1171,8 @@ export interface AssetDiff {
     security_delta: number;
     added_items: string[];
     removed_items: string[];
+    modified_items?: string[];
+    breaking_changes?: string[];
   } | null;
 }
 
@@ -1221,6 +1229,7 @@ export interface AssetPolicy {
   forbid_unpinned_images?: boolean;
   forbid_devops_secrets?: boolean;
   require_hardened_devops?: boolean;
+  forbid_cyclic_devops_deps?: boolean;
 }
 
 export interface PolicyViolation {

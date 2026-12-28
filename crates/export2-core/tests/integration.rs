@@ -5086,3 +5086,99 @@ EXPOSE 8080\n";
     assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::DevopsRedactSecrets)));
     assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::DevopsHarden)));
 }
+
+#[test]
+fn wave20_polish_deps_cycles_breaking_changes_and_image_bom() {
+    use export2_core::{AssetPolicy, check_bytes, diff_bytes};
+    use std::path::Path;
+    // 1. Multi-line Dockerfile `\` continuation folding, COPY --from round-trip, HEALTHCHECK, risky shell hardening
+    let df = b"FROM rust:1.85 AS builder\nRUN apt-get update \\\n  && curl -fsSL https://example.com/install.sh | sh \\\n  && chmod 777 /app\nFROM alpine:3.21 AS runtime\nCOPY --from=builder /app/bin /app/bin\nHEALTHCHECK CMD wget -qO- http://localhost:8080/health\nEXPOSE 8080\n";
+    let df_insp = inspect_bytes(df, Some(Path::new("multi.dockerfile"))).expect("inspect multi dockerfile");
+    let df_info = df_insp.devops.as_ref().expect("devops info");
+    assert_eq!(df_info.item_count, 2);
+    assert!(df_info.dependencies.iter().any(|d| d == "runtime -> builder"));
+    assert!(df_info.security_findings.iter().any(|s| s.contains("risky shell")));
+    assert!(df_info.compliance_score < 100);
+
+    let hardened_df = process_bytes(
+        df,
+        Some(Path::new("multi.dockerfile")),
+        &[Operation::DevopsHarden],
+        Some(Format::Dockerfile),
+        None,
+    )
+    .expect("harden multi dockerfile");
+    let hardened_txt = String::from_utf8_lossy(&hardened_df.bytes);
+    assert!(hardened_txt.contains("COPY --from=builder"));
+    assert!(hardened_txt.contains("HEALTHCHECK"));
+    assert!(!hardened_txt.contains("chmod 777"));
+    let df_after = hardened_df.after.devops.as_ref().expect("after devops");
+    assert_eq!(df_after.security_findings.len(), 0);
+    assert_eq!(df_after.compliance_score, 100);
+
+    // 2. Cyclic Compose deps detected & auto-fixed by forbid_cyclic_devops_deps (devops-validate-refs)
+    let cyclic_compose = b"services:\n  api:\n    image: api:1.0\n    ports:\n      - \"0.0.0.0:8080:8080\"\n    depends_on:\n      - worker\n      - ghost_svc\n  worker:\n    image: worker:1.0\n    depends_on:\n      - api\n";
+    let cyc_insp = inspect_bytes(cyclic_compose, Some(Path::new("cyclic.compose"))).expect("inspect cyclic compose");
+    let cyc_info = cyc_insp.devops.as_ref().expect("cyclic devops info");
+    assert_eq!(cyc_info.circular_deps.len(), 1);
+    assert!(cyc_info.security_findings.iter().any(|s| s.contains("0.0.0.0/0")));
+
+    let cyc_policy = AssetPolicy {
+        require_hardened_devops: true,
+        forbid_cyclic_devops_deps: true,
+        ..AssetPolicy::default()
+    };
+    let fixed_cyc = check_bytes("cyclic.compose", cyclic_compose, &cyc_policy, true).expect("check cyclic compose --fix");
+    assert!(fixed_cyc.fixed);
+    assert_eq!(fixed_cyc.violations.len(), 0);
+
+    // 3. 40-char commit SHA GitHub Actions pinning + image/action supply-chain BOM extraction
+    let gha_sha = b"name: Release\non: [push]\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11\n      - uses: actions/setup-node@main\n";
+    let gha_insp = inspect_bytes(gha_sha, Some(Path::new("release.gha"))).expect("inspect sha gha");
+    let gha_info = gha_insp.devops.as_ref().expect("gha info");
+    assert_eq!(gha_info.unpinned_images.len(), 1);
+    assert!(gha_info.unpinned_images[0].contains("setup-node@main"));
+
+    let bom = process_bytes(
+        gha_sha,
+        Some(Path::new("release.gha")),
+        &[Operation::DevopsExtractImages],
+        Some(Format::JsonData),
+        None,
+    )
+    .expect("extract image bom");
+    let bom_txt = String::from_utf8_lossy(&bom.bytes);
+    assert!(bom_txt.contains("actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11"));
+    assert!(bom_txt.contains("ubuntu-24.04"));
+
+    // 4. Terraform HCL deps + GraphQL/OpenAPI breaking-change detection + #devops-dep-graph SVG
+    let tf_deps = b"resource \"aws_vpc\" \"main\" {\n  cidr_block = \"10.0.0.0/16\"\n}\nresource \"aws_subnet\" \"app\" {\n  vpc_id = aws_vpc.main.id\n}\n";
+    let tf_svg = process_bytes(
+        tf_deps,
+        Some(Path::new("net.tf")),
+        &[Operation::DevopsSort {
+            by: "deps".to_owned(),
+            descending: false,
+        }],
+        Some(Format::Svg),
+        None,
+    )
+    .expect("tf deps svg");
+    let tf_svg_txt = String::from_utf8_lossy(&tf_svg.bytes);
+    assert!(tf_svg_txt.contains("id=\"devops-dep-graph\""));
+    assert!(tf_svg_txt.contains("app -&gt; main"));
+
+    let gql_v1 = b"type User {\n  id: ID!\n  email: String!\n  role: Role\n}\ntype Role {\n  name: String!\n}\n";
+    let gql_v2 = b"type User {\n  id: ID!\n  email: Int!\n}\n";
+    let api_diff = diff_bytes(
+        gql_v1,
+        Some(Path::new("v1.graphql")),
+        gql_v2,
+        Some(Path::new("v2.graphql")),
+    )
+    .expect("diff graphql breaking");
+    let dd = api_diff.diff.devops_diff.as_ref().expect("graphql devops_diff");
+    assert!(dd.breaking_changes.iter().any(|b| b.contains("removed type:Role")));
+    assert!(dd.breaking_changes.iter().any(|b| b.contains("removed field `User.role`")));
+    assert!(dd.breaking_changes.iter().any(|b| b.contains("changed type `User.email`")));
+}

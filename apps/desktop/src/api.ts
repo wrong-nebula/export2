@@ -2173,6 +2173,12 @@ export function buildCliCommand(
           parts.push(`--sort ${shellQuote(op.by)}`);
           if (op.descending) parts.push("--desc");
           break;
+        case "devops-extract-images":
+          parts.push("--extract-images");
+          break;
+        case "devops-validate-refs":
+          parts.push("--validate-refs");
+          break;
       }
       continue;
     }

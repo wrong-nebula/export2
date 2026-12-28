@@ -990,6 +990,12 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("harden docker") || lower.contains("harden k8s") || lower.contains("harden devops") || lower.contains("non-root") {
         ops.push(Operation::DevopsHarden);
     }
+    if lower.contains("extract images") || lower.contains("image bom") || lower.contains("container bom") {
+        ops.push(Operation::DevopsExtractImages);
+    }
+    if lower.contains("validate refs") || lower.contains("break cycle") || lower.contains("topo sort") || lower.contains("topological") {
+        ops.push(Operation::DevopsValidateRefs);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),

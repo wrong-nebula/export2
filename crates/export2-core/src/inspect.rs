@@ -980,6 +980,12 @@ pub struct DevopsInfo {
     /// Service, stage, or job dependency edges (`a -> b`, up to 16).
     #[serde(default)]
     pub dependencies: Vec<String>,
+    /// Circular dependency chains detected across stages, services, resources, jobs, or schemas (up to 8).
+    #[serde(default)]
+    pub circular_deps: Vec<String>,
+    /// Overall hardening and supply-chain compliance score (`0..=100`, `100` = fully hardened with zero findings).
+    #[serde(default)]
+    pub compliance_score: u8,
     /// Up to 24 leading item summaries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_items: Vec<DevopsItemPreview>,

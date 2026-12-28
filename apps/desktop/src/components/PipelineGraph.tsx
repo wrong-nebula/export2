@@ -400,6 +400,10 @@ function summarizeOp(op: Operation): string {
       return "dedupe DevOps resources";
     case "devops-sort":
       return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "devops-extract-images":
+      return "extract image/action BOM";
+    case "devops-validate-refs":
+      return "validate refs & topo-sort";
     case "optimize":
       return "compact output";
   }

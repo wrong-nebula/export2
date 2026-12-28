@@ -209,6 +209,9 @@ enum Command {
         /// Flag unhardened `DevOps` configs (root user, `privileged: true`, `0.0.0.0/0`, missing limits; auto-fixable via `--fix`).
         #[arg(long)]
         require_hardened_devops: bool,
+        /// Flag circular dependency chains across stages, Compose services, Terraform blocks, CI jobs, or schemas (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_cyclic_devops_deps: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -671,12 +674,18 @@ struct DevopsArgs {
     /// Deduplicate items by `(kind, name)`.
     #[arg(long)]
     dedupe: bool,
-    /// Sort items by `name`, `kind`, or `risk`.
+    /// Sort items by `name`, `kind`, `risk`, or `deps` (topological order).
     #[arg(long)]
     sort: Option<String>,
     /// Sort descending (used with `--sort`).
     #[arg(long)]
     desc: bool,
+    /// Extract a deduplicated supply-chain BOM of container images, CI runners, and `GitHub` Actions refs.
+    #[arg(long)]
+    extract_images: bool,
+    /// Prune dangling `depends_on`/`needs`/`COPY --from` refs, break cycles, and topologically sort items.
+    #[arg(long)]
+    validate_refs: bool,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -1878,6 +1887,7 @@ fn main() -> Result<()> {
             forbid_unpinned_images,
             forbid_devops_secrets,
             require_hardened_devops,
+            forbid_cyclic_devops_deps,
             fix,
             json,
         } => cmd_check(
@@ -1932,6 +1942,7 @@ fn main() -> Result<()> {
                 forbid_unpinned_images,
                 forbid_devops_secrets,
                 require_hardened_devops,
+                forbid_cyclic_devops_deps,
             },
             fix,
             json,
@@ -3373,6 +3384,12 @@ fn cmd_devops(args: &DevopsArgs) -> Result<()> {
             by: by.clone(),
             descending: args.desc,
         });
+    }
+    if args.extract_images {
+        ops.push(Operation::DevopsExtractImages);
+    }
+    if args.validate_refs {
+        ops.push(Operation::DevopsValidateRefs);
     }
     let target = args
         .format
@@ -5007,15 +5024,19 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
     }
     if let Some(dev) = &info.devops {
         println!(
-            "  devops ({}): {} item(s) | unpinned: {} | secrets: {} | security risks: {}",
+            "  devops ({}): {} item(s) | score: {}/100 | unpinned: {} | secrets: {} | security risks: {}",
             dev.devops_kind,
             dev.item_count,
+            dev.compliance_score,
             dev.unpinned_images.len(),
             dev.secret_findings.len(),
             dev.security_findings.len()
         );
         if !dev.dependencies.is_empty() {
             println!("  deps: {}", dev.dependencies.join(" | "));
+        }
+        if !dev.circular_deps.is_empty() {
+            println!("  circular deps: {}", dev.circular_deps.join(" | "));
         }
     }
     Ok(())
