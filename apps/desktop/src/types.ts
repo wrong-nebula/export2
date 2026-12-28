@@ -256,7 +256,16 @@ export type Format =
   | "chatjsonl"
   | "modelcard"
   | "mleval"
-  | "peft";
+  | "peft"
+  | "dicom"
+  | "hl7"
+  | "fhirjson"
+  | "fhirndjson"
+  | "cda"
+  | "edf"
+  | "nifti"
+  | "wfdb"
+  | "astm";
 
 export type MediaKind =
   | "raster"
@@ -284,7 +293,8 @@ export type MediaKind =
   | "devops"
   | "finance"
   | "academic"
-  | "ml";
+  | "ml"
+  | "med";
 
 export interface LayerInfo {
   name: string;
@@ -770,6 +780,30 @@ export interface MlInfo {
   preview_items: MlItemPreview[];
 }
 
+export interface MedItemPreview {
+  name: string;
+  kind: string;
+  detail: string;
+  value: number;
+}
+
+export interface MedInfo {
+  med_kind: string;
+  modality?: string | null;
+  patient_count: number;
+  observation_count: number;
+  abnormal_count: number;
+  channel_count: number;
+  sample_rate_hz?: number | null;
+  duration_secs?: number | null;
+  volume_dims: number[];
+  voxel_spacing_mm: number[];
+  window_level?: [number, number] | null;
+  dicom_private_tag_count: number;
+  phi_findings: string[];
+  preview_items: MedItemPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -799,6 +833,7 @@ export interface AssetInspection {
   finance?: FinanceInfo | null;
   academic?: AcademicInfo | null;
   ml?: MlInfo | null;
+  med?: MedInfo | null;
   export_targets: Format[];
 }
 
@@ -1187,6 +1222,23 @@ export type Operation =
   | { op: "ml-sort"; by: string; descending: boolean }
   | { op: "ml-sanitize-nan" }
   | { op: "ml-truncate-tokens"; max_tokens: number }
+  | { op: "med-deidentify-hipaa" }
+  | {
+      op: "med-filter-observations";
+      code?: string | null;
+      abnormal_only: boolean;
+      min_value?: number | null;
+      max_value?: number | null;
+      query?: string | null;
+    }
+  | { op: "med-filter-channels"; channels: string[]; drop: boolean }
+  | { op: "med-trim-signal"; start_secs: number; end_secs?: number | null }
+  | { op: "med-normalize-units" }
+  | { op: "med-window-level"; center: number; width: number }
+  | { op: "med-strip-notes" }
+  | { op: "med-sort"; by: string; descending: boolean }
+  | { op: "med-flag-abnormal" }
+  | { op: "med-resample-signal"; target_hz: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1378,6 +1430,15 @@ export interface AssetDiff {
     added_tensors: string[];
     removed_tensors: string[];
   } | null;
+  med_diff?: {
+    patients_delta: number;
+    observations_delta: number;
+    abnormal_delta: number;
+    channels_delta: number;
+    phi_delta: number;
+    added_codes: string[];
+    removed_codes: string[];
+  } | null;
 }
 
 export interface DiffResponse {
@@ -1446,6 +1507,9 @@ export interface AssetPolicy {
   forbid_ml_nan?: boolean;
   forbid_ml_pickle?: boolean;
   max_ml_vram_mb?: number | null;
+  forbid_hipaa_phi?: boolean;
+  forbid_med_abnormal?: boolean;
+  forbid_dicom_private_tags?: boolean;
 }
 
 export interface PolicyViolation {

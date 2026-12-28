@@ -462,6 +462,26 @@ function summarizeOp(op: Operation): string {
       return "sanitize NaN/Inf weights";
     case "ml-truncate-tokens":
       return `cap <= ${op.max_tokens} tokens`;
+    case "med-deidentify-hipaa":
+      return "HIPAA Safe Harbor de-ID";
+    case "med-filter-observations":
+      return op.abnormal_only ? "abnormal labs only" : op.code || op.query || "filter observations";
+    case "med-filter-channels":
+      return `${op.drop ? "drop" : "keep"} ${op.channels.join(",") || "channels"}`;
+    case "med-trim-signal":
+      return `trim ${op.start_secs}s..${op.end_secs ?? "end"}s`;
+    case "med-normalize-units":
+      return "normalize SI/UCUM units";
+    case "med-window-level":
+      return `WL ${op.center} / WW ${op.width}`;
+    case "med-strip-notes":
+      return "strip notes & private tags";
+    case "med-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "med-flag-abnormal":
+      return "flag out-of-range labs";
+    case "med-resample-signal":
+      return `resample ${op.target_hz} Hz`;
     case "optimize":
       return "compact output";
   }

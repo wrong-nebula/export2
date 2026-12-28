@@ -66,6 +66,8 @@ pub enum MediaKind {
     Academic,
     /// AI, machine-learning model weights, tensors, tokenizers, SFT/DPO datasets, model cards, evals, and adapters (`GGUF`, `Safetensors`, `ONNX`, `NumPy`, `HF Tokenizer`, `Chat JSONL`, `Model Card`, `ML Eval`, `PEFT/LoRA`).
     Ml,
+    /// Healthcare, clinical records, biosignal waveforms, and medical imaging (`DICOM`, `HL7 v2`, `FHIR R4 JSON`, `FHIR R4 NDJSON`, `C-CDA`, `EDF/EDF+`, `NIfTI-1`, `WFDB`, `ASTM E1394`).
+    Med,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -606,10 +608,30 @@ pub enum Format {
     /// Hugging Face PEFT / `LoRA` adapter configuration JSON (`.peft`, `.lora`, `adapter_config.json`).
     #[serde(rename = "peft")]
     PeftConfig,
+    /// Digital Imaging and Communications in Medicine Part-10 binary file (`.dcm`, `.dicom`).
+    Dicom,
+    /// HL7 v2.x pipe-delimited clinical message (`.hl7`).
+    Hl7,
+    /// HL7 FHIR R4 JSON resource or bundle (`.fhirjson`, `.fhir.json`).
+    #[serde(rename = "fhirjson")]
+    FhirJson,
+    /// HL7 FHIR R4 bulk line-delimited NDJSON resources (`.fhirndjson`, `.fhir.ndjson`).
+    #[serde(rename = "fhirndjson")]
+    FhirNdjson,
+    /// HL7 C-CDA Clinical Document Architecture XML (`.cda`, `.ccda`).
+    Cda,
+    /// European Data Format / EDF+ physiological waveform recording (`.edf`).
+    Edf,
+    /// NIfTI-1 binary 3D/4D neuroimaging volume (`.nii`).
+    Nifti,
+    /// `PhysioNet` / MIT-BIH WFDB ECG & biosignal record header (`.hea`).
+    Wfdb,
+    /// ASTM E1394 / CLSI LIS2-A2 clinical laboratory analyzer message (`.astm`, `.lis`).
+    Astm,
 }
 
 impl Format {
-    /// Returns a slice of all 253 core media formats supported by `export2-core`.
+    /// Returns a slice of all 262 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -655,6 +677,8 @@ impl Format {
             Self::OrgMode, Self::Turtle, Self::JsonLd, Self::Graphml,
             Self::Gguf, Self::Safetensors, Self::Onnx, Self::Npy, Self::HfTokenizer,
             Self::ChatJsonl, Self::ModelCard, Self::MlEval, Self::PeftConfig,
+            Self::Dicom, Self::Hl7, Self::FhirJson, Self::FhirNdjson, Self::Cda,
+            Self::Edf, Self::Nifti, Self::Wfdb, Self::Astm,
         ]
     }
 }
@@ -1371,6 +1395,24 @@ const ML_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const MED_EXPORT_TARGETS: &[Format] = &[
+    Format::Dicom,
+    Format::Hl7,
+    Format::FhirJson,
+    Format::FhirNdjson,
+    Format::Cda,
+    Format::Edf,
+    Format::Nifti,
+    Format::Wfdb,
+    Format::Astm,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1628,6 +1670,15 @@ impl Format {
             Self::ModelCard => "modelcard",
             Self::MlEval => "mleval",
             Self::PeftConfig => "peft",
+            Self::Dicom => "dcm",
+            Self::Hl7 => "hl7",
+            Self::FhirJson => "fhirjson",
+            Self::FhirNdjson => "fhirndjson",
+            Self::Cda => "cda",
+            Self::Edf => "edf",
+            Self::Nifti => "nii",
+            Self::Wfdb => "hea",
+            Self::Astm => "astm",
         }
     }
 
@@ -1879,6 +1930,15 @@ impl Format {
             | Self::ModelCard
             | Self::MlEval
             | Self::PeftConfig => MediaKind::Ml,
+            Self::Dicom
+            | Self::Hl7
+            | Self::FhirJson
+            | Self::FhirNdjson
+            | Self::Cda
+            | Self::Edf
+            | Self::Nifti
+            | Self::Wfdb
+            | Self::Astm => MediaKind::Med,
         }
     }
 
@@ -2008,6 +2068,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Ml)
     }
 
+    /// Returns `true` when this format is a healthcare, clinical, biosignal, or medical imaging format.
+    #[must_use]
+    pub const fn is_med(self) -> bool {
+        matches!(self.kind(), MediaKind::Med)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -2046,7 +2112,8 @@ impl Format {
             | Self::Camt053
             | Self::Pain001
             | Self::Xbrl
-            | Self::Graphml => "application/xml",
+            | Self::Graphml
+            | Self::Cda => "application/xml",
             Self::SwiftUi => "text/x-swift",
             Self::Html => "text/html",
             Self::Psd => "image/vnd.adobe.photoshop",
@@ -2067,7 +2134,8 @@ impl Format {
             | Self::JsonLd
             | Self::HfTokenizer
             | Self::MlEval
-            | Self::PeftConfig => "application/json",
+            | Self::PeftConfig
+            | Self::FhirJson => "application/json",
             Self::Css => "text/css",
             Self::DotLottie | Self::Zip => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -2140,7 +2208,10 @@ impl Format {
             | Self::Endnote
             | Self::Latex
             | Self::OrgMode
-            | Self::Turtle => "text/plain",
+            | Self::Turtle
+            | Self::Hl7
+            | Self::Wfdb
+            | Self::Astm => "text/plain",
             Self::MusicXml => "application/vnd.recordare.musicxml+xml",
             Self::Mxl => "application/vnd.recordare.musicxml",
             Self::Dxf => "image/vnd.dxf",
@@ -2159,7 +2230,10 @@ impl Format {
             | Self::Gguf
             | Self::Safetensors
             | Self::Onnx
-            | Self::Npy => "application/octet-stream",
+            | Self::Npy
+            | Self::Dicom
+            | Self::Edf
+            | Self::Nifti => "application/octet-stream",
             Self::Ttf => "font/ttf",
             Self::Otf => "font/otf",
             Self::Woff => "font/woff",
@@ -2215,7 +2289,7 @@ impl Format {
             Self::Csv | Self::MidCsv => "text/csv",
             Self::Tsv | Self::Zeek => "text/tab-separated-values",
             Self::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            Self::Jsonl | Self::ChatJsonl => "application/x-ndjson",
+            Self::Jsonl | Self::ChatJsonl | Self::FhirNdjson => "application/x-ndjson",
             Self::Yaml
             | Self::Compose
             | Self::K8s
@@ -2541,6 +2615,15 @@ impl Format {
             | Self::ModelCard
             | Self::MlEval
             | Self::PeftConfig => ML_EXPORT_TARGETS,
+            Self::Dicom
+            | Self::Hl7
+            | Self::FhirJson
+            | Self::FhirNdjson
+            | Self::Cda
+            | Self::Edf
+            | Self::Nifti
+            | Self::Wfdb
+            | Self::Astm => MED_EXPORT_TARGETS,
         }
     }
 
@@ -2594,6 +2677,12 @@ impl Format {
                 }
                 if lower_name == "adapter_config.json" || lower_name.ends_with(".peft.json") {
                     return Ok(Self::PeftConfig);
+                }
+                if lower_name.ends_with(".fhir.json") {
+                    return Ok(Self::FhirJson);
+                }
+                if lower_name.ends_with(".fhir.ndjson") {
+                    return Ok(Self::FhirNdjson);
                 }
                 if lower_name.ends_with(".tar.gz")
                     || Path::new(&lower_name)
@@ -2748,6 +2837,15 @@ impl Format {
                     "modelcard" => return Ok(Self::ModelCard),
                     "mleval" => return Ok(Self::MlEval),
                     "peft" | "lora" => return Ok(Self::PeftConfig),
+                    "dcm" | "dicom" => return Ok(Self::Dicom),
+                    "hl7" => return Ok(Self::Hl7),
+                    "fhirjson" | "fhir" => return Ok(Self::FhirJson),
+                    "fhirndjson" => return Ok(Self::FhirNdjson),
+                    "cda" | "ccda" => return Ok(Self::Cda),
+                    "edf" => return Ok(Self::Edf),
+                    "nii" | "nifti" => return Ok(Self::Nifti),
+                    "hea" | "wfdb" => return Ok(Self::Wfdb),
+                    "astm" | "lis" => return Ok(Self::Astm),
                     _ => {}
                 }
             }
@@ -3025,6 +3123,19 @@ impl Format {
         }
         if bytes.len() >= 10 && bytes.starts_with(b"\x93NUMPY") {
             return Some(Self::Npy);
+        }
+        if bytes.len() >= 136 && &bytes[128..132] == b"DICM" {
+            return Some(Self::Dicom);
+        }
+        if bytes.len() >= 348 && (&bytes[344..348] == b"n+1\0" || &bytes[344..348] == b"ni1\0") {
+            let little_sz = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            let big_sz = i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            if little_sz == 348 || big_sz == 348 {
+                return Some(Self::Nifti);
+            }
+        }
+        if bytes.len() >= 512 && &bytes[0..8] == b"0       " && bytes[252..256].iter().any(u8::is_ascii_digit) {
+            return Some(Self::Edf);
         }
         if bytes.len() >= 16 {
             let hdr_len = u64::from_le_bytes([
@@ -3608,6 +3719,21 @@ impl Format {
                 {
                     return Some(Self::PeftConfig);
                 }
+                if val.get("resourceType").and_then(|t| t.as_str()).is_some_and(|rt| {
+                    matches!(
+                        rt,
+                        "Bundle"
+                            | "Patient"
+                            | "Observation"
+                            | "DiagnosticReport"
+                            | "Condition"
+                            | "MedicationRequest"
+                            | "Encounter"
+                            | "DocumentReference"
+                    )
+                }) {
+                    return Some(Self::FhirJson);
+                }
                 if val.get("model").and_then(|m| m.get("vocab")).is_some()
                     && (val.get("added_tokens").is_some() || val.get("version").is_some())
                 {
@@ -3645,6 +3771,9 @@ impl Format {
                     {
                         return Some(Self::GeojsonSeq);
                     }
+                    if v1.get("resourceType").and_then(|t| t.as_str()).is_some() {
+                        return Some(Self::FhirNdjson);
+                    }
                     if v1.get("messages").and_then(|m| m.as_array()).is_some()
                         || v1.get("conversations").and_then(|m| m.as_array()).is_some()
                         || (v1.get("instruction").is_some() && v1.get("output").is_some())
@@ -3660,6 +3789,17 @@ impl Format {
                     }
                 }
             }
+        }
+        if (trimmed.starts_with("<?xml") || trimmed.starts_with("<ClinicalDocument"))
+            && trimmed.contains("<ClinicalDocument")
+        {
+            return Some(Self::Cda);
+        }
+        if trimmed.starts_with("MSH|") {
+            return Some(Self::Hl7);
+        }
+        if trimmed.starts_with("H|\\^&") {
+            return Some(Self::Astm);
         }
         if (trimmed.starts_with("<?xml") || trimmed.starts_with("<kml"))
             && trimmed.contains("<kml")
@@ -4376,6 +4516,15 @@ impl fmt::Display for Format {
             Self::ModelCard => "modelcard",
             Self::MlEval => "mleval",
             Self::PeftConfig => "peft",
+            Self::Dicom => "dcm",
+            Self::Hl7 => "hl7",
+            Self::FhirJson => "fhirjson",
+            Self::FhirNdjson => "fhirndjson",
+            Self::Cda => "cda",
+            Self::Edf => "edf",
+            Self::Nifti => "nii",
+            Self::Wfdb => "hea",
+            Self::Astm => "astm",
         })
     }
 }
@@ -4646,6 +4795,15 @@ impl FromStr for Format {
             "modelcard" | "modelcard.md" => Ok(Self::ModelCard),
             "mleval" | "eval.json" => Ok(Self::MlEval),
             "peft" | "lora" | "adapter_config.json" => Ok(Self::PeftConfig),
+            "dcm" | "dicom" => Ok(Self::Dicom),
+            "hl7" | "hl7v2" => Ok(Self::Hl7),
+            "fhirjson" | "fhir" | "fhir.json" => Ok(Self::FhirJson),
+            "fhirndjson" | "fhir.ndjson" => Ok(Self::FhirNdjson),
+            "cda" | "ccda" => Ok(Self::Cda),
+            "edf" | "edf+" => Ok(Self::Edf),
+            "nii" | "nifti" => Ok(Self::Nifti),
+            "hea" | "wfdb" => Ok(Self::Wfdb),
+            "astm" | "lis" => Ok(Self::Astm),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

@@ -16,7 +16,7 @@ use export2_core::{
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
     inspect_file, merge_academic, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
     merge_devops, merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations,
-    merge_logs, merge_ml, merge_music, merge_network,
+    merge_logs, merge_med, merge_ml, merge_music, merge_network,
     merge_security, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
@@ -249,6 +249,15 @@ enum Command {
         /// Maximum allowed estimated inference VRAM in megabytes for AI/ML model weights.
         #[arg(long)]
         max_ml_vram_mb: Option<f64>,
+        /// Flag clinical, biosignal, or medical imaging files exposing unredacted HIPAA Safe Harbor PHI (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_hipaa_phi: bool,
+        /// Flag clinical records containing abnormal or critical lab/vital observations.
+        #[arg(long)]
+        forbid_med_abnormal: bool,
+        /// Flag DICOM imaging files containing odd-group vendor private tags (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_dicom_private_tags: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -728,6 +737,92 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Healthcare, clinical records, biosignals & medical imaging (`dcm`, `hl7`, `fhirjson`, `fhirndjson`, `cda`, `edf`, `nii`, `hea`, `astm`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Med(Box<MedArgs>),
+
+    /// Merge multiple clinical records, HL7/FHIR/ASTM bundles, or imaging metadata files into one deduplicated output.
+    MedMerge {
+        /// Ordered input medical files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.fhirjson`, `.fhirndjson`, `.hl7`, `.cda`, `.astm`, `.json`, `.csv`, `.md`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to healthcare/clinical pipeline switches")]
+struct MedArgs {
+    /// Input DICOM, HL7 v2, FHIR R4 JSON/NDJSON, C-CDA, EDF/EDF+, NIfTI-1, WFDB `.hea`, or ASTM E1394 file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Redact HIPAA Safe Harbor 18 identifiers (patient names, DOB, MRN, SSN, phone, address, accession, physician, DICOM `(0010,xxxx)`).
+    #[arg(long)]
+    deidentify_hipaa: bool,
+    /// Filter observations by code or test display substring (e.g. `2345-7`, `GLU`).
+    #[arg(long)]
+    code: Option<String>,
+    /// Keep only abnormal or critical flagged clinical observations.
+    #[arg(long)]
+    abnormal_only: bool,
+    /// Minimum numeric observation value filter.
+    #[arg(long)]
+    min_value: Option<f64>,
+    /// Maximum numeric observation value filter.
+    #[arg(long)]
+    max_value: Option<f64>,
+    /// Case-insensitive observation substring query.
+    #[arg(long)]
+    query: Option<String>,
+    /// Keep (or drop with `--drop-channels`) EDF/WFDB channels matching comma-separated substrings.
+    #[arg(long, value_delimiter = ',')]
+    channels: Vec<String>,
+    /// Drop channels specified by `--channels` instead of keeping them.
+    #[arg(long)]
+    drop_channels: bool,
+    /// Trim EDF/WFDB biosignal waveform starting at this second offset.
+    #[arg(long)]
+    start_secs: Option<f64>,
+    /// Optional EDF/WFDB biosignal waveform end second offset.
+    #[arg(long)]
+    end_secs: Option<f64>,
+    /// Normalize clinical lab & vital units to SI/UCUM (`degF -> Cel`, `lb -> kg`, `mg/dL -> mmol/L`).
+    #[arg(long)]
+    normalize_units: bool,
+    /// Set DICOM / `NIfTI` grayscale window center (`WL`).
+    #[arg(long)]
+    window_center: Option<f64>,
+    /// Set DICOM / `NIfTI` grayscale window width (`WW`).
+    #[arg(long)]
+    window_width: Option<f64>,
+    /// Strip free-text clinical notes (`NTE`, `C|`, WFDB `#`, `NIfTI` `descrip`) and odd-group DICOM private tags.
+    #[arg(long)]
+    strip_notes: bool,
+    /// Sort observations, patients, or channels by `code`, `value`, `time`, or `name`.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending (used with `--sort`).
+    #[arg(long)]
+    desc: bool,
+    /// Evaluate every numeric observation against its reference range and update abnormal flags.
+    #[arg(long)]
+    flag_abnormal: bool,
+    /// Resample `EDF` / `WFDB` biosignal waveform channels to this target Hz (e.g. `250`).
+    #[arg(long)]
+    resample_hz: Option<f64>,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -2156,6 +2251,9 @@ fn main() -> Result<()> {
             forbid_ml_nan,
             forbid_ml_pickle,
             max_ml_vram_mb,
+            forbid_hipaa_phi,
+            forbid_med_abnormal,
+            forbid_dicom_private_tags,
             fix,
             json,
         } => cmd_check(
@@ -2223,6 +2321,9 @@ fn main() -> Result<()> {
                 forbid_ml_nan,
                 forbid_ml_pickle,
                 max_ml_vram_mb,
+                forbid_hipaa_phi,
+                forbid_med_abnormal,
+                forbid_dicom_private_tags,
             },
             fix,
             json,
@@ -2490,6 +2591,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_ml_merge(&inputs, &output, format),
+        Command::Med(args) => cmd_med(&args),
+        Command::MedMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_med_merge(&inputs, &output, format),
     }
 }
 
@@ -4070,6 +4177,134 @@ fn cmd_ml(args: &MlArgs) -> Result<()> {
     } else {
         println!(
             "Export² ml: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_med_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("record.fhir.json")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::FhirJson);
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_med(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(output, &merged)?;
+    println!(
+        "Export² med-merge: {} input(s) -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_med(args: &MedArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.deidentify_hipaa {
+        ops.push(Operation::MedDeidentifyHipaa);
+    }
+    if args.code.is_some()
+        || args.abnormal_only
+        || args.min_value.is_some()
+        || args.max_value.is_some()
+        || args.query.is_some()
+    {
+        ops.push(Operation::MedFilterObservations {
+            code: args.code.clone(),
+            abnormal_only: args.abnormal_only,
+            min_value: args.min_value,
+            max_value: args.max_value,
+            query: args.query.clone(),
+        });
+    }
+    if !args.channels.is_empty() {
+        ops.push(Operation::MedFilterChannels {
+            channels: args.channels.clone(),
+            drop: args.drop_channels,
+        });
+    }
+    if args.start_secs.is_some() || args.end_secs.is_some() {
+        ops.push(Operation::MedTrimSignal {
+            start_secs: args.start_secs.unwrap_or(0.0),
+            end_secs: args.end_secs,
+        });
+    }
+    if args.normalize_units {
+        ops.push(Operation::MedNormalizeUnits);
+    }
+    if args.window_center.is_some() || args.window_width.is_some() {
+        ops.push(Operation::MedWindowLevel {
+            center: args.window_center.unwrap_or(128.0),
+            width: args.window_width.unwrap_or(256.0),
+        });
+    }
+    if args.strip_notes {
+        ops.push(Operation::MedStripNotes);
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::MedSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    if args.flag_abnormal {
+        ops.push(Operation::MedFlagAbnormal);
+    }
+    if let Some(target_hz) = args.resample_hz {
+        ops.push(Operation::MedResampleSignal { target_hz });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "med_after": res.after.med,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² med: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),

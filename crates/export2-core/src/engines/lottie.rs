@@ -86,6 +86,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         finance: None,
         academic: None,
         ml: None,
+        med: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -432,6 +433,16 @@ pub(crate) fn process(
             | Operation::MlSort { .. }
             | Operation::MlSanitizeNan
             | Operation::MlTruncateTokens { .. }
+            | Operation::MedDeidentifyHipaa
+            | Operation::MedFilterObservations { .. }
+            | Operation::MedFilterChannels { .. }
+            | Operation::MedTrimSignal { .. }
+            | Operation::MedNormalizeUnits
+            | Operation::MedWindowLevel { .. }
+            | Operation::MedStripNotes
+            | Operation::MedSort { .. }
+            | Operation::MedFlagAbnormal
+            | Operation::MedResampleSignal { .. }
             | Operation::Exec { .. } => {}
         }
     }

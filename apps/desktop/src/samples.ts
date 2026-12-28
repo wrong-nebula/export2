@@ -3052,6 +3052,161 @@ export function getSampleAssets(): SampleAsset[] {
         ),
       ),
     },
+    {
+      id: "sample-dcm",
+      label: "DICOM CT Slice",
+      name: "phantom_ct.dcm",
+      kindLabel: "DICOM Part-10 · CT 16x16 + PHI",
+      bytesBase64: buildSampleDicomBase64(),
+    },
+    {
+      id: "sample-hl7",
+      label: "HL7 v2 Lab ORU",
+      name: "lab_panel.hl7",
+      kindLabel: "HL7 v2.5.1 · ORU^R01 + PHI",
+      bytesBase64: utf8ToBase64(
+        [
+          "MSH|^~\\&|LABSYS|MERCY_HOSP|||202601151030||ORU^R01|MSG1001|P|2.5.1",
+          "PID|1||MRN90210||DOE^JANE||19840512|F|||123 MAIN ST^BOSTON^MA^02115||555-014-9988||||||123-45-6789",
+          "PV1|1|O|||||SMITH^ALICE^MD",
+          "OBR|1||ACC-2026-44|BMP^Basic Metabolic Panel",
+          "OBX|1|NM|2345-7^Glucose||148|mg/dL|70-99|H|||F|||202601151015",
+          "OBX|2|NM|8310-5^Body Temp||99.5|degF|97-99|H|||F|||202601151015",
+          "OBX|3|NM|718-7^Hemoglobin||13.8|g/dl|12-16|N|||F|||202601151015",
+          "NTE|1|L|Follow-up emailed to jane.doe@clinic.org (555-014-9988).",
+        ].join("\r") + "\r",
+      ),
+    },
+    {
+      id: "sample-fhir",
+      label: "FHIR R4 Bundle",
+      name: "patient_labs.fhir.json",
+      kindLabel: "FHIR R4 JSON · Bundle + Labs",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            resourceType: "Bundle",
+            type: "collection",
+            entry: [
+              {
+                resource: {
+                  resourceType: "Patient",
+                  id: "pat-42",
+                  identifier: [{ value: "MRN774411" }],
+                  name: [{ text: "John Carter" }],
+                  gender: "male",
+                  birthDate: "1978-09-21",
+                  telecom: [{ system: "phone", value: "555-019-2233" }],
+                },
+              },
+              {
+                resource: {
+                  resourceType: "Observation",
+                  id: "obs-glu",
+                  status: "final",
+                  code: { coding: [{ code: "2345-7", display: "Glucose" }] },
+                  valueQuantity: { value: 180.18, unit: "mg/dL" },
+                  referenceRange: [{ text: "70-99" }],
+                  interpretation: [{ coding: [{ code: "H", display: "High" }] }],
+                  effectiveDateTime: "2026-01-15T10:15:00Z",
+                },
+              },
+              {
+                resource: {
+                  resourceType: "Observation",
+                  id: "obs-hr",
+                  status: "final",
+                  code: { coding: [{ code: "8867-4", display: "Heart Rate" }] },
+                  valueQuantity: { value: 72, unit: "bpm" },
+                  effectiveDateTime: "2026-01-15T10:15:00Z",
+                },
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-fhirndjson",
+      label: "FHIR Bulk NDJSON",
+      name: "bulk_export.fhir.ndjson",
+      kindLabel: "FHIR R4 NDJSON · Bulk Export",
+      bytesBase64: utf8ToBase64(
+        [
+          JSON.stringify({
+            resourceType: "Patient",
+            id: "pat-88",
+            name: [{ given: ["Elena"], family: "Vance" }],
+            gender: "female",
+            birthDate: "1990-03-11",
+          }),
+          JSON.stringify({
+            resourceType: "Observation",
+            id: "obs-chol",
+            status: "final",
+            code: { coding: [{ code: "2093-3", display: "Cholesterol" }] },
+            valueQuantity: { value: 232.02, unit: "mg/dL" },
+            interpretation: [{ coding: [{ code: "H" }] }],
+          }),
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-cda",
+      label: "C-CDA Summary",
+      name: "discharge.cda",
+      kindLabel: "HL7 C-CDA XML · Clinical Doc",
+      bytesBase64: utf8ToBase64(
+        `<?xml version="1.0" encoding="UTF-8"?>\n<ClinicalDocument xmlns="urn:hl7-org:v3">\n  <title>Discharge Lab Summary</title>\n  <recordTarget><patientRole>\n    <id extension="MRN551234"/>\n    <telecom value="tel:555-012-3456"/>\n    <patient>\n      <name><given>Clara</given><family>Oswald</family></name>\n      <administrativeGenderCode code="F"/>\n      <birthTime value="19861123"/>\n    </patient>\n  </patientRole></recordTarget>\n  <component><structuredBody><component><section>\n    <entry><observation classCode="OBS" moodCode="EVN">\n      <code code="2345-7" displayName="Glucose"/>\n      <value value="126.1" unit="mg/dL"/>\n      <interpretationCode code="H"/>\n    </observation></entry>\n    <text><paragraph>Patient discharged stable; notify clara@hospital.org.</paragraph></text>\n  </section></component></structuredBody></component>\n</ClinicalDocument>\n`,
+      ),
+    },
+    {
+      id: "sample-edf",
+      label: "EDF+ EEG/ECG",
+      name: "sleep_eeg.edf",
+      kindLabel: "EDF+ Binary · 2ch 64 Hz",
+      bytesBase64: buildSampleEdfBase64(),
+    },
+    {
+      id: "sample-nii",
+      label: "NIfTI-1 Brain MR",
+      name: "brain_t1.nii",
+      kindLabel: "NIfTI-1 · 16x16x1 MR Slice",
+      bytesBase64: buildSampleNiftiBase64(),
+    },
+    {
+      id: "sample-wfdb",
+      label: "WFDB ECG Header",
+      name: "mit100.hea",
+      kindLabel: "PhysioNet WFDB · 2-Lead ECG",
+      bytesBase64: utf8ToBase64(
+        [
+          "mit100 2 360 180",
+          "mit100.dat 212 200/mV 11 1024 995 -22131 0 MLII",
+          "mit100.dat 212 200/mV 11 1024 1011 20052 0 V5",
+          "# 69 M 1085 1629 x1 contact nurse@cardio.org",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-astm",
+      label: "ASTM Lab Analyzer",
+      name: "chem_panel.astm",
+      kindLabel: "ASTM E1394 · Chemistry Panel",
+      bytesBase64: utf8ToBase64(
+        [
+          "H|\\^&|||CHEM_ANALYZER||||||||1|20260115100000",
+          "P|1|MRN33109|||MILLER^DAVID||19720704|M||45 OAK AVE||555-017-8899|",
+          "O|1|SPEC-991||^^^CHEM|R",
+          "R|1|^^^GLU|162.2|mg/dL|70-99|H||F||||20260115100100",
+          "R|2|^^^WT|180|lb|120-200|N||F||||20260115100100",
+          "C|1|L|Repeat fasting check for MRN33109|G",
+          "L|1|N",
+        ].join("\r") + "\r",
+      ),
+    },
   ];
   return cachedSamples;
 }
@@ -3731,4 +3886,156 @@ function buildSampleNpyBase64(): string {
     dv.setFloat32(i * 4, (i + 1) * 0.125, true);
   }
   return bytesToBase64(concatBytes([pre, hdrBytes, data]));
+}
+
+function buildSampleDicomBase64(): string {
+  const te = new TextEncoder();
+  const chunks: Uint8Array[] = [new Uint8Array(128), te.encode("DICM")];
+  const pushStr = (g: number, e: number, vr: string, val: string) => {
+    const raw = te.encode(val);
+    const pad = raw.length % 2 === 0 ? 0 : 1;
+    const buf = new Uint8Array(8 + raw.length + pad);
+    const dv = new DataView(buf.buffer);
+    dv.setUint16(0, g, true);
+    dv.setUint16(2, e, true);
+    buf[4] = vr.charCodeAt(0);
+    buf[5] = vr.charCodeAt(1);
+    dv.setUint16(6, raw.length + pad, true);
+    buf.set(raw, 8);
+    if (pad) buf[8 + raw.length] = vr === "UI" ? 0 : 0x20;
+    chunks.push(buf);
+  };
+  const pushU16 = (g: number, e: number, val: number) => {
+    const buf = new Uint8Array(10);
+    const dv = new DataView(buf.buffer);
+    dv.setUint16(0, g, true);
+    dv.setUint16(2, e, true);
+    buf[4] = 0x55; // 'U'
+    buf[5] = 0x53; // 'S'
+    dv.setUint16(6, 2, true);
+    dv.setUint16(8, val, true);
+    chunks.push(buf);
+  };
+  pushStr(0x0002, 0x0010, "UI", "1.2.840.10008.1.2.1");
+  pushStr(0x0008, 0x0050, "SH", "ACC-CT-9001");
+  pushStr(0x0008, 0x0060, "CS", "CT");
+  pushStr(0x0008, 0x0080, "LO", "METRO RADIOLOGY");
+  pushStr(0x0008, 0x0090, "PN", "HOUSE^GREGORY");
+  pushStr(0x0010, 0x0010, "PN", "DOE^JANE");
+  pushStr(0x0010, 0x0020, "LO", "MRN-CT-441");
+  pushStr(0x0010, 0x0030, "DA", "19850412");
+  pushStr(0x0010, 0x0040, "CS", "F");
+  pushStr(0x0011, 0x0010, "LO", "VENDOR_PRIV_TAG");
+  pushU16(0x0028, 0x0010, 16);
+  pushU16(0x0028, 0x0011, 16);
+  pushStr(0x0028, 0x0030, "DS", "0.75\\0.75");
+  pushU16(0x0028, 0x0100, 8);
+  pushStr(0x0028, 0x1050, "DS", "128");
+  pushStr(0x0028, 0x1051, "DS", "256");
+
+  const pixHdr = new Uint8Array(12);
+  const pdv = new DataView(pixHdr.buffer);
+  pdv.setUint16(0, 0x7fe0, true);
+  pdv.setUint16(2, 0x0010, true);
+  pixHdr[4] = 0x4f; // 'O'
+  pixHdr[5] = 0x42; // 'B'
+  pdv.setUint32(8, 256, true);
+  const pix = new Uint8Array(256);
+  for (let r = 0; r < 16; r++) {
+    for (let c = 0; c < 16; c++) {
+      const d = Math.hypot(c - 7.5, r - 7.5);
+      pix[r * 16 + c] = Math.max(10, Math.min(245, Math.round(235 - d * 24)));
+    }
+  }
+  chunks.push(pixHdr, pix);
+  return bytesToBase64(concatBytes(chunks));
+}
+
+function buildSampleEdfBase64(): string {
+  const te = new TextEncoder();
+  const pad = (s: string, w: number) => {
+    const out = new Uint8Array(w).fill(0x20);
+    const b = te.encode(s);
+    out.set(b.subarray(0, Math.min(b.length, w)));
+    return out;
+  };
+  const ns = 2;
+  const spr = 64;
+  const hdrBytes = 256 + ns * 256;
+  const parts: Uint8Array[] = [
+    pad("0", 8),
+    pad("MRN8821 F 12-MAY-1984 DOE_JANE", 80),
+    pad("Startdate 15-JAN-2026 SLEEP_LAB_1", 80),
+    pad("15.01.26", 8),
+    pad("22.00.00", 8),
+    pad(String(hdrBytes), 8),
+    pad("EDF+C", 44),
+    pad("1", 8),
+    pad("1", 8),
+    pad(String(ns), 4),
+    pad("EEG Fp1-F7", 16),
+    pad("ECG Lead II", 16),
+    pad("AgAgCl", 80),
+    pad("AgAgCl", 80),
+    pad("uV", 8),
+    pad("mV", 8),
+    pad("-250", 8),
+    pad("-5", 8),
+    pad("250", 8),
+    pad("5", 8),
+    pad("-32768", 8),
+    pad("-32768", 8),
+    pad("32767", 8),
+    pad("32767", 8),
+    pad("", 80),
+    pad("", 80),
+    pad(String(spr), 8),
+    pad(String(spr), 8),
+    pad("", 32),
+    pad("", 32),
+  ];
+  const samples = new Uint8Array(ns * spr * 2);
+  const dv = new DataView(samples.buffer);
+  let off = 0;
+  for (let i = 0; i < spr; i++) {
+    const v = Math.round(Math.sin((i / spr) * Math.PI * 6) * 14000);
+    dv.setInt16(off, v, true);
+    off += 2;
+  }
+  for (let i = 0; i < spr; i++) {
+    const peak = i % 32 === 10 ? 26000 : i % 32 === 12 ? -8000 : Math.round(Math.sin(i * 0.4) * 2400);
+    dv.setInt16(off, peak, true);
+    off += 2;
+  }
+  parts.push(samples);
+  return bytesToBase64(concatBytes(parts));
+}
+
+function buildSampleNiftiBase64(): string {
+  const te = new TextEncoder();
+  const hdr = new Uint8Array(352);
+  const dv = new DataView(hdr.buffer);
+  dv.setInt32(0, 348, true);
+  dv.setInt16(40, 3, true); // ndim
+  dv.setInt16(42, 16, true); // x
+  dv.setInt16(44, 16, true); // y
+  dv.setInt16(46, 1, true); // z
+  dv.setInt16(70, 16, true); // FLOAT32
+  dv.setInt16(72, 32, true); // bitpix
+  dv.setFloat32(80, 1.0, true);
+  dv.setFloat32(84, 1.0, true);
+  dv.setFloat32(88, 2.5, true);
+  dv.setFloat32(108, 352.0, true); // vox_offset
+  hdr.set(te.encode("T1w Brain MR scan for MRN44102"), 148);
+  hdr.set(te.encode("n+1\0"), 344);
+  const data = new Uint8Array(256 * 4);
+  const ddv = new DataView(data.buffer);
+  for (let r = 0; r < 16; r++) {
+    for (let c = 0; c < 16; c++) {
+      const d = Math.hypot((c - 7.5) * 1.15, r - 7.5);
+      const val = d < 6.5 ? 200 - Math.abs(d - 3.5) * 28 : 12;
+      ddv.setFloat32((r * 16 + c) * 4, Math.max(0, val), true);
+    }
+  }
+  return bytesToBase64(concatBytes([hdr, data]));
 }

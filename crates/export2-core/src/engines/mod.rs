@@ -17,6 +17,7 @@ pub(crate) mod glb;
 pub(crate) mod localization;
 pub(crate) mod logs;
 pub(crate) mod lottie;
+pub(crate) mod med;
 pub(crate) mod mesh_pro;
 pub(crate) mod ml;
 pub(crate) mod music;

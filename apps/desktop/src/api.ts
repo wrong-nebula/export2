@@ -22,6 +22,7 @@ import {
   wasmFinMerge,
   wasmAcadMerge,
   wasmMlMerge,
+  wasmMedMerge,
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
@@ -106,7 +107,7 @@ export interface PickedFolderResult {
 }
 
 const SUPPORTED_EXT_RX =
-  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|xcstrings|strings|arb|po|pot|xliff|xlf|properties|ini|cfg|env|ics|vcf|vcard|geojson|geojsonl|geojsons|kml|kmz|gpx|topojson|wkt|ewkt|polyline|shp|fasta|fa|fna|faa|fastq|fq|gb|gbk|genbank|gff|gff3|gtf|bed|gvcf|pdb|ent|cif|mmcif|sdf|mol|gbr|gerber|gtl|gbl|gts|gbs|gto|gbo|gko|gm1|drl|xln|exc|excellon|kicad_pcb|step|stp|igs|iges|dst|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|hpg|plt|nc|ngc|tap|cnc|usdz|fbx|mjcf|scad|ttf|otf|woff)$/i;
+  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|xcstrings|strings|arb|po|pot|xliff|xlf|properties|ini|cfg|env|ics|vcf|vcard|geojson|geojsonl|geojsons|kml|kmz|gpx|topojson|wkt|ewkt|polyline|shp|fasta|fa|fna|faa|fastq|fq|gb|gbk|genbank|gff|gff3|gtf|bed|gvcf|pdb|ent|cif|mmcif|sdf|mol|gbr|gerber|gtl|gbl|gts|gbs|gto|gbo|gko|gm1|drl|xln|exc|excellon|kicad_pcb|step|stp|igs|iges|dst|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|hpg|plt|nc|ngc|tap|cnc|usdz|fbx|mjcf|scad|ttf|otf|woff|dcm|dicom|hl7|fhir|cda|edf|nii|hea|astm)$/i;
 
 const FORMAT_MIME: Record<Format, string> = {
   png: "image/png",
@@ -367,6 +368,15 @@ const FORMAT_MIME: Record<Format, string> = {
   modelcard: "text/markdown",
   mleval: "application/json",
   peft: "application/json",
+  dicom: "application/octet-stream",
+  hl7: "text/plain",
+  fhirjson: "application/json",
+  fhirndjson: "application/x-ndjson",
+  cda: "application/xml",
+  edf: "application/octet-stream",
+  nifti: "application/octet-stream",
+  wfdb: "text/plain",
+  astm: "text/plain",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1784,6 +1794,36 @@ export async function combineMergeMl(params: {
   };
 }
 
+export async function combineMergeMed(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  patientCount: number;
+  observationCount: number;
+  abnormalCount: number;
+  channelCount: number;
+}> {
+  const res = await wasmMedMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    patientCount: res.patientCount,
+    observationCount: res.observationCount,
+    abnormalCount: res.abnormalCount,
+    channelCount: res.channelCount,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -2027,6 +2067,25 @@ export function buildCliCommand(
     !hasFinOp &&
     !hasAcadOp &&
     ops.some((o) => o.op.startsWith("ml-"));
+  const hasMedOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    !hasLogOp &&
+    !hasSecOp &&
+    !hasNetOp &&
+    !hasDevopsOp &&
+    !hasFinOp &&
+    !hasAcadOp &&
+    !hasMlOp &&
+    ops.some((o) => o.op.startsWith("med-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -2045,6 +2104,7 @@ export function buildCliCommand(
     !hasFinOp &&
     !hasAcadOp &&
     !hasMlOp &&
+    !hasMedOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -2087,9 +2147,11 @@ export function buildCliCommand(
                                   ? "acad"
                                   : hasMlOp
                                     ? "ml"
-                                    : hasPhotoOp
-                                      ? "photo"
-                                      : "convert";
+                                    : hasMedOp
+                                      ? "med"
+                                      : hasPhotoOp
+                                        ? "photo"
+                                        : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -2468,6 +2530,48 @@ export function buildCliCommand(
           break;
         case "ml-truncate-tokens":
           parts.push(`--truncate-tokens ${op.max_tokens}`);
+          break;
+      }
+      continue;
+    }
+    if (hasMedOp) {
+      switch (op.op) {
+        case "med-deidentify-hipaa":
+          parts.push("--deidentify-hipaa");
+          break;
+        case "med-filter-observations":
+          if (op.code) parts.push(`--code ${shellQuote(op.code)}`);
+          if (op.abnormal_only) parts.push("--abnormal-only");
+          if (op.min_value != null) parts.push(`--min-value ${op.min_value}`);
+          if (op.max_value != null) parts.push(`--max-value ${op.max_value}`);
+          if (op.query) parts.push(`--query ${shellQuote(op.query)}`);
+          break;
+        case "med-filter-channels":
+          if (op.channels.length > 0) parts.push(`--channels ${shellQuote(op.channels.join(","))}`);
+          if (op.drop) parts.push("--drop-channels");
+          break;
+        case "med-trim-signal":
+          parts.push(`--start-secs ${op.start_secs}`);
+          if (op.end_secs != null) parts.push(`--end-secs ${op.end_secs}`);
+          break;
+        case "med-normalize-units":
+          parts.push("--normalize-units");
+          break;
+        case "med-window-level":
+          parts.push(`--window-center ${op.center} --window-width ${op.width}`);
+          break;
+        case "med-strip-notes":
+          parts.push("--strip-notes");
+          break;
+        case "med-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
+          break;
+        case "med-flag-abnormal":
+          parts.push("--flag-abnormal");
+          break;
+        case "med-resample-signal":
+          parts.push(`--resample-hz ${op.target_hz}`);
           break;
       }
       continue;
@@ -3445,6 +3549,26 @@ export function buildYamlRecipe(
         lines.push(`        descending: ${op.descending}`);
       } else if (op.op === "ml-truncate-tokens") {
         lines.push(`        max_tokens: ${op.max_tokens}`);
+      } else if (op.op === "med-filter-observations") {
+        if (op.code) lines.push(`        code: ${JSON.stringify(op.code)}`);
+        if (op.abnormal_only) lines.push(`        abnormal_only: true`);
+        if (op.min_value != null) lines.push(`        min_value: ${op.min_value}`);
+        if (op.max_value != null) lines.push(`        max_value: ${op.max_value}`);
+        if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
+      } else if (op.op === "med-filter-channels") {
+        lines.push(`        channels: ${JSON.stringify(op.channels)}`);
+        lines.push(`        drop: ${op.drop}`);
+      } else if (op.op === "med-trim-signal") {
+        lines.push(`        start_secs: ${op.start_secs}`);
+        if (op.end_secs != null) lines.push(`        end_secs: ${op.end_secs}`);
+      } else if (op.op === "med-window-level") {
+        lines.push(`        center: ${op.center}`);
+        lines.push(`        width: ${op.width}`);
+      } else if (op.op === "med-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "med-resample-signal") {
+        lines.push(`        target_hz: ${op.target_hz}`);
       }
     }
   }

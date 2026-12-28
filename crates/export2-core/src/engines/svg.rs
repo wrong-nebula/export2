@@ -98,6 +98,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         finance: None,
         academic: None,
         ml: None,
+        med: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -602,6 +603,16 @@ fn apply_single_svg_op(
         | Operation::MlSort { .. }
         | Operation::MlSanitizeNan
         | Operation::MlTruncateTokens { .. }
+        | Operation::MedDeidentifyHipaa
+        | Operation::MedFilterObservations { .. }
+        | Operation::MedFilterChannels { .. }
+        | Operation::MedTrimSignal { .. }
+        | Operation::MedNormalizeUnits
+        | Operation::MedWindowLevel { .. }
+        | Operation::MedStripNotes
+        | Operation::MedSort { .. }
+        | Operation::MedFlagAbnormal
+        | Operation::MedResampleSignal { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

@@ -60,6 +60,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         finance: None,
         academic: None,
         ml: None,
+        med: None,
         export_targets: Format::Psd.export_targets().to_vec(),
     })
 }

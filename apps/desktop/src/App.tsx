@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Academic & Knowledge" | "AI & ML" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Academic & Knowledge" | "AI & ML" | "Healthcare & Medical" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1753,6 +1753,76 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "ml-truncate-tokens", max_tokens: 2048 }),
   },
   {
+    key: "med-deidentify-hipaa",
+    label: "HIPAA Safe Harbor De-ID",
+    desc: "Redact all 18 HIPAA Safe Harbor identifiers across patients, clinical notes, DICOM (0010,xxxx), EDF, and NIfTI",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-deidentify-hipaa" }),
+  },
+  {
+    key: "med-filter-observations",
+    label: "Filter Clinical Observations",
+    desc: "Filter lab results and vitals by LOINC code, abnormal/critical flag, value range, or query",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-filter-observations", code: null, abnormal_only: true, min_value: null, max_value: null, query: "" }),
+  },
+  {
+    key: "med-filter-channels",
+    label: "Filter Biosignal Channels",
+    desc: "Keep or drop EDF/WFDB physiological channels (EEG/ECG leads) by label",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-filter-channels", channels: ["ECG", "MLII"], drop: false }),
+  },
+  {
+    key: "med-trim-signal",
+    label: "Trim Biosignal Window",
+    desc: "Slice EDF or WFDB waveform recordings to a [start, end] time window in seconds",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-trim-signal", start_secs: 0, end_secs: 2 }),
+  },
+  {
+    key: "med-normalize-units",
+    label: "Normalize Clinical Units (SI/UCUM)",
+    desc: "Convert degF -> Cel, lb -> kg, and glucose/cholesterol mg/dL -> mmol/L",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-normalize-units" }),
+  },
+  {
+    key: "med-window-level",
+    label: "Window / Level Slice (WL/WW)",
+    desc: "Adjust DICOM or NIfTI axial slice grayscale contrast center (WL) and width (WW)",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-window-level", center: 120, width: 220 }),
+  },
+  {
+    key: "med-strip-notes",
+    label: "Strip Notes & Private Tags",
+    desc: "Remove clinical free-text notes (NTE, C|, WFDB #, NIfTI descrip) and odd-group DICOM private tags",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-strip-notes" }),
+  },
+  {
+    key: "med-sort",
+    label: "Sort Clinical Records / Channels",
+    desc: "Deterministically sort observations, patients, or channels by code, value, time, or name",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-sort", by: "code", descending: false }),
+  },
+  {
+    key: "med-flag-abnormal",
+    label: "Flag Out-of-Range Labs",
+    desc: "Evaluate every numeric lab/vital observation against its reference range and update abnormal flags",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-flag-abnormal" }),
+  },
+  {
+    key: "med-resample-signal",
+    label: "Resample Biosignal Rate (Hz)",
+    desc: "Linearly resample EDF or WFDB ECG/EEG waveform channels to a uniform target frequency",
+    group: "Healthcare & Medical",
+    create: () => ({ op: "med-resample-signal", target_hz: 250 }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -2120,6 +2190,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   finance: ["fin-redact-pii", "fin-reconcile", "fin-categorize", "fin-dedupe"],
   academic: ["acad-dedupe", "acad-normalize", "acad-strip-drafts", "acad-redact-authors"],
   ml: ["ml-redact-pii", "ml-dedupe", "ml-convert-chat-schema", "ml-quantize-estimate"],
+  med: ["med-deidentify-hipaa", "med-normalize-units", "med-filter-observations", "med-strip-notes"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -3482,6 +3553,7 @@ export function App() {
       finance: ["svg", "ofx", "beancount", "xlsx", "csv"],
       academic: ["svg", "bib", "csljson", "ttl", "graphml"],
       ml: ["svg", "safetensors", "gguf", "chatjsonl", "modelcard"],
+      med: ["svg", "fhirjson", "hl7", "cda", "dicom"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -10972,6 +11044,98 @@ function OperationEditor({
               value={op.max_tokens}
               onChange={(e) =>
                 onChange({ ...op, max_tokens: Math.max(16, Number(e.target.value) || 2048) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "med-filter-observations" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Code</span>
+            <Input
+              type="text"
+              placeholder="2345-7 / GLU"
+              value={op.code ?? ""}
+              onChange={(e) => onChange({ ...op, code: e.target.value || null })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.abnormal_only}
+              onChange={(e) => onChange({ ...op, abnormal_only: e.target.checked })}
+            />
+            <span>Abnormal Only</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "med-window-level" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Center (WL)</span>
+            <Input
+              type="number"
+              numeric
+              value={op.center}
+              onChange={(e) => onChange({ ...op, center: Number(e.target.value) || 0 })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Width (WW)</span>
+            <Input
+              type="number"
+              min={1}
+              numeric
+              value={op.width}
+              onChange={(e) => onChange({ ...op, width: Math.max(1, Number(e.target.value) || 1) })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "med-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort Clinical By</span>
+            <Select
+              ariaLabel="Sort clinical items by"
+              value={op.by}
+              options={[
+                { value: "code", label: "Code" },
+                { value: "value", label: "Value" },
+                { value: "time", label: "Timestamp" },
+                { value: "name", label: "Name" },
+              ]}
+              onChange={(next) => onChange({ ...op, by: next })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "med-resample-signal" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Target Rate (Hz)</span>
+            <Input
+              type="number"
+              min={1}
+              max={10000}
+              step={10}
+              numeric
+              value={op.target_hz}
+              onChange={(e) =>
+                onChange({ ...op, target_hz: Math.max(1, Number(e.target.value) || 250) })
               }
             />
           </label>
