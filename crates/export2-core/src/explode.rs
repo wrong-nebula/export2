@@ -179,6 +179,15 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Turtle
         | Format::JsonLd
         | Format::Graphml => crate::engines::academic::explode_academic(format, bytes, &stem)?,
+        Format::Gguf
+        | Format::Safetensors
+        | Format::Onnx
+        | Format::Npy
+        | Format::HfTokenizer
+        | Format::ChatJsonl
+        | Format::ModelCard
+        | Format::MlEval
+        | Format::PeftConfig => crate::engines::ml::explode_ml(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

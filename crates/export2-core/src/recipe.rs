@@ -2544,6 +2544,55 @@ pub enum Operation {
     },
     /// Remove unresolved `\cite{key}` and `[cite:@key]` references missing from the bibliography.
     AcadPruneBrokenCites,
+    /// Mask emails, API keys, secrets, SSNs, and IPs in ML datasets, model cards, and tensor metadata.
+    MlRedactPii,
+    /// Deduplicate chat/SFT examples, duplicate tensors, vocab entries, or eval tasks.
+    MlDedupe,
+    /// Convert chat/SFT dataset schema (`"openai"`, `"sharegpt"`, `"alpaca"`, or `"dpo"`).
+    MlConvertChatSchema {
+        /// Target chat schema (`"openai"`, `"sharegpt"`, `"alpaca"`, `"dpo"`).
+        #[serde(default = "default_ml_schema")]
+        schema: String,
+    },
+    /// Filter chat/SFT examples by role, token budget, or substring query (or tensors by name query).
+    MlFilterExamples {
+        /// Optional required message role (`"system"`, `"user"`, `"assistant"`).
+        #[serde(default)]
+        role: Option<String>,
+        /// Optional minimum approximate token count.
+        #[serde(default)]
+        min_tokens: Option<usize>,
+        /// Optional maximum approximate token count.
+        #[serde(default)]
+        max_tokens: Option<usize>,
+        /// Optional case-insensitive substring filter.
+        #[serde(default)]
+        query: Option<String>,
+    },
+    /// Strip custom metadata KV pairs from GGUF, Safetensors `__metadata__`, ONNX, or model cards.
+    MlStripMetadata,
+    /// Insert or update a metadata key-value entry on an AI/ML artifact.
+    MlEditMetadata {
+        /// Metadata key name.
+        key: String,
+        /// Metadata value string.
+        value: String,
+    },
+    /// Project tensor quantization (`4`, `8`, or `16` bits) and update VRAM estimates and dtypes.
+    MlQuantizeEstimate {
+        /// Target bit width (`4`, `8`, or `16`, defaults to `4`).
+        #[serde(default = "default_ml_quant_bits")]
+        bits: u8,
+    },
+    /// Sort tensors, examples, eval tasks, or vocabulary entries by `"name"`, `"params"`, `"tokens"`, or `"score"`.
+    MlSort {
+        /// Sort key (`"name"`, `"params"`, `"tokens"`, or `"score"`).
+        #[serde(default = "default_ml_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2586,6 +2635,18 @@ fn default_acad_sort_by() -> String {
 
 fn default_acad_style() -> String {
     "apa".to_owned()
+}
+
+fn default_ml_schema() -> String {
+    "openai".to_owned()
+}
+
+const fn default_ml_quant_bits() -> u8 {
+    4
+}
+
+fn default_ml_sort_by() -> String {
+    "name".to_owned()
 }
 
 const fn default_fin_tax_pct() -> f64 {
@@ -3138,6 +3199,14 @@ impl Operation {
             Self::AcadCompactGraph => "acad-compact-graph",
             Self::AcadFormatStyle { .. } => "acad-format-style",
             Self::AcadPruneBrokenCites => "acad-prune-broken-cites",
+            Self::MlRedactPii => "ml-redact-pii",
+            Self::MlDedupe => "ml-dedupe",
+            Self::MlConvertChatSchema { .. } => "ml-convert-chat-schema",
+            Self::MlFilterExamples { .. } => "ml-filter-examples",
+            Self::MlStripMetadata => "ml-strip-metadata",
+            Self::MlEditMetadata { .. } => "ml-edit-metadata",
+            Self::MlQuantizeEstimate { .. } => "ml-quantize-estimate",
+            Self::MlSort { .. } => "ml-sort",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

@@ -21,6 +21,7 @@ import {
   wasmDevopsMerge,
   wasmFinMerge,
   wasmAcadMerge,
+  wasmMlMerge,
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
@@ -357,6 +358,15 @@ const FORMAT_MIME: Record<Format, string> = {
   ttl: "text/turtle",
   jsonld: "application/ld+json",
   graphml: "application/xml",
+  gguf: "application/octet-stream",
+  safetensors: "application/octet-stream",
+  onnx: "application/octet-stream",
+  npy: "application/octet-stream",
+  hftok: "application/json",
+  chatjsonl: "application/x-ndjson",
+  modelcard: "text/markdown",
+  mleval: "application/json",
+  peft: "application/json",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1744,6 +1754,36 @@ export async function combineMergeAcademic(params: {
   };
 }
 
+export async function combineMergeMl(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  tensorCount: number;
+  totalParams: number;
+  exampleCount: number;
+  vocabSize: number;
+}> {
+  const res = await wasmMlMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    tensorCount: res.tensorCount,
+    totalParams: res.totalParams,
+    exampleCount: res.exampleCount,
+    vocabSize: res.vocabSize,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1969,6 +2009,24 @@ export function buildCliCommand(
     !hasDevopsOp &&
     !hasFinOp &&
     ops.some((o) => o.op.startsWith("acad-"));
+  const hasMlOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    !hasLogOp &&
+    !hasSecOp &&
+    !hasNetOp &&
+    !hasDevopsOp &&
+    !hasFinOp &&
+    !hasAcadOp &&
+    ops.some((o) => o.op.startsWith("ml-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1986,6 +2044,7 @@ export function buildCliCommand(
     !hasDevopsOp &&
     !hasFinOp &&
     !hasAcadOp &&
+    !hasMlOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -2026,9 +2085,11 @@ export function buildCliCommand(
                                 ? "fin"
                                 : hasAcadOp
                                   ? "acad"
-                                  : hasPhotoOp
-                                    ? "photo"
-                                    : "convert";
+                                  : hasMlOp
+                                    ? "ml"
+                                    : hasPhotoOp
+                                      ? "photo"
+                                      : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -2368,6 +2429,39 @@ export function buildCliCommand(
           break;
         case "acad-prune-broken-cites":
           parts.push("--prune-broken-cites");
+          break;
+      }
+      continue;
+    }
+    if (hasMlOp) {
+      switch (op.op) {
+        case "ml-redact-pii":
+          parts.push("--redact-pii");
+          break;
+        case "ml-dedupe":
+          parts.push("--dedupe");
+          break;
+        case "ml-convert-chat-schema":
+          parts.push(`--chat-schema ${shellQuote(op.schema)}`);
+          break;
+        case "ml-filter-examples":
+          if (op.role) parts.push(`--role ${shellQuote(op.role)}`);
+          if (op.min_tokens != null) parts.push(`--min-tokens ${op.min_tokens}`);
+          if (op.max_tokens != null) parts.push(`--max-tokens ${op.max_tokens}`);
+          if (op.query) parts.push(`--query ${shellQuote(op.query)}`);
+          break;
+        case "ml-strip-metadata":
+          parts.push("--strip-metadata");
+          break;
+        case "ml-edit-metadata":
+          parts.push(`--set-meta ${shellQuote(`${op.key}=${op.value}`)}`);
+          break;
+        case "ml-quantize-estimate":
+          parts.push(`--quantize-bits ${op.bits}`);
+          break;
+        case "ml-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
           break;
       }
       continue;
@@ -3328,6 +3422,21 @@ export function buildYamlRecipe(
         lines.push(`        descending: ${op.descending}`);
       } else if (op.op === "acad-format-style") {
         lines.push(`        style: ${JSON.stringify(op.style)}`);
+      } else if (op.op === "ml-convert-chat-schema") {
+        lines.push(`        schema: ${JSON.stringify(op.schema)}`);
+      } else if (op.op === "ml-filter-examples") {
+        if (op.role) lines.push(`        role: ${JSON.stringify(op.role)}`);
+        if (op.min_tokens != null) lines.push(`        min_tokens: ${op.min_tokens}`);
+        if (op.max_tokens != null) lines.push(`        max_tokens: ${op.max_tokens}`);
+        if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
+      } else if (op.op === "ml-edit-metadata") {
+        lines.push(`        key: ${JSON.stringify(op.key)}`);
+        lines.push(`        value: ${JSON.stringify(op.value)}`);
+      } else if (op.op === "ml-quantize-estimate") {
+        lines.push(`        bits: ${op.bits}`);
+      } else if (op.op === "ml-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
       }
     }
   }

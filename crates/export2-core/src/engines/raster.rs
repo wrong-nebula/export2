@@ -573,6 +573,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         devops: None,
         finance: None,
         academic: None,
+        ml: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1321,6 +1322,14 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::AcadCompactGraph
             | Operation::AcadFormatStyle { .. }
             | Operation::AcadPruneBrokenCites
+            | Operation::MlRedactPii
+            | Operation::MlDedupe
+            | Operation::MlConvertChatSchema { .. }
+            | Operation::MlFilterExamples { .. }
+            | Operation::MlStripMetadata
+            | Operation::MlEditMetadata { .. }
+            | Operation::MlQuantizeEstimate { .. }
+            | Operation::MlSort { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

@@ -85,6 +85,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         devops: None,
         finance: None,
         academic: None,
+        ml: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -421,6 +422,14 @@ pub(crate) fn process(
             | Operation::AcadCompactGraph
             | Operation::AcadFormatStyle { .. }
             | Operation::AcadPruneBrokenCites
+            | Operation::MlRedactPii
+            | Operation::MlDedupe
+            | Operation::MlConvertChatSchema { .. }
+            | Operation::MlFilterExamples { .. }
+            | Operation::MlStripMetadata
+            | Operation::MlEditMetadata { .. }
+            | Operation::MlQuantizeEstimate { .. }
+            | Operation::MlSort { .. }
             | Operation::Exec { .. } => {}
         }
     }

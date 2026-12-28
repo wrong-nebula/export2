@@ -20,7 +20,7 @@ use walkdir::WalkDir;
 
 use crate::engines::{
     academic, archive, audio, bio, cad, codegen, data, devops, document, finance, font,
-    formats_ext, geo, glb, localization, logs, lottie, mesh_pro, music, network, palette, photo,
+    formats_ext, geo, glb, localization, logs, lottie, mesh_pro, ml, music, network, palette, photo,
     psd, raster, security, subtitle, svg, video, web,
 };
 use crate::error::{Error, Result};
@@ -308,6 +308,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Turtle
         | Format::JsonLd
         | Format::Graphml => academic::inspect(format, bytes),
+        Format::Gguf
+        | Format::Safetensors
+        | Format::Onnx
+        | Format::Npy
+        | Format::HfTokenizer
+        | Format::ChatJsonl
+        | Format::ModelCard
+        | Format::MlEval
+        | Format::PeftConfig => ml::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -858,6 +867,15 @@ pub fn process_bytes_with_options(
         | Format::Turtle
         | Format::JsonLd
         | Format::Graphml => academic::process(source_format, bytes, ops, output_format)?,
+        Format::Gguf
+        | Format::Safetensors
+        | Format::Onnx
+        | Format::Npy
+        | Format::HfTokenizer
+        | Format::ChatJsonl
+        | Format::ModelCard
+        | Format::MlEval
+        | Format::PeftConfig => ml::process(source_format, bytes, ops, output_format)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

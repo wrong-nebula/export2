@@ -1048,6 +1048,39 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("prune broken cite") || lower.contains("fix broken citation") || lower.contains("strip broken cite") {
         ops.push(Operation::AcadPruneBrokenCites);
     }
+    if lower.contains("redact ml pii") || lower.contains("scrub dataset") || lower.contains("redact dataset") || lower.contains("scrub sft") {
+        ops.push(Operation::MlRedactPii);
+    }
+    if lower.contains("dedupe dataset") || lower.contains("dedupe sft") || lower.contains("dedupe examples") || lower.contains("dedupe ml") {
+        ops.push(Operation::MlDedupe);
+    }
+    if lower.contains("sharegpt") {
+        ops.push(Operation::MlConvertChatSchema {
+            schema: "sharegpt".to_owned(),
+        });
+    } else if lower.contains("alpaca") {
+        ops.push(Operation::MlConvertChatSchema {
+            schema: "alpaca".to_owned(),
+        });
+    } else if lower.contains("dpo schema") || lower.contains("to dpo") {
+        ops.push(Operation::MlConvertChatSchema {
+            schema: "dpo".to_owned(),
+        });
+    } else if lower.contains("openai schema") || lower.contains("openai chat") {
+        ops.push(Operation::MlConvertChatSchema {
+            schema: "openai".to_owned(),
+        });
+    }
+    if lower.contains("strip ml metadata") || lower.contains("strip tensor metadata") || lower.contains("strip gguf metadata") {
+        ops.push(Operation::MlStripMetadata);
+    }
+    if lower.contains("quantize 4bit") || lower.contains("quantize 4-bit") || lower.contains("q4 estimate") {
+        ops.push(Operation::MlQuantizeEstimate { bits: 4 });
+    } else if lower.contains("quantize 8bit") || lower.contains("quantize 8-bit") || lower.contains("q8 estimate") {
+        ops.push(Operation::MlQuantizeEstimate { bits: 8 });
+    } else if lower.contains("quantize 16bit") || lower.contains("quantize 16-bit") || lower.contains("fp16 estimate") {
+        ops.push(Operation::MlQuantizeEstimate { bits: 16 });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1415,6 +1448,19 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("jsonld", Format::JsonLd),
         ("json-ld", Format::JsonLd),
         ("graphml", Format::Graphml),
+        ("gguf", Format::Gguf),
+        ("safetensors", Format::Safetensors),
+        ("onnx", Format::Onnx),
+        ("npy", Format::Npy),
+        ("numpy", Format::Npy),
+        ("hftok", Format::HfTokenizer),
+        ("tokenizer", Format::HfTokenizer),
+        ("chatjsonl", Format::ChatJsonl),
+        ("sft", Format::ChatJsonl),
+        ("modelcard", Format::ModelCard),
+        ("mleval", Format::MlEval),
+        ("peft", Format::PeftConfig),
+        ("lora", Format::PeftConfig),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

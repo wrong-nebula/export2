@@ -20,8 +20,8 @@ use export2_core::{
     assemble_apng_bytes, assemble_gif_bytes, check_bytes, compile_natural_language_recipe,
     contact_sheet_bytes, create_zip_bundle, diff_bytes, explode_bytes, inspect_bytes,
     merge_academic, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_devops,
-    merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations, merge_logs, merge_music,
-    merge_network, merge_security, merge_web, pack_atlas_bytes, process_bytes,
+    merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations, merge_logs, merge_ml,
+    merge_music, merge_network, merge_security, merge_web, pack_atlas_bytes, process_bytes,
 };
 use serde::{Deserialize, Serialize};
 
@@ -528,7 +528,16 @@ fn preview_png_for_inspect(format: Format, bytes: &[u8], hint: Option<&Path>) ->
         | Format::OrgMode
         | Format::Turtle
         | Format::JsonLd
-        | Format::Graphml => {
+        | Format::Graphml
+        | Format::Gguf
+        | Format::Safetensors
+        | Format::Onnx
+        | Format::Npy
+        | Format::HfTokenizer
+        | Format::ChatJsonl
+        | Format::ModelCard
+        | Format::MlEval
+        | Format::PeftConfig => {
             let fallback = format!("preview.{}", format.extension());
             let effective_hint = hint.unwrap_or_else(|| Path::new(&fallback));
             process_bytes(bytes, Some(effective_hint), &[], Some(Format::Png), None)
@@ -717,7 +726,16 @@ fn preview_png_for_output(format: Format, bytes: &[u8]) -> Option<Vec<u8>> {
         | Format::OrgMode
         | Format::Turtle
         | Format::JsonLd
-        | Format::Graphml => {
+        | Format::Graphml
+        | Format::Gguf
+        | Format::Safetensors
+        | Format::Onnx
+        | Format::Npy
+        | Format::HfTokenizer
+        | Format::ChatJsonl
+        | Format::ModelCard
+        | Format::MlEval
+        | Format::PeftConfig => {
             let fallback = format!("preview.{}", format.extension());
             process_bytes(
                 bytes,
@@ -2274,6 +2292,68 @@ fn acad_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
 pub extern "C" fn export2_acad_merge(ptr: *const u8, len: usize) {
     dispatch_c_abi(ptr, len, |s| {
         let v = acad_merge_inner(s)?;
+        serde_json::to_string(&v).map_err(|e| e.to_string())
+    });
+}
+
+fn ml_merge_inner(request_json: &str) -> Result<serde_json::Value, String> {
+    let req: WasmLocMergeRequest = serde_json::from_str(request_json)
+        .map_err(|e| format!("invalid ML merge JSON: {e}"))?;
+    if req.items.is_empty() {
+        return Err("ml_merge requires at least one AI/ML file".to_owned());
+    }
+    let target = req.target_format.unwrap_or(Format::ChatJsonl);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.items.len());
+    for item in req.items {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(item.bytes_base64.trim())
+            .map_err(|e| format!("invalid base64 for {}: {e}", item.name))?;
+        loaded.push((item.name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged_bytes = merge_ml(&slices, target).map_err(|e| e.to_string())?;
+    let fallback_name = format!("merged.{}", target.extension());
+    let info = inspect_bytes(&merged_bytes, Some(Path::new(&fallback_name)))
+        .map_err(|e| e.to_string())?;
+    let preview_png = if target == Format::Png {
+        Some(base64::engine::general_purpose::STANDARD.encode(&merged_bytes))
+    } else if target == Format::Svg {
+        process_bytes(
+            &merged_bytes,
+            Some(Path::new("merged.svg")),
+            &[],
+            Some(Format::Png),
+            None,
+        )
+        .ok()
+        .map(|p| base64::engine::general_purpose::STANDARD.encode(p.bytes))
+    } else {
+        preview_png_for_output(target, &merged_bytes)
+            .map(|png| base64::engine::general_purpose::STANDARD.encode(png))
+    };
+    let ml = info.ml.as_ref();
+    Ok(serde_json::json!({
+        "format": target,
+        "outputBase64": base64::engine::general_purpose::STANDARD.encode(&merged_bytes),
+        "previewPngBase64": preview_png,
+        "byteSize": merged_bytes.len(),
+        "inputCount": loaded.len(),
+        "tensorCount": ml.map_or(0, |m| m.tensor_count),
+        "totalParams": ml.map_or(0, |m| m.total_params),
+        "exampleCount": ml.map_or(0, |m| m.example_count),
+        "vocabSize": ml.map_or(0, |m| m.vocab_size),
+    }))
+}
+
+/// C-ABI WASM entrypoint for `merge_ml` (N-to-1 AI/ML dataset, weight-header, tokenizer, or eval merge).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn export2_ml_merge(ptr: *const u8, len: usize) {
+    dispatch_c_abi(ptr, len, |s| {
+        let v = ml_merge_inner(s)?;
         serde_json::to_string(&v).map_err(|e| e.to_string())
     });
 }
