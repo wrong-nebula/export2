@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 226);
+    assert_eq!(Format::all().len(), 235);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -5181,4 +5181,112 @@ fn wave20_polish_deps_cycles_breaking_changes_and_image_bom() {
     assert!(dd.breaking_changes.iter().any(|b| b.contains("removed type:Role")));
     assert!(dd.breaking_changes.iter().any(|b| b.contains("removed field `User.role`")));
     assert!(dd.breaking_changes.iter().any(|b| b.contains("changed type `User.email`")));
+}
+
+#[test]
+fn wave21_finance_accounting_and_banking() {
+    use export2_core::{
+        AssetPolicy, check_bytes, compile_natural_language_recipe, diff_bytes, explode_bytes,
+        merge_finance,
+    };
+    use std::path::Path;
+
+    // 1. OFX inspect, PII/duplicate detection, redact + dedupe + reconcile + categorize -> Beancount & SVG
+    let ofx = b"OFXHEADER:100\nDATA:OFXSGML\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD</CURDEF><BANKACCTFROM><BANKID>021000021</BANKID><ACCTID>9876543210</ACCTID></BANKACCTFROM><BANKTRANLIST>\n<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20260105</DTPOSTED><TRNAMT>8500.00</TRNAMT><FITID>F1</FITID><NAME>Stripe Payout</NAME><MEMO>SaaS revenue</MEMO></STMTTRN>\n<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260108</DTPOSTED><TRNAMT>-420.50</TRNAMT><FITID>F2</FITID><NAME>AWS Cloud</NAME><MEMO>Card 4111111111111111</MEMO></STMTTRN>\n<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260108</DTPOSTED><TRNAMT>-420.50</TRNAMT><FITID>F2</FITID><NAME>AWS Cloud</NAME><MEMO>Duplicate</MEMO></STMTTRN>\n</BANKTRANLIST><LEDGERBAL><BALAMT>7659.00</BALAMT></LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>\n";
+    let insp = inspect_bytes(ofx, Some(Path::new("bank.ofx"))).expect("inspect ofx");
+    let fin = insp.finance.as_ref().expect("finance info");
+    assert_eq!(fin.transaction_count, 3);
+    assert_eq!(fin.duplicate_count, 1);
+    assert_ne!(fin.pii_findings.len(), 0);
+
+    let cleaned = process_bytes(
+        ofx,
+        Some(Path::new("bank.ofx")),
+        &[
+            Operation::FinRedactPii,
+            Operation::FinDedupe,
+            Operation::FinReconcile,
+            Operation::FinCategorize,
+        ],
+        Some(Format::Beancount),
+        None,
+    )
+    .expect("ofx -> beancount");
+    let clean_info = cleaned.after.finance.as_ref().expect("beancount info");
+    assert_eq!(clean_info.transaction_count, 2);
+    assert_eq!(clean_info.pii_findings.len(), 0);
+    assert_eq!(clean_info.duplicate_count, 0);
+    assert_eq!(clean_info.unbalanced_count, 0);
+
+    // 2. Cross-convert across MT940 -> camt.053 -> pain.001 -> NACHA -> QIF -> Ledger -> XBRL -> XLSX + SVG
+    let mt940 = b":20:STMT1\n:25:DE89370400440532013000\n:60F:C260101EUR1000,00\n:61:260105C250,00NTRFINV1\n:86:Client GmbH/Invoice\n:61:260109D40,00NTRFAWS1\n:86:AWS Cloud/Compute\n:62F:C260131EUR1210,00\n";
+    let camt = process_bytes(
+        mt940,
+        Some(Path::new("s.mt940")),
+        &[Operation::FinConvertCurrency {
+            target_currency: "USD".to_owned(),
+            rate: 1.1,
+        }],
+        Some(Format::Camt053),
+        None,
+    )
+    .expect("mt940 -> camt053");
+    assert_eq!(camt.after.finance.as_ref().unwrap().currency, "USD");
+    let pain = process_bytes(&camt.bytes, Some(Path::new("s.camt053")), &[], Some(Format::Pain001), None)
+        .expect("camt053 -> pain001");
+    let ach = process_bytes(&pain.bytes, Some(Path::new("s.pain001")), &[], Some(Format::Nacha), None)
+        .expect("pain001 -> ach");
+    let qif = process_bytes(&ach.bytes, Some(Path::new("s.ach")), &[], Some(Format::Qif), None)
+        .expect("ach -> qif");
+    let ledger = process_bytes(&qif.bytes, Some(Path::new("s.qif")), &[], Some(Format::Ledger), None)
+        .expect("qif -> ledger");
+    let xbrl = process_bytes(&ledger.bytes, Some(Path::new("s.ledger")), &[], Some(Format::Xbrl), None)
+        .expect("ledger -> xbrl");
+    assert!(String::from_utf8_lossy(&xbrl.bytes).contains("contextRef=\"FY2026\""));
+
+    let xlsx = process_bytes(&ledger.bytes, Some(Path::new("s.ledger")), &[], Some(Format::Xlsx), None)
+        .expect("ledger -> xlsx");
+    assert_eq!(&xlsx.bytes[0..2], b"PK");
+
+    let svg = process_bytes(&ledger.bytes, Some(Path::new("s.ledger")), &[], Some(Format::Svg), None)
+        .expect("ledger -> svg");
+    let svg_txt = String::from_utf8_lossy(&svg.bytes);
+    assert!(svg_txt.contains("id=\"fin-chart\""));
+    assert!(svg_txt.contains("id=\"fin-audit-bar\""));
+
+    // 3. Unbalanced Beancount + check_bytes auto-fix + merge + explode + diff + NL compiler
+    let unbal = b"option \"operating_currency\" \"USD\"\n\n2026-01-10 * \"AWS\" \"Unbalanced\"\n  Assets:Checking  -100.00 USD\n  Expenses:Cloud  90.00 USD\n";
+    let policy = AssetPolicy {
+        forbid_fin_pii: true,
+        require_balanced_ledger: true,
+        forbid_fin_duplicates: true,
+        ..AssetPolicy::default()
+    };
+    let fixed_unbal = check_bytes("books.beancount", unbal, &policy, true).expect("check unbalanced");
+    assert!(fixed_unbal.fixed);
+    assert_eq!(fixed_unbal.violations.len(), 0);
+
+    let merged = merge_finance(
+        &[("bank.ofx", ofx.as_slice()), ("books.beancount", unbal.as_slice())],
+        Format::Beancount,
+    )
+    .expect("merge finance");
+    assert!(String::from_utf8_lossy(&merged).contains("operating_currency"));
+
+    let exploded = explode_bytes(&cleaned.bytes, Some(Path::new("clean.beancount"))).expect("explode finance");
+    assert!(exploded.receipt.files.len() >= 2);
+
+    let diff = diff_bytes(ofx, Some(Path::new("before.ofx")), &cleaned.bytes, Some(Path::new("after.beancount")))
+        .expect("diff finance");
+    let fd = diff.diff.finance_diff.as_ref().expect("finance_diff");
+    assert!(fd.pii_delta < 0);
+
+    let compiled = compile_natural_language_recipe(
+        "redact iban reconcile categorize dedupe transactions export to beancount",
+    );
+    assert_eq!(compiled.recipe.rules[0].export.format, Some(Format::Beancount));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::FinRedactPii)));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::FinReconcile)));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::FinCategorize)));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::FinDedupe)));
 }

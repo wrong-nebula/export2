@@ -15,6 +15,7 @@ import {
   combineMergeBio,
   combineMergeCad,
   combineMergeDevops,
+  combineMergeFinance,
   combineMergeGeo,
   combineMergeLocales,
   combineMergeLogs,
@@ -39,7 +40,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -215,6 +216,7 @@ export function CombineView({
   const [secMergeFmt, setSecMergeFmt] = useState<"pem" | "jwks" | "sshkey" | "sbom" | "svg">("pem");
   const [netMergeFmt, setNetMergeFmt] = useState<"pcap" | "pcapng" | "zone" | "hosts" | "netflow" | "zeek" | "svg">("pcap");
   const [devopsMergeFmt, setDevopsMergeFmt] = useState<"k8s" | "compose" | "tf" | "openapi" | "graphql" | "proto" | "svg">("k8s");
+  const [finMergeFmt, setFinMergeFmt] = useState<"ofx" | "qif" | "mt940" | "camt053" | "beancount" | "ledger" | "xlsx" | "svg">("ofx");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -373,12 +375,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-devops") {
+      if (effectiveMode === "merge-fin") {
+        const res = await combineMergeFinance({ items: activeItems, targetFormat: finMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.transactionCount} txns · net ${res.netCashflow >= 0 ? "+" : ""}${res.netCashflow.toFixed(2)} · ${res.piiFindings} PII · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-devops") {
         const res = await combineMergeDevops({ items: activeItems, targetFormat: devopsMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -610,6 +623,7 @@ export function CombineView({
     secMergeFmt,
     netMergeFmt,
     devopsMergeFmt,
+    finMergeFmt,
     animFmt,
     fps,
   ]);
@@ -681,6 +695,7 @@ export function CombineView({
             { value: "merge-sec", label: "Merge Security" },
             { value: "merge-net", label: "Merge Network" },
             { value: "merge-devops", label: "Merge DevOps" },
+            { value: "merge-fin", label: "Merge Finance" },
           ]}
         />
       </div>
@@ -1402,6 +1417,34 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 devops-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${devopsMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-fin" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>Output Format</span>
+                      <div className="mini-toggle" role="group" aria-label="Merge Finance format">
+                        {(["ofx", "qif", "mt940", "camt053", "beancount", "ledger", "xlsx", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={finMergeFmt === f ? "active" : ""}
+                            onClick={() => setFinMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Merges bank statements, SEPA/ACH batches, Beancount/Ledger books, or XBRL filings into one reconciled <code>.{finMergeFmt}</code> file.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 fin-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${finMergeFmt}`}
                       </pre>
                     )}
                   </div>

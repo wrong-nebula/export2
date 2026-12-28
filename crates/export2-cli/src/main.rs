@@ -15,7 +15,7 @@ use export2_core::{
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
     inspect_file, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_devops,
-    merge_documents_to_pdf, merge_geo, merge_localizations, merge_logs, merge_music, merge_network,
+    merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations, merge_logs, merge_music, merge_network,
     merge_security, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
@@ -212,6 +212,15 @@ enum Command {
         /// Flag circular dependency chains across stages, Compose services, Terraform blocks, CI jobs, or schemas (auto-fixable via `--fix`).
         #[arg(long)]
         forbid_cyclic_devops_deps: bool,
+        /// Flag unmasked IBANs, bank account/routing numbers, PANs, or SSNs in financial files (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_fin_pii: bool,
+        /// Flag unbalanced double-entry postings or opening/closing statement balance mismatches (auto-fixable via `--fix`).
+        #[arg(long)]
+        require_balanced_ledger: bool,
+        /// Flag duplicate transactions sharing `FITID` or `(date, amount, payee)` (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_fin_duplicates: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -643,6 +652,74 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Finance, accounting, banking & filing pipeline (`ofx`, `qif`, `mt940`, `camt053`, `pain001`, `ach`, `beancount`, `ledger`, `xbrl`, `json`, `csv`, `xlsx`, `md`, `html`, `svg`, `png`).
+    Fin(Box<FinArgs>),
+
+    /// Merge multiple bank statements, payment batches, ledgers, or XBRL filings into one unified output.
+    FinMerge {
+        /// Ordered input finance/accounting files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.ofx`, `.qif`, `.mt940`, `.camt053`, `.beancount`, `.ledger`, `.csv`, `.xlsx`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to finance/accounting pipeline switches")]
+struct FinArgs {
+    /// Input OFX, QIF, MT940, `camt.053`, `pain.001`, NACHA/ACH, Beancount, Ledger, or XBRL file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Mask IBANs, account/routing numbers, PANs, and SSNs with `****`.
+    #[arg(long)]
+    redact_pii: bool,
+    /// Reconcile unbalanced double-entry postings and recompute closing statement balances.
+    #[arg(long)]
+    reconcile: bool,
+    /// Auto-categorize transactions using deterministic merchant/memo rules.
+    #[arg(long)]
+    categorize: bool,
+    /// Convert all amounts to target ISO 4217 currency (`USD`, `EUR`, `GBP`, etc.).
+    #[arg(long)]
+    currency: Option<String>,
+    /// Multiplicative FX exchange rate used with `--currency` (defaults to `1.0`).
+    #[arg(long, default_value_t = 1.0)]
+    rate: f64,
+    /// Filter transactions by payee, memo, category, or account substring.
+    #[arg(long)]
+    query: Option<String>,
+    /// Minimum absolute transaction amount filter.
+    #[arg(long)]
+    min_amount: Option<f64>,
+    /// Maximum absolute transaction amount filter.
+    #[arg(long)]
+    max_amount: Option<f64>,
+    /// Filter by direction (`credit` or `debit`).
+    #[arg(long)]
+    direction: Option<String>,
+    /// Deduplicate repeated transactions sharing `FITID` or `(date, amount, payee)`.
+    #[arg(long)]
+    dedupe: bool,
+    /// Sort transactions by `date`, `amount`, `payee`, or `category`.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending (used with `--sort`).
+    #[arg(long)]
+    desc: bool,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1888,6 +1965,9 @@ fn main() -> Result<()> {
             forbid_devops_secrets,
             require_hardened_devops,
             forbid_cyclic_devops_deps,
+            forbid_fin_pii,
+            require_balanced_ledger,
+            forbid_fin_duplicates,
             fix,
             json,
         } => cmd_check(
@@ -1943,6 +2023,9 @@ fn main() -> Result<()> {
                 forbid_devops_secrets,
                 require_hardened_devops,
                 forbid_cyclic_devops_deps,
+                forbid_fin_pii,
+                require_balanced_ledger,
+                forbid_fin_duplicates,
             },
             fix,
             json,
@@ -2192,6 +2275,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_devops_merge(&inputs, &output, format),
+        Command::Fin(args) => cmd_fin(&args),
+        Command::FinMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_fin_merge(&inputs, &output, format),
     }
 }
 
@@ -3413,6 +3502,117 @@ fn cmd_devops(args: &DevopsArgs) -> Result<()> {
     } else {
         println!(
             "Export² devops: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_fin_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("statement.ofx")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::Ofx);
+    let merged = merge_finance(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² fin-merge: {} files -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_fin(args: &FinArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.redact_pii {
+        ops.push(Operation::FinRedactPii);
+    }
+    if args.reconcile {
+        ops.push(Operation::FinReconcile);
+    }
+    if args.categorize {
+        ops.push(Operation::FinCategorize);
+    }
+    if let Some(ccy) = &args.currency {
+        ops.push(Operation::FinConvertCurrency {
+            target_currency: ccy.clone(),
+            rate: args.rate,
+        });
+    }
+    if args.query.is_some()
+        || args.min_amount.is_some()
+        || args.max_amount.is_some()
+        || args.direction.is_some()
+    {
+        ops.push(Operation::FinFilter {
+            query: args.query.clone(),
+            min_amount: args.min_amount,
+            max_amount: args.max_amount,
+            direction: args.direction.clone(),
+        });
+    }
+    if args.dedupe {
+        ops.push(Operation::FinDedupe);
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::FinSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "finance_after": res.after.finance,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² fin: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),
@@ -5038,6 +5238,20 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
         if !dev.circular_deps.is_empty() {
             println!("  circular deps: {}", dev.circular_deps.join(" | "));
         }
+    }
+    if let Some(fin) = &info.finance {
+        println!(
+            "  finance ({}): {} txn(s) | {} | inflow +{:.2} | outflow -{:.2} | net {:+.2} | pii: {} | unbalanced: {} | dupes: {}",
+            fin.fin_kind,
+            fin.transaction_count,
+            fin.currency,
+            fin.total_inflow,
+            fin.total_outflow,
+            fin.net_cashflow,
+            fin.pii_findings.len(),
+            fin.unbalanced_count,
+            fin.duplicate_count
+        );
     }
     Ok(())
 }

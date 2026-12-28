@@ -404,6 +404,20 @@ function summarizeOp(op: Operation): string {
       return "extract image/action BOM";
     case "devops-validate-refs":
       return "validate refs & topo-sort";
+    case "fin-redact-pii":
+      return "redact IBAN / account / PAN";
+    case "fin-reconcile":
+      return "reconcile ledger & balances";
+    case "fin-categorize":
+      return "auto-categorize transactions";
+    case "fin-convert-currency":
+      return `FX -> ${op.target_currency} (${op.rate}x)`;
+    case "fin-filter":
+      return op.query || op.direction || "filter transactions";
+    case "fin-dedupe":
+      return "dedupe transactions";
+    case "fin-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
     case "optimize":
       return "compact output";
   }

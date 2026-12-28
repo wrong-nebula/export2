@@ -50,7 +50,7 @@ fn mcp_stdio_initialize_list_inspect_and_convert() {
         "method": "tools/list"
     }));
     let list = tools["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(list.len(), 43);
+    assert_eq!(list.len(), 45);
 
     // 2b. video_accel_probe over MCP
     let probe = send(&json!({
@@ -134,6 +134,15 @@ fn mcp_stdio_initialize_list_inspect_and_convert() {
     assert!(format_names.contains(&"proto"));
     assert!(format_names.contains(&"gha"));
     assert!(format_names.contains(&"helm"));
+    assert!(format_names.contains(&"ofx"));
+    assert!(format_names.contains(&"qif"));
+    assert!(format_names.contains(&"mt940"));
+    assert!(format_names.contains(&"camt053"));
+    assert!(format_names.contains(&"pain001"));
+    assert!(format_names.contains(&"ach"));
+    assert!(format_names.contains(&"beancount"));
+    assert!(format_names.contains(&"ledger"));
+    assert!(format_names.contains(&"xbrl"));
 
     // 4. inspect_file + convert_file (SVG -> ICO + recolor)
     let tmp = std::env::temp_dir().join(format!("export2-mcp-test-{}", std::process::id()));

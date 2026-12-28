@@ -8,6 +8,7 @@ export interface FormatMatrixEntry {
   ext: string;
   category:
     | "Cloud, DevOps & Schemas"
+    | "Finance, Accounting & Banking"
     | "Security & PKI"
     | "Networking & Packets"
     | "Logs & Telemetry"
@@ -57,6 +58,16 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
   { format: "proto", ext: ".proto", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Protocol Buffers v2/v3 IDL (message/enum/service/rpc): cross-convert schemas <-> GraphQL/OpenAPI/JSON/SVG", sampleId: "sample-proto" },
   { format: "gha", ext: ".gha", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "GitHub Actions CI/CD workflows: pin @main actions, restrict write-all permissions, scrub secrets & job graph SVG", sampleId: "sample-gha" },
   { format: "helm", ext: ".helm", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Helm Chart & values YAML: pin image tags, add resource limits, redact env secrets <-> K8s/Compose/SVG", sampleId: "sample-helm" },
+  // Finance, Accounting & Banking (9)
+  { format: "ofx", ext: ".ofx", category: "Finance, Accounting & Banking", io: "Read / Write", engine: "export2-wasm", summary: "OFX/QFX bank & card statements: redact account/PAN PII, dedupe FITIDs, reconcile balances <-> QIF/Beancount/XLSX/SVG", sampleId: "sample-ofx" },
+  { format: "qif", ext: ".qif", category: "Finance, Accounting & Banking", io: "Read / Write", engine: "export2-wasm", summary: "Quicken Interchange Format statements: categorize merchants, convert FX currency, dedupe & sort <-> OFX/Ledger/CSV", sampleId: "sample-qif" },
+  { format: "mt940", ext: ".mt940", category: "Finance, Accounting & Banking", io: "Read / Write", engine: "export2-wasm", summary: "SWIFT MT940 international bank statements (:25:/:60F:/:61:/:86:/:62F:): mask IBANs, reconcile <-> camt.053/Beancount", sampleId: "sample-mt940" },
+  { format: "camt053", ext: ".camt053", category: "Finance, Accounting & Banking", io: "Read / Write", engine: "export2-wasm", summary: "ISO 20022 camt.053 Bank-to-Customer XML statements: IBAN masking, cashflow charts & audit <-> MT940/OFX/XLSX/SVG", sampleId: "sample-camt053" },
+  { format: "pain001", ext: ".pain001", category: "Finance, Accounting & Banking", io: "Read / Write", engine: "export2-wasm", summary: "ISO 20022 SEPA pain.001 Credit Transfer Initiation XML: scrub debtor/creditor IBANs, FX convert <-> NACHA/camt.053", sampleId: "sample-pain001" },
+  { format: "ach", ext: ".ach", category: "Finance, Accounting & Banking", io: "Read / Write", engine: "export2-wasm", summary: "NACHA / ACH fixed-width 94-column US payment batches (Types 1/5/6/8/9): mask routing/account PII <-> pain.001/CSV/SVG", sampleId: "sample-nacha" },
+  { format: "beancount", ext: ".beancount", category: "Finance, Accounting & Banking", io: "Read / Write", engine: "export2-wasm", summary: "Beancount plain-text double-entry accounting: detect & reconcile unbalanced postings, categorize <-> Ledger/OFX/XLSX", sampleId: "sample-beancount" },
+  { format: "ledger", ext: ".ledger", category: "Finance, Accounting & Banking", io: "Read / Write", engine: "export2-wasm", summary: "Ledger / hledger plain-text double-entry journals: balance check, FX convert, cashflow breakdown <-> Beancount/QIF/SVG", sampleId: "sample-ledger" },
+  { format: "xbrl", ext: ".xbrl", category: "Finance, Accounting & Banking", io: "Read / Write", engine: "export2-wasm", summary: "XBRL / iXBRL US-GAAP & IFRS financial reporting XML facts: inspect, FX convert, diff & report <-> JSON/XLSX/MD/SVG", sampleId: "sample-xbrl" },
 
   // Crypto, PKI, Certificates & SBOM (9)
   { format: "pem", ext: ".pem", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "PEM X.509 certificates, chains, CSRs & keys: ASN.1 expiry/CN audit, strip private keys, normalize <-> DER/JWKS/SVG", sampleId: "sample-pem" },
@@ -334,6 +345,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 const CATEGORIES = [
   "All",
   "Cloud, DevOps & Schemas",
+  "Finance, Accounting & Banking",
   "Security & PKI",
   "Networking & Packets",
   "Logs & Telemetry",

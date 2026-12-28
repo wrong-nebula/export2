@@ -229,7 +229,16 @@ export type Format =
   | "graphql"
   | "proto"
   | "gha"
-  | "helm";
+  | "helm"
+  | "ofx"
+  | "qif"
+  | "mt940"
+  | "camt053"
+  | "pain001"
+  | "ach"
+  | "beancount"
+  | "ledger"
+  | "xbrl";
 
 export type MediaKind =
   | "raster"
@@ -254,7 +263,8 @@ export type MediaKind =
   | "log"
   | "security"
   | "network"
-  | "devops";
+  | "devops"
+  | "finance";
 
 export interface LayerInfo {
   name: string;
@@ -649,6 +659,31 @@ export interface DevopsInfo {
   preview_items: DevopsItemPreview[];
 }
 
+export interface FinanceTxnPreview {
+  date: string;
+  payee: string;
+  amount: number;
+  currency: string;
+  category: string;
+  balanced: boolean;
+}
+
+export interface FinanceInfo {
+  fin_kind: string;
+  currency: string;
+  transaction_count: number;
+  total_inflow: number;
+  total_outflow: number;
+  net_cashflow: number;
+  opening_balance?: number | null;
+  closing_balance?: number | null;
+  unbalanced_count: number;
+  duplicate_count: number;
+  pii_findings: string[];
+  categories: [string, number][];
+  preview_txns: FinanceTxnPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -675,6 +710,7 @@ export interface AssetInspection {
   security?: SecurityInfo | null;
   network?: NetworkInfo | null;
   devops?: DevopsInfo | null;
+  finance?: FinanceInfo | null;
   export_targets: Format[];
 }
 
@@ -1022,6 +1058,19 @@ export type Operation =
   | { op: "devops-sort"; by: string; descending: boolean }
   | { op: "devops-extract-images" }
   | { op: "devops-validate-refs" }
+  | { op: "fin-redact-pii" }
+  | { op: "fin-reconcile" }
+  | { op: "fin-categorize" }
+  | { op: "fin-convert-currency"; target_currency: string; rate: number }
+  | {
+      op: "fin-filter";
+      query?: string | null;
+      min_amount?: number | null;
+      max_amount?: number | null;
+      direction?: string | null;
+    }
+  | { op: "fin-dedupe" }
+  | { op: "fin-sort"; by: string; descending: boolean }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1174,6 +1223,15 @@ export interface AssetDiff {
     modified_items?: string[];
     breaking_changes?: string[];
   } | null;
+  finance_diff?: {
+    txn_count_before: number;
+    txn_count_after: number;
+    net_cashflow_delta: number;
+    pii_delta: number;
+    unbalanced_delta: number;
+    added_txns: string[];
+    removed_txns: string[];
+  } | null;
 }
 
 export interface DiffResponse {
@@ -1230,6 +1288,9 @@ export interface AssetPolicy {
   forbid_devops_secrets?: boolean;
   require_hardened_devops?: boolean;
   forbid_cyclic_devops_deps?: boolean;
+  forbid_fin_pii?: boolean;
+  require_balanced_ledger?: boolean;
+  forbid_fin_duplicates?: boolean;
 }
 
 export interface PolicyViolation {

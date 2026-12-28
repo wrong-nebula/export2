@@ -161,6 +161,15 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Protobuf
         | Format::GhActions
         | Format::Helm => crate::engines::devops::explode_devops(format, bytes, &stem)?,
+        Format::Ofx
+        | Format::Qif
+        | Format::Mt940
+        | Format::Camt053
+        | Format::Pain001
+        | Format::Nacha
+        | Format::Beancount
+        | Format::Ledger
+        | Format::Xbrl => crate::engines::finance::explode_finance(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

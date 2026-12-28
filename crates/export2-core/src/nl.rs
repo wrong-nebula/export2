@@ -996,6 +996,18 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("validate refs") || lower.contains("break cycle") || lower.contains("topo sort") || lower.contains("topological") {
         ops.push(Operation::DevopsValidateRefs);
     }
+    if lower.contains("redact iban") || lower.contains("mask iban") || lower.contains("scrub bank") || lower.contains("redact finance") {
+        ops.push(Operation::FinRedactPii);
+    }
+    if lower.contains("reconcile") || lower.contains("balance ledger") {
+        ops.push(Operation::FinReconcile);
+    }
+    if lower.contains("categorize") || lower.contains("auto-categorize") {
+        ops.push(Operation::FinCategorize);
+    }
+    if lower.contains("dedupe transactions") || lower.contains("dedupe bank") || lower.contains("dedupe statement") {
+        ops.push(Operation::FinDedupe);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1334,6 +1346,18 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("github-actions", Format::GhActions),
         ("gha", Format::GhActions),
         ("helm", Format::Helm),
+        ("ofx", Format::Ofx),
+        ("qfx", Format::Ofx),
+        ("qif", Format::Qif),
+        ("mt940", Format::Mt940),
+        ("camt053", Format::Camt053),
+        ("pain001", Format::Pain001),
+        ("sepa", Format::Pain001),
+        ("nacha", Format::Nacha),
+        ("ach", Format::Nacha),
+        ("beancount", Format::Beancount),
+        ("ledger", Format::Ledger),
+        ("xbrl", Format::Xbrl),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

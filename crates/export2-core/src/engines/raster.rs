@@ -571,6 +571,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         security: None,
         network: None,
         devops: None,
+        finance: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1300,6 +1301,13 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::DevopsSort { .. }
             | Operation::DevopsExtractImages
             | Operation::DevopsValidateRefs
+            | Operation::FinRedactPii
+            | Operation::FinReconcile
+            | Operation::FinCategorize
+            | Operation::FinConvertCurrency { .. }
+            | Operation::FinFilter { .. }
+            | Operation::FinDedupe
+            | Operation::FinSort { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }
