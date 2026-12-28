@@ -438,6 +438,10 @@ function summarizeOp(op: Operation): string {
       return "double-blind redact authors";
     case "acad-compact-graph":
       return "compact RDF / graph";
+    case "acad-format-style":
+      return `style ${op.style.toUpperCase()}`;
+    case "acad-prune-broken-cites":
+      return "prune broken cites";
     case "optimize":
       return "compact output";
   }

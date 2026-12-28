@@ -2536,6 +2536,14 @@ pub enum Operation {
     AcadRedactAuthors,
     /// Prune self-loops, duplicate edges, isolated orphan nodes, and unused RDF namespace prefixes.
     AcadCompactGraph,
+    /// Format bibliography exports (`Markdown`, `HTML`, `LaTeX`, `Org-mode`) using `"apa"`, `"ieee"`, or `"chicago"` style.
+    AcadFormatStyle {
+        /// Citation style (`"apa"`, `"ieee"`, or `"chicago"`).
+        #[serde(default = "default_acad_style")]
+        style: String,
+    },
+    /// Remove unresolved `\cite{key}` and `[cite:@key]` references missing from the bibliography.
+    AcadPruneBrokenCites,
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2574,6 +2582,10 @@ fn default_fin_sort_by() -> String {
 
 fn default_acad_sort_by() -> String {
     "year".to_owned()
+}
+
+fn default_acad_style() -> String {
+    "apa".to_owned()
 }
 
 const fn default_fin_tax_pct() -> f64 {
@@ -3124,6 +3136,8 @@ impl Operation {
             Self::AcadSort { .. } => "acad-sort",
             Self::AcadRedactAuthors => "acad-redact-authors",
             Self::AcadCompactGraph => "acad-compact-graph",
+            Self::AcadFormatStyle { .. } => "acad-format-style",
+            Self::AcadPruneBrokenCites => "acad-prune-broken-cites",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

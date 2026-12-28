@@ -723,6 +723,8 @@ export interface AcademicInfo {
   comments_count: number;
   validation_warnings: string[];
   entry_types: string[];
+  connected_components?: number;
+  top_hubs?: [string, number][];
   preview_items: AcademicItemPreview[];
 }
 
@@ -1124,6 +1126,8 @@ export type Operation =
   | { op: "acad-sort"; by: string; descending: boolean }
   | { op: "acad-redact-authors" }
   | { op: "acad-compact-graph" }
+  | { op: "acad-format-style"; style: string }
+  | { op: "acad-prune-broken-cites" }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1366,6 +1370,7 @@ export interface AssetPolicy {
   forbid_acad_invalid_ids?: boolean;
   forbid_acad_drafts?: boolean;
   forbid_acad_missing_doi?: boolean;
+  forbid_acad_broken_citations?: boolean;
 }
 
 export interface PolicyViolation {

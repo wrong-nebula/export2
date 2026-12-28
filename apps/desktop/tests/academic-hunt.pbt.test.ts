@@ -295,3 +295,90 @@ propTest(
     expect(yaml).toContain(`by: "${sortBy}"`);
   }),
 );
+
+// 11. Wave 22 Polish: BibLaTeX @string macros, LaTeX diacritics, Turtle blank nodes, #acad-hubs & APA/IEEE/Chicago styles
+propTest(
+  "Wave 22 Polish: @string macros, LaTeX diacritics, Turtle blank nodes, #acad-hubs, and APA/IEEE/Chicago styles",
+  { maxRuns: 9 },
+  property(gen.constantFrom("apa", "ieee", "chicago"), (style) => {
+    const bib = [
+      '@string{conf = "NeurIPS Proceedings"}',
+      "@inproceedings{muller2024,",
+      "  title = {Kernel Methods},",
+      '  author = {M{\\"u}ller, Klaus and Sch{\\"o}lkopf, Bernhard},',
+      '  booktitle = conf # " 2024",',
+      "  year = {2024},",
+      "  doi = {10.48550/arXiv.2401.00001}",
+      "}",
+    ].join("\n");
+
+    const md = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: utf8ToB64(bib),
+      fileName: "macros.bib",
+      ops: [{ op: "acad-format-style", style }],
+      targetFormat: "markdown",
+    });
+    const mdTxt = Buffer.from(md.outputBase64, "base64").toString("utf8");
+    expect(mdTxt).toContain("Müller");
+    expect(mdTxt).toContain("Schölkopf");
+    expect(mdTxt).toContain("NeurIPS Proceedings 2024");
+    expect(mdTxt).toContain(`References (${style.toUpperCase()})`);
+
+    const svg = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: utf8ToB64(bib),
+      fileName: "macros.bib",
+      ops: [],
+      targetFormat: "svg",
+    });
+    expect(Buffer.from(svg.outputBase64, "base64").toString("utf8")).toContain('id="acad-hubs"');
+
+    const ttl = [
+      "@prefix schema: <https://schema.org/> .",
+      "@prefix ex: <https://example.org/kg/> .",
+      'ex:p1 schema:name """Line 1. Line 2.""" ; schema:author [ schema:name "Ada" ] .',
+    ].join("\n");
+    const ttlInsp = callWasm<{
+      inspection: { academic?: { triple_count: number; connected_components?: number } | null };
+    }>("export2_inspect", {
+      bytesBase64: utf8ToB64(ttl),
+      fileName: "blank.ttl",
+    });
+    expect(ttlInsp.inspection.academic!.triple_count).toBeGreaterThanOrEqual(3);
+    expect(ttlInsp.inspection.academic!.connected_components).toBeGreaterThanOrEqual(1);
+  }),
+);
+
+// 12. Wave 22 Polish: forbid_acad_broken_citations auto-fixes dangling \cite{key} while keeping valid citations
+propTest(
+  "Wave 22 Polish: forbid_acad_broken_citations auto-fixes dangling citations while preserving valid keys",
+  { maxRuns: 6 },
+  property(gen.constantFrom("ghost999", "missing_ref"), (badKey) => {
+    const tex = [
+      "\\documentclass{article}",
+      "\\title{Review Draft}",
+      "\\begin{document}",
+      "\\section{Background}",
+      `See \\cite{valid2024,${badKey}} and \\cite{${badKey}}.`,
+      "\\begin{thebibliography}{9}",
+      "\\bibitem{valid2024} Turing, Alan (2024). Valid Reference.",
+      "\\end{thebibliography}",
+      "\\end{document}",
+    ].join("\n");
+    const res = callWasm<{
+      results: { fixed: boolean; violations: { code: string }[]; fixedBase64: string | null }[];
+    }>("export2_check", {
+      items: [{ name: "paper.tex", bytesBase64: utf8ToB64(tex) }],
+      policy: {
+        forbid_hidden_layers: false,
+        forbid_animations: false,
+        forbid_acad_broken_citations: true,
+      },
+      fix: true,
+    });
+    expect(res.results[0].fixed).toBe(true);
+    expect(res.results[0].violations.length).toBe(0);
+    const fixedTxt = Buffer.from(res.results[0].fixedBase64!, "base64").toString("utf8");
+    expect(fixedTxt).toContain("\\cite{valid2024}");
+    expect(fixedTxt).not.toContain(badKey);
+  }),
+);

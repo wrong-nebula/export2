@@ -582,6 +582,8 @@ fn apply_3d_op(
         | Operation::AcadSort { .. }
         | Operation::AcadRedactAuthors
         | Operation::AcadCompactGraph
+        | Operation::AcadFormatStyle { .. }
+        | Operation::AcadPruneBrokenCites
         | Operation::Exec { .. } => {}
     }
     Ok(())

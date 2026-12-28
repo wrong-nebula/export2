@@ -419,6 +419,8 @@ pub(crate) fn process(
             | Operation::AcadSort { .. }
             | Operation::AcadRedactAuthors
             | Operation::AcadCompactGraph
+            | Operation::AcadFormatStyle { .. }
+            | Operation::AcadPruneBrokenCites
             | Operation::Exec { .. } => {}
         }
     }

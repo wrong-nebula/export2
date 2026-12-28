@@ -589,6 +589,8 @@ fn apply_single_svg_op(
         | Operation::AcadSort { .. }
         | Operation::AcadRedactAuthors
         | Operation::AcadCompactGraph
+        | Operation::AcadFormatStyle { .. }
+        | Operation::AcadPruneBrokenCites
         | Operation::Exec { .. } => {}
     }
     Ok(())

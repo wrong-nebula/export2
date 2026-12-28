@@ -234,6 +234,9 @@ enum Command {
         /// Flag citations missing a DOI or manuscripts with unresolved `\cite{key}` references.
         #[arg(long)]
         forbid_acad_missing_doi: bool,
+        /// Flag manuscripts with unresolved `\cite{key}` or `[cite:@key]` references (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_acad_broken_citations: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -740,6 +743,12 @@ struct AcadArgs {
     /// Prune self-loops, duplicate edges, isolated orphan nodes, and unused RDF namespace prefixes.
     #[arg(long)]
     compact_graph: bool,
+    /// Format bibliography exports (`md`, `html`) using `apa`, `ieee`, or `chicago` citation style.
+    #[arg(long)]
+    style: Option<String>,
+    /// Remove unresolved `\cite{key}` and `[cite:@key]` references missing from the bibliography.
+    #[arg(long)]
+    prune_broken_cites: bool,
     /// Emit JSON summary instead of plain text.
     #[arg(long)]
     json: bool,
@@ -2056,6 +2065,7 @@ fn main() -> Result<()> {
             forbid_acad_invalid_ids,
             forbid_acad_drafts,
             forbid_acad_missing_doi,
+            forbid_acad_broken_citations,
             fix,
             json,
         } => cmd_check(
@@ -2118,6 +2128,7 @@ fn main() -> Result<()> {
                 forbid_acad_invalid_ids,
                 forbid_acad_drafts,
                 forbid_acad_missing_doi,
+                forbid_acad_broken_citations,
             },
             fix,
             json,
@@ -3805,6 +3816,14 @@ fn cmd_acad(args: &AcadArgs) -> Result<()> {
     if args.compact_graph {
         ops.push(Operation::AcadCompactGraph);
     }
+    if let Some(style) = &args.style {
+        ops.push(Operation::AcadFormatStyle {
+            style: style.clone(),
+        });
+    }
+    if args.prune_broken_cites {
+        ops.push(Operation::AcadPruneBrokenCites);
+    }
     let target = args
         .format
         .or_else(|| infer_format_from_output_path(&args.output));
@@ -5475,13 +5494,14 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
     }
     if let Some(acad) = &info.academic {
         println!(
-            "  academic ({}): {} citation(s) | {} author(s) | {} triple(s) | {} node(s) / {} edge(s) | dois: {} | drafts: {}",
+            "  academic ({}): {} citation(s) | {} author(s) | {} triple(s) | {} node(s) / {} edge(s) ({} components) | dois: {} | drafts: {}",
             acad.acad_kind,
             acad.citation_count,
             acad.unique_authors,
             acad.triple_count,
             acad.node_count,
             acad.edge_count,
+            acad.connected_components,
             acad.doi_count,
             acad.draft_markers
         );

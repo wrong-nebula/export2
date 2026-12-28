@@ -1319,6 +1319,8 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::AcadSort { .. }
             | Operation::AcadRedactAuthors
             | Operation::AcadCompactGraph
+            | Operation::AcadFormatStyle { .. }
+            | Operation::AcadPruneBrokenCites
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

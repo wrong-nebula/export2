@@ -116,7 +116,7 @@ class AcademicHost {
     };
   }
 
-  renderDiagram(): { hasGraph: boolean } {
+  renderDiagram(): { hasGraph: boolean; hasHubs: boolean } {
     const res = callWasm<{ outputBase64: string }>("export2_process", {
       bytesBase64: this.bytesBase64,
       fileName: `scholarly.${this.format}`,
@@ -124,7 +124,24 @@ class AcademicHost {
       targetFormat: "svg",
     });
     const svg = Buffer.from(res.outputBase64, "base64").toString("utf8");
-    return { hasGraph: svg.includes('id="acad-graph"') };
+    return {
+      hasGraph: svg.includes('id="acad-graph"'),
+      hasHubs: svg.includes('id="acad-hubs"'),
+    };
+  }
+
+  formatStyleAndPrune(): { hasRefs: boolean } {
+    const res = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: this.bytesBase64,
+      fileName: `scholarly.${this.format}`,
+      ops: [
+        { op: "acad-prune-broken-cites" },
+        { op: "acad-format-style", style: "ieee" },
+      ],
+      targetFormat: "markdown",
+    });
+    const md = Buffer.from(res.outputBase64, "base64").toString("utf8");
+    return { hasRefs: md.includes("# ") };
   }
 
   mergeWithTurtle(): { nodeCount: number; hasPreview: boolean } {
@@ -161,6 +178,7 @@ type Act =
   | { op: "redactAuthors" }
   | { op: "stripCompact" }
   | { op: "diagram" }
+  | { op: "formatStyle" }
   | { op: "merge" }
   | { op: "explode" };
 
@@ -180,6 +198,8 @@ const sut = host({
         return app.stripDraftsAndCompact();
       case "diagram":
         return app.renderDiagram();
+      case "formatStyle":
+        return app.formatStyleAndPrune();
       case "merge":
         return app.mergeWithTurtle();
       case "explode":
@@ -205,6 +225,7 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
       choice<Act>({ op: "redactAuthors" }, 1),
       choice<Act>({ op: "stripCompact" }, 1),
       choice<Act>({ op: "diagram" }, 1),
+      choice<Act>({ op: "formatStyle" }, 1),
       choice<Act>({ op: "merge" }, 1),
       choice<Act>({ op: "explode" }, 1),
     ];
@@ -234,8 +255,12 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
       assert(r.drafts === 0, "acad-zero-drafts", `left ${r.drafts} draft markers`);
       assert(r.comments === 0, "acad-zero-comments", `left ${r.comments} comments`);
     } else if (sent.action.op === "diagram") {
-      const r = reply as { hasGraph: boolean };
+      const r = reply as { hasGraph: boolean; hasHubs: boolean };
       assert(r.hasGraph, "acad-svg-graph", "missing #acad-graph SVG ID");
+      assert(r.hasHubs, "acad-svg-hubs", "missing #acad-hubs SVG ID");
+    } else if (sent.action.op === "formatStyle") {
+      const r = reply as { hasRefs: boolean };
+      assert(r.hasRefs, "acad-style-markdown", "missing Markdown output after acad-format-style");
     } else if (sent.action.op === "merge") {
       const r = reply as { nodeCount: number; hasPreview: boolean };
       assert(r.nodeCount >= 2, "acad-merge-nodes", `got ${r.nodeCount}`);
