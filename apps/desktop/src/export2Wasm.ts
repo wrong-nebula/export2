@@ -53,6 +53,7 @@ interface Export2WasmExports extends WebAssembly.Exports {
   export2_log_merge(ptr: number, len: number): void;
   export2_sec_merge(ptr: number, len: number): void;
   export2_net_merge(ptr: number, len: number): void;
+  export2_devops_merge(ptr: number, len: number): void;
 }
 
 type JsonFnName =
@@ -78,7 +79,8 @@ type JsonFnName =
   | "export2_web_merge"
   | "export2_log_merge"
   | "export2_sec_merge"
-  | "export2_net_merge";
+  | "export2_net_merge"
+  | "export2_devops_merge";
 
 interface WorkerResponse {
   id: number;
@@ -747,4 +749,22 @@ export function wasmNetMerge(params: {
   targetFormat?: Format;
 }): Promise<WasmNetMergeResult> {
   return callWasmJson<WasmNetMergeResult>("export2_net_merge", params);
+}
+
+export interface WasmDevopsMergeResult {
+  format: Format;
+  outputBase64: string;
+  previewPngBase64: string | null;
+  byteSize: number;
+  inputCount: number;
+  itemCount: number;
+  secretFindings: number;
+  securityFindings: number;
+}
+
+export function wasmDevopsMerge(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<WasmDevopsMergeResult> {
+  return callWasmJson<WasmDevopsMergeResult>("export2_devops_merge", params);
 }

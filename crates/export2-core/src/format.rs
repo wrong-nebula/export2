@@ -58,6 +58,8 @@ pub enum MediaKind {
     Security,
     /// Networking, packet captures, flows, DNS zones, firewalls, and reverse-proxy configs (`PCAP`, `PCAPNG`, `Zone`, `Hosts`, `NetFlow`, `Zeek`, `iptables`, `HAProxy`, `Nginx`).
     Network,
+    /// Cloud, `DevOps`, `IaC`, container stacks, CI workflows, and API schemas (`Dockerfile`, `Compose`, `K8s`, `Terraform`, `OpenAPI`, `GraphQL`, `Protobuf`, `GhActions`, `Helm`).
+    Devops,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -510,10 +512,31 @@ pub enum Format {
     Haproxy,
     /// Nginx server/upstream/location reverse-proxy config (`.nginx`).
     Nginx,
+    /// Multi-stage container `Dockerfile` (`.dockerfile`, `Dockerfile`).
+    Dockerfile,
+    /// Docker Compose multi-service stack YAML (`.compose`, `docker-compose.yml`).
+    Compose,
+    /// Kubernetes multi-document YAML manifest (`.k8s`, `.k8s.yaml`).
+    K8s,
+    /// Terraform HCL infrastructure configuration (`.tf`, `.hcl`).
+    #[serde(rename = "tf")]
+    Terraform,
+    /// `OpenAPI` 3.x / Swagger 2.0 REST API specification (`.openapi`).
+    OpenApi,
+    /// `GraphQL` Schema Definition Language (`.graphql`, `.gql`).
+    Graphql,
+    /// Protocol Buffers v2/v3 IDL (`.proto`).
+    #[serde(rename = "proto")]
+    Protobuf,
+    /// `GitHub` Actions CI/CD workflow YAML (`.gha`).
+    #[serde(rename = "gha")]
+    GhActions,
+    /// Helm Chart / values YAML (`.helm`, `Chart.yaml`, `values.yaml`).
+    Helm,
 }
 
 impl Format {
-    /// Returns a slice of all 217 core media formats supported by `export2-core`.
+    /// Returns a slice of all 226 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -551,6 +574,8 @@ impl Format {
             Self::SshKey, Self::Pgp, Self::Sbom,
             Self::Pcap, Self::Pcapng, Self::DnsZone, Self::Hosts, Self::Netflow,
             Self::Zeek, Self::Iptables, Self::Haproxy, Self::Nginx,
+            Self::Dockerfile, Self::Compose, Self::K8s, Self::Terraform, Self::OpenApi,
+            Self::Graphql, Self::Protobuf, Self::GhActions, Self::Helm,
         ]
     }
 }
@@ -1194,6 +1219,24 @@ const NETWORK_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const DEVOPS_EXPORT_TARGETS: &[Format] = &[
+    Format::Dockerfile,
+    Format::Compose,
+    Format::K8s,
+    Format::Terraform,
+    Format::OpenApi,
+    Format::Graphql,
+    Format::Protobuf,
+    Format::GhActions,
+    Format::Helm,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1415,6 +1458,15 @@ impl Format {
             Self::Iptables => "iptables",
             Self::Haproxy => "haproxy",
             Self::Nginx => "nginx",
+            Self::Dockerfile => "dockerfile",
+            Self::Compose => "compose",
+            Self::K8s => "k8s",
+            Self::Terraform => "tf",
+            Self::OpenApi => "openapi",
+            Self::Graphql => "graphql",
+            Self::Protobuf => "proto",
+            Self::GhActions => "gha",
+            Self::Helm => "helm",
         }
     }
 
@@ -1630,6 +1682,15 @@ impl Format {
             | Self::Iptables
             | Self::Haproxy
             | Self::Nginx => MediaKind::Network,
+            Self::Dockerfile
+            | Self::Compose
+            | Self::K8s
+            | Self::Terraform
+            | Self::OpenApi
+            | Self::Graphql
+            | Self::Protobuf
+            | Self::GhActions
+            | Self::Helm => MediaKind::Devops,
         }
     }
 
@@ -1735,6 +1796,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Network)
     }
 
+    /// Returns `true` when this format is a `DevOps`, `IaC`, container, CI, or API schema format.
+    #[must_use]
+    pub const fn is_devops(self) -> bool {
+        matches!(self.kind(), MediaKind::Devops)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -1783,7 +1850,8 @@ impl Format {
             | Self::Arb
             | Self::Otlp
             | Self::ChromeTrace
-            | Self::Netflow => "application/json",
+            | Self::Netflow
+            | Self::OpenApi => "application/json",
             Self::Css => "text/css",
             Self::DotLottie | Self::Zip => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -1841,7 +1909,11 @@ impl Format {
             | Self::Hosts
             | Self::Iptables
             | Self::Haproxy
-            | Self::Nginx => "text/plain",
+            | Self::Nginx
+            | Self::Dockerfile
+            | Self::Terraform
+            | Self::Graphql
+            | Self::Protobuf => "text/plain",
             Self::MusicXml => "application/vnd.recordare.musicxml+xml",
             Self::Mxl => "application/vnd.recordare.musicxml",
             Self::Dxf => "image/vnd.dxf",
@@ -1910,7 +1982,11 @@ impl Format {
             Self::Tsv | Self::Zeek => "text/tab-separated-values",
             Self::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             Self::Jsonl => "application/x-ndjson",
-            Self::Yaml => "application/yaml",
+            Self::Yaml
+            | Self::Compose
+            | Self::K8s
+            | Self::GhActions
+            | Self::Helm => "application/yaml",
             Self::Toml => "application/toml",
             Self::Sql => "application/sql",
             Self::Ics => "text/calendar",
@@ -2195,6 +2271,15 @@ impl Format {
             | Self::Iptables
             | Self::Haproxy
             | Self::Nginx => NETWORK_EXPORT_TARGETS,
+            Self::Dockerfile
+            | Self::Compose
+            | Self::K8s
+            | Self::Terraform
+            | Self::OpenApi
+            | Self::Graphql
+            | Self::Protobuf
+            | Self::GhActions
+            | Self::Helm => DEVOPS_EXPORT_TARGETS,
         }
     }
 
@@ -2214,6 +2299,19 @@ impl Format {
                 }
                 if lower_name == "strings.xml" || lower_name.ends_with(".android.xml") {
                     return Ok(Self::AndroidXml);
+                }
+                if lower_name == "dockerfile" || lower_name.starts_with("dockerfile.") {
+                    return Ok(Self::Dockerfile);
+                }
+                if lower_name == "docker-compose.yml"
+                    || lower_name == "docker-compose.yaml"
+                    || lower_name == "compose.yml"
+                    || lower_name == "compose.yaml"
+                {
+                    return Ok(Self::Compose);
+                }
+                if lower_name == "chart.yaml" || lower_name == "values.yaml" {
+                    return Ok(Self::Helm);
                 }
                 if lower_name.ends_with(".tar.gz")
                     || Path::new(&lower_name)
@@ -2332,6 +2430,15 @@ impl Format {
                     "iptables" => return Ok(Self::Iptables),
                     "haproxy" => return Ok(Self::Haproxy),
                     "nginx" => return Ok(Self::Nginx),
+                    "dockerfile" => return Ok(Self::Dockerfile),
+                    "compose" => return Ok(Self::Compose),
+                    "k8s" => return Ok(Self::K8s),
+                    "tf" | "hcl" => return Ok(Self::Terraform),
+                    "openapi" | "swagger" => return Ok(Self::OpenApi),
+                    "graphql" | "gql" => return Ok(Self::Graphql),
+                    "proto" => return Ok(Self::Protobuf),
+                    "gha" => return Ok(Self::GhActions),
+                    "helm" => return Ok(Self::Helm),
                     _ => {}
                 }
             }
@@ -2857,6 +2964,36 @@ impl Format {
         }
         if trimmed.contains("server {") && trimmed.contains("listen ") && trimmed.contains("proxy_pass") {
             return Some(Self::Nginx);
+        }
+        if trimmed.starts_with("FROM ") && (trimmed.contains("\nRUN ") || trimmed.contains("\nCOPY ") || trimmed.contains("\nEXPOSE ") || trimmed.contains("\nCMD ") || trimmed.contains("\nUSER ")) {
+            return Some(Self::Dockerfile);
+        }
+        if trimmed.starts_with("syntax = \"proto") || trimmed.starts_with("syntax=\"proto") {
+            return Some(Self::Protobuf);
+        }
+        if (trimmed.starts_with("type ") || trimmed.starts_with("input ") || trimmed.starts_with("schema "))
+            && trimmed.contains('{')
+            && trimmed.contains(':')
+            && trimmed.contains('}')
+        {
+            return Some(Self::Graphql);
+        }
+        if (trimmed.starts_with("resource \"") || trimmed.starts_with("provider \"") || trimmed.starts_with("module \""))
+            && trimmed.contains('{')
+        {
+            return Some(Self::Terraform);
+        }
+        if trimmed.starts_with('{') && (trimmed.contains("\"openapi\"") || trimmed.contains("\"swagger\"")) && trimmed.contains("\"paths\"") {
+            return Some(Self::OpenApi);
+        }
+        if trimmed.contains("apiVersion:") && trimmed.contains("\nkind:") && trimmed.contains("\nmetadata:") {
+            return Some(Self::K8s);
+        }
+        if trimmed.starts_with("services:") && trimmed.contains("\n    image:") {
+            return Some(Self::Compose);
+        }
+        if trimmed.contains("\njobs:") && trimmed.contains("runs-on:") {
+            return Some(Self::GhActions);
         }
         if trimmed.starts_with("CEF:0|") || trimmed.contains(" CEF:0|") {
             return Some(Self::Cef);
@@ -3772,6 +3909,15 @@ impl fmt::Display for Format {
             Self::Iptables => "iptables",
             Self::Haproxy => "haproxy",
             Self::Nginx => "nginx",
+            Self::Dockerfile => "dockerfile",
+            Self::Compose => "compose",
+            Self::K8s => "k8s",
+            Self::Terraform => "tf",
+            Self::OpenApi => "openapi",
+            Self::Graphql => "graphql",
+            Self::Protobuf => "proto",
+            Self::GhActions => "gha",
+            Self::Helm => "helm",
         })
     }
 }
@@ -4006,6 +4152,15 @@ impl FromStr for Format {
             "iptables" => Ok(Self::Iptables),
             "haproxy" => Ok(Self::Haproxy),
             "nginx" => Ok(Self::Nginx),
+            "dockerfile" | "docker" => Ok(Self::Dockerfile),
+            "compose" | "docker-compose" => Ok(Self::Compose),
+            "k8s" | "kubernetes" => Ok(Self::K8s),
+            "tf" | "terraform" | "hcl" => Ok(Self::Terraform),
+            "openapi" | "swagger" => Ok(Self::OpenApi),
+            "graphql" | "gql" => Ok(Self::Graphql),
+            "proto" | "protobuf" => Ok(Self::Protobuf),
+            "gha" | "gh-actions" | "github-actions" | "workflow" => Ok(Self::GhActions),
+            "helm" | "chart" => Ok(Self::Helm),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

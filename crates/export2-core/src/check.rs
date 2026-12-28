@@ -160,6 +160,15 @@ pub struct AssetPolicy {
     /// Maximum allowed record count in a network capture, flow, DNS, or config file.
     #[serde(default)]
     pub max_net_records: Option<usize>,
+    /// Flag unpinned `:latest` / tagless container images or `@main`/`@master` `GitHub` Actions refs.
+    #[serde(default)]
+    pub forbid_unpinned_images: bool,
+    /// Flag hardcoded secrets or credentials in `DevOps`, `K8s`, Compose, Terraform, or CI workflow files.
+    #[serde(default)]
+    pub forbid_devops_secrets: bool,
+    /// Flag unhardened `DevOps` files (root containers, `privileged: true`, `0.0.0.0/0`, missing limits, `write-all`).
+    #[serde(default)]
+    pub require_hardened_devops: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -969,6 +978,48 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if policy.forbid_unpinned_images
+        && let Some(dev) = &info.devops
+        && !dev.unpinned_images.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "devops-unpinned".to_owned(),
+            message: format!(
+                "DevOps artifact has {} unpinned image/action ref(s): {}",
+                dev.unpinned_images.len(),
+                dev.unpinned_images.first().map_or("", String::as_str)
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_devops_secrets
+        && let Some(dev) = &info.devops
+        && !dev.secret_findings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "devops-secrets".to_owned(),
+            message: format!(
+                "DevOps artifact exposes {} hardcoded secret(s): {}",
+                dev.secret_findings.len(),
+                dev.secret_findings.first().map_or("", String::as_str)
+            ),
+            fixable: true,
+        });
+    }
+    if policy.require_hardened_devops
+        && let Some(dev) = &info.devops
+        && !dev.security_findings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "devops-unhardened".to_owned(),
+            message: format!(
+                "DevOps artifact has {} security hardening finding(s): {}",
+                dev.security_findings.len(),
+                dev.security_findings.first().map_or("", String::as_str)
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -1140,6 +1191,17 @@ fn build_fix_ops(
         && let Some(limit) = policy.max_net_records
     {
         ops.push(Operation::NetLimit { limit });
+    }
+    if has("devops-unpinned") {
+        ops.push(Operation::DevopsPinVersions {
+            default_tag: "1.0.0".to_owned(),
+        });
+    }
+    if has("devops-secrets") {
+        ops.push(Operation::DevopsRedactSecrets);
+    }
+    if has("devops-unhardened") {
+        ops.push(Operation::DevopsHarden);
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

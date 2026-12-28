@@ -388,6 +388,18 @@ function summarizeOp(op: Operation): string {
       return `bpf: ${op.expr}`;
     case "net-extract-dns":
       return "extract DNS queries";
+    case "devops-pin-versions":
+      return `pin images/actions (:${op.default_tag})`;
+    case "devops-redact-secrets":
+      return "redact DevOps secrets";
+    case "devops-harden":
+      return "harden non-root / limits / perms";
+    case "devops-filter":
+      return op.kind || op.query || "filter DevOps items";
+    case "devops-dedupe":
+      return "dedupe DevOps resources";
+    case "devops-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
     case "optimize":
       return "compact output";
   }

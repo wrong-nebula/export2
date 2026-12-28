@@ -19,9 +19,9 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    archive, audio, bio, cad, codegen, data, document, font, formats_ext, geo, glb, localization,
-    logs, lottie, mesh_pro, music, network, palette, photo, psd, raster, security, subtitle, svg,
-    video, web,
+    archive, audio, bio, cad, codegen, data, devops, document, font, formats_ext, geo, glb,
+    localization, logs, lottie, mesh_pro, music, network, palette, photo, psd, raster, security,
+    subtitle, svg, video, web,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -281,6 +281,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Iptables
         | Format::Haproxy
         | Format::Nginx => network::inspect(format, bytes),
+        Format::Dockerfile
+        | Format::Compose
+        | Format::K8s
+        | Format::Terraform
+        | Format::OpenApi
+        | Format::Graphql
+        | Format::Protobuf
+        | Format::GhActions
+        | Format::Helm => devops::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -804,6 +813,15 @@ pub fn process_bytes_with_options(
         | Format::Iptables
         | Format::Haproxy
         | Format::Nginx => network::process(source_format, bytes, ops, output_format)?,
+        Format::Dockerfile
+        | Format::Compose
+        | Format::K8s
+        | Format::Terraform
+        | Format::OpenApi
+        | Format::Graphql
+        | Format::Protobuf
+        | Format::GhActions
+        | Format::Helm => devops::process(source_format, bytes, ops, output_format)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

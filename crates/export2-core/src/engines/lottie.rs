@@ -82,6 +82,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         log: None,
         security: None,
         network: None,
+        devops: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -391,6 +392,12 @@ pub(crate) fn process(
             | Operation::NetLimit { .. }
             | Operation::NetFilterBpf { .. }
             | Operation::NetExtractDns
+            | Operation::DevopsPinVersions { .. }
+            | Operation::DevopsRedactSecrets
+            | Operation::DevopsHarden
+            | Operation::DevopsFilter { .. }
+            | Operation::DevopsDedupe
+            | Operation::DevopsSort { .. }
             | Operation::Exec { .. } => {}
         }
     }

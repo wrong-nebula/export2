@@ -570,6 +570,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         log: None,
         security: None,
         network: None,
+        devops: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1291,6 +1292,12 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::NetLimit { .. }
             | Operation::NetFilterBpf { .. }
             | Operation::NetExtractDns
+            | Operation::DevopsPinVersions { .. }
+            | Operation::DevopsRedactSecrets
+            | Operation::DevopsHarden
+            | Operation::DevopsFilter { .. }
+            | Operation::DevopsDedupe
+            | Operation::DevopsSort { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

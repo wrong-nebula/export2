@@ -152,6 +152,15 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Iptables
         | Format::Haproxy
         | Format::Nginx => crate::engines::network::explode_network(format, bytes, &stem)?,
+        Format::Dockerfile
+        | Format::Compose
+        | Format::K8s
+        | Format::Terraform
+        | Format::OpenApi
+        | Format::Graphql
+        | Format::Protobuf
+        | Format::GhActions
+        | Format::Helm => crate::engines::devops::explode_devops(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

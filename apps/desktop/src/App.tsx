@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1494,6 +1494,48 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "net-extract-dns" }),
   },
   {
+    key: "devops-pin-versions",
+    label: "Pin Images & CI Actions",
+    desc: "Replace :latest/tagless container images and @main GitHub Actions with pinned versions",
+    group: "Cloud & DevOps",
+    create: () => ({ op: "devops-pin-versions", default_tag: "1.0.0" }),
+  },
+  {
+    key: "devops-redact-secrets",
+    label: "Redact DevOps Secrets",
+    desc: "Mask hardcoded PASSWORD, SECRET, API_KEY, TOKEN, and sk_live_ values with ${REDACTED}",
+    group: "Cloud & DevOps",
+    create: () => ({ op: "devops-redact-secrets" }),
+  },
+  {
+    key: "devops-harden",
+    label: "Harden Containers & IaC",
+    desc: "Add non-root USER, drop privileged: true, inject K8s limits, narrow 0.0.0.0/0 & write-all",
+    group: "Cloud & DevOps",
+    create: () => ({ op: "devops-harden" }),
+  },
+  {
+    key: "devops-filter",
+    label: "Filter DevOps / Schema Items",
+    desc: "Keep stages, K8s resources, TF blocks, API endpoints, schema types, or CI jobs matching kind/query",
+    group: "Cloud & DevOps",
+    create: () => ({ op: "devops-filter", kind: null, query: null }),
+  },
+  {
+    key: "devops-dedupe",
+    label: "Dedupe DevOps / Schemas",
+    desc: "Remove duplicate resources, services, endpoints, types, messages, or CI jobs",
+    group: "Cloud & DevOps",
+    create: () => ({ op: "devops-dedupe" }),
+  },
+  {
+    key: "devops-sort",
+    label: "Sort DevOps / Schema Items",
+    desc: "Order resources, endpoints, or schema types by name, kind, or security risk",
+    group: "Cloud & DevOps",
+    create: () => ({ op: "devops-sort", by: "name", descending: false }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1857,6 +1899,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   log: ["log-redact-pii", "log-filter", "log-dedupe", "log-sort"],
   security: ["sec-strip-private-keys", "sec-filter-expired", "sec-redact-claims", "sec-normalize"],
   network: ["net-anonymize-ip", "net-strip-payload", "net-dedupe", "net-sort"],
+  devops: ["devops-pin-versions", "devops-redact-secrets", "devops-harden", "devops-sort"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -3215,6 +3258,7 @@ export function App() {
       log: ["svg", "logfmt", "otlp", "csv", "jsondata"],
       security: ["svg", "pem", "jwks", "jsondata", "markdown"],
       network: ["svg", "pcapng", "netflow", "zeek", "jsondata"],
+      devops: ["svg", "k8s", "compose", "openapi", "markdown"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -10329,6 +10373,66 @@ function OperationEditor({
               placeholder="tcp and port 443 and not icmp"
               onChange={(e) => onChange({ ...op, expr: e.target.value })}
             />
+          </label>
+        </div>
+      )}
+
+      {op.op === "devops-pin-versions" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Default Tag</span>
+            <Input
+              value={op.default_tag}
+              placeholder="1.0.0"
+              onChange={(e) => onChange({ ...op, default_tag: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "devops-filter" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Kind</span>
+            <Input
+              value={op.kind ?? ""}
+              placeholder="Deployment, resource, endpoint"
+              onChange={(e) => onChange({ ...op, kind: e.target.value || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Query</span>
+            <Input
+              value={op.query ?? ""}
+              placeholder="api, postgres"
+              onChange={(e) => onChange({ ...op, query: e.target.value || null })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "devops-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort By</span>
+            <Select
+              ariaLabel="Sort DevOps items by"
+              value={op.by}
+              options={[
+                { value: "name", label: "Name" },
+                { value: "kind", label: "Kind" },
+                { value: "risk", label: "Security Risk" },
+              ]}
+              onChange={(next) => onChange({ ...op, by: next })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
           </label>
         </div>
       )}

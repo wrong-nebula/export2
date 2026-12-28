@@ -979,6 +979,17 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             });
         }
     }
+    if lower.contains("pin image") || lower.contains("pin version") || lower.contains("pin latest") {
+        ops.push(Operation::DevopsPinVersions {
+            default_tag: "1.0.0".to_owned(),
+        });
+    }
+    if lower.contains("redact devops") || lower.contains("scrub k8s") || lower.contains("scrub terraform") || lower.contains("scrub compose") {
+        ops.push(Operation::DevopsRedactSecrets);
+    }
+    if lower.contains("harden docker") || lower.contains("harden k8s") || lower.contains("harden devops") || lower.contains("non-root") {
+        ops.push(Operation::DevopsHarden);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1303,6 +1314,20 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("iptables", Format::Iptables),
         ("haproxy", Format::Haproxy),
         ("nginx", Format::Nginx),
+        ("dockerfile", Format::Dockerfile),
+        ("docker-compose", Format::Compose),
+        ("compose", Format::Compose),
+        ("kubernetes", Format::K8s),
+        ("k8s", Format::K8s),
+        ("terraform", Format::Terraform),
+        ("openapi", Format::OpenApi),
+        ("swagger", Format::OpenApi),
+        ("graphql", Format::Graphql),
+        ("protobuf", Format::Protobuf),
+        ("proto", Format::Protobuf),
+        ("github-actions", Format::GhActions),
+        ("gha", Format::GhActions),
+        ("helm", Format::Helm),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

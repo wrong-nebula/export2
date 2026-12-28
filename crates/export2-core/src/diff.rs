@@ -133,6 +133,27 @@ pub struct NetworkDiff {
     pub removed_endpoints: Vec<String>,
 }
 
+/// Structural, pinning, secret-leak, and hardening diff between two `DevOps`, `IaC`, or API schema files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevopsDiff {
+    /// Item count in `before`.
+    pub item_count_before: usize,
+    /// Item count in `after`.
+    pub item_count_after: usize,
+    /// Change in unpinned image/action references (`after - before`).
+    pub unpinned_delta: i64,
+    /// Change in hardcoded secret findings (`after - before`).
+    pub secrets_delta: i64,
+    /// Change in security hardening findings (`after - before`).
+    pub security_delta: i64,
+    /// Resources, endpoints, or schema types added in `after` (up to 16).
+    #[serde(default)]
+    pub added_items: Vec<String>,
+    /// Resources, endpoints, or schema types removed from `before` (up to 16).
+    #[serde(default)]
+    pub removed_items: Vec<String>,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -179,6 +200,9 @@ pub struct AssetDiff {
     /// Structural, volume, endpoint, and security diff when comparing two packet/flow/DNS/proxy files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_diff: Option<NetworkDiff>,
+    /// Structural, pinning, secret-leak, and hardening diff when comparing two `DevOps`/`IaC`/schema files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devops_diff: Option<DevopsDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -197,6 +221,7 @@ pub struct DiffResult {
 /// # Errors
 ///
 /// Returns an error if either asset cannot be inspected.
+#[expect(clippy::too_many_lines, reason = "dispatches perceptual and domain-specific structural diffs")]
 pub fn diff_bytes(
     before_bytes: &[u8],
     before_hint: Option<&Path>,
@@ -284,6 +309,12 @@ pub fn diff_bytes(
         None
     };
 
+    let devops_diff = if before.format.is_devops() && after.format.is_devops() {
+        crate::engines::devops::diff_devops(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -310,6 +341,7 @@ pub fn diff_bytes(
             log_diff,
             security_diff,
             network_diff,
+            devops_diff,
         },
         heatmap_png,
     })
