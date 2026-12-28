@@ -5563,6 +5563,73 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.med && (
+                      <div className="dock-row">
+                        <span className="dock-label">
+                          Healthcare ({selected.inspection.med.med_kind}
+                          {selected.inspection.med.modality
+                            ? ` · ${selected.inspection.med.modality}`
+                            : ""}
+                          {selected.inspection.med.patient_count > 0
+                            ? ` · ${selected.inspection.med.patient_count} pat`
+                            : ""}
+                          {selected.inspection.med.observation_count > 0
+                            ? ` · ${selected.inspection.med.observation_count} obs`
+                            : ""}
+                          {selected.inspection.med.abnormal_count > 0
+                            ? ` (${selected.inspection.med.abnormal_count} abn)`
+                            : ""}
+                          {selected.inspection.med.channel_count > 0
+                            ? ` · ${selected.inspection.med.channel_count} ch`
+                            : ""}
+                          {selected.inspection.med.sample_rate_hz != null
+                            ? ` @ ${selected.inspection.med.sample_rate_hz.toFixed(0)}Hz`
+                            : ""}
+                          {selected.inspection.med.volume_dims.length > 0
+                            ? ` · ${selected.inspection.med.volume_dims.join("x")}`
+                            : ""}
+                          {selected.inspection.med.window_level != null
+                            ? ` · WL ${selected.inspection.med.window_level[0]}/${selected.inspection.med.window_level[1]}`
+                            : ""}
+                          {selected.inspection.med.dicom_private_tag_count > 0
+                            ? ` · ${selected.inspection.med.dicom_private_tag_count} priv`
+                            : ""}
+                          {selected.inspection.med.phi_findings.length > 0
+                            ? ` · ${selected.inspection.med.phi_findings.length} PHI`
+                            : " · Safe Harbor"}
+                          )
+                        </span>
+                        <div className="pill-list">
+                          <Pill onClick={() => addOp({ op: "med-deidentify-hipaa" })}>
+                            + HIPAA De-ID
+                          </Pill>
+                          {selected.inspection.med.observation_count > 0 && (
+                            <>
+                              <Pill onClick={() => addOp({ op: "med-normalize-units" })}>
+                                + Normalize SI/UCUM
+                              </Pill>
+                              <Pill onClick={() => addOp({ op: "med-flag-abnormal" })}>
+                                + Flag Abnormal
+                              </Pill>
+                            </>
+                          )}
+                          {selected.inspection.med.channel_count > 0 && (
+                            <Pill onClick={() => addOp({ op: "med-resample-signal", target_hz: 250 })}>
+                              + Resample 250Hz
+                            </Pill>
+                          )}
+                          {selected.inspection.med.volume_dims.length > 0 && (
+                            <Pill onClick={() => addOp({ op: "med-window-level", center: 40, width: 400 })}>
+                              + Window/Level
+                            </Pill>
+                          )}
+                          <Pill onClick={() => addOp({ op: "med-strip-notes" })}>
+                            + Strip Private/Notes
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -5640,7 +5707,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Scientific & Bio", "CAD & CAM", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Scientific & Bio", "CAD & CAM", "AI & ML", "Healthcare & Medical", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
