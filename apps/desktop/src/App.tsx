@@ -1669,6 +1669,20 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "acad-compact-graph" }),
   },
   {
+    key: "acad-format-style",
+    label: "Format Citation Style (APA/IEEE/Chicago)",
+    desc: "Render Markdown and HTML bibliographies in APA, IEEE, or Chicago scholarly citation style",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-format-style", style: "apa" }),
+  },
+  {
+    key: "acad-prune-broken-cites",
+    label: "Prune Broken Citations",
+    desc: "Strip unresolved \\cite{key} and [cite:@key] references missing from the bibliography",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-prune-broken-cites" }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -10744,6 +10758,24 @@ function OperationEditor({
               onChange={(e) => onChange({ ...op, descending: e.target.checked })}
             />
             <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "acad-format-style" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Citation Style</span>
+            <Select
+              ariaLabel="Citation bibliography style"
+              value={op.style}
+              options={[
+                { value: "apa", label: "APA" },
+                { value: "ieee", label: "IEEE" },
+                { value: "chicago", label: "Chicago" },
+              ]}
+              onChange={(next) => onChange({ ...op, style: next })}
+            />
           </label>
         </div>
       )}

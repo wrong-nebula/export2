@@ -2363,6 +2363,12 @@ export function buildCliCommand(
         case "acad-compact-graph":
           parts.push("--compact-graph");
           break;
+        case "acad-format-style":
+          parts.push(`--style ${shellQuote(op.style)}`);
+          break;
+        case "acad-prune-broken-cites":
+          parts.push("--prune-broken-cites");
+          break;
       }
       continue;
     }
@@ -3320,6 +3326,8 @@ export function buildYamlRecipe(
       } else if (op.op === "acad-sort") {
         lines.push(`        by: ${JSON.stringify(op.by)}`);
         lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "acad-format-style") {
+        lines.push(`        style: ${JSON.stringify(op.style)}`);
       }
     }
   }

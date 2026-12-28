@@ -92,6 +92,7 @@ pub(crate) struct AcademicDoc {
     pub(crate) graph_edges: Vec<GraphEdge>,
     pub(crate) comments_count: usize,
     pub(crate) draft_markers_count: usize,
+    pub(crate) citation_style: Option<String>,
 }
 
 impl AcademicDoc {
@@ -110,6 +111,7 @@ impl AcademicDoc {
             graph_edges: Vec::new(),
             comments_count: 0,
             draft_markers_count: 0,
+            citation_style: None,
         }
     }
 }
@@ -207,6 +209,16 @@ pub(crate) fn process(
             Operation::AcadCompactGraph => {
                 let pruned = apply_compact_graph(&mut doc);
                 applied.push(format!("acad-compact-graph ({pruned} redundant graph items pruned)"));
+            }
+            Operation::AcadFormatStyle { style } => {
+                let norm = apply_format_style(&mut doc, style);
+                applied.push(format!("acad-format-style ({norm})"));
+            }
+            Operation::AcadPruneBrokenCites => {
+                let pruned = apply_prune_broken_cites(&mut doc);
+                applied.push(format!(
+                    "acad-prune-broken-cites ({pruned} unresolved citation references removed)"
+                ));
             }
             _ => {}
         }
@@ -581,9 +593,10 @@ fn parse_academic(format: Format, bytes: &[u8]) -> Result<AcademicDoc> {
     Ok(doc)
 }
 
-#[expect(clippy::too_many_lines, reason = "BibTeX state-machine parser handles nested braces and all standard fields")]
+#[expect(clippy::too_many_lines, reason = "BibTeX state-machine parser handles nested braces, @string macros, and all standard fields")]
 fn parse_bibtex(text: &str) -> Result<AcademicDoc> {
     let mut doc = AcademicDoc::new("BibTeX");
+    let mut macros: BTreeMap<String, String> = BTreeMap::new();
     let bytes = text.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
@@ -635,6 +648,11 @@ fn parse_bibtex(text: &str) -> Result<AcademicDoc> {
         if entry_type == "comment" || entry_type == "preamble" || entry_type == "string" {
             if entry_type == "comment" {
                 doc.comments_count += 1;
+            } else if entry_type == "string" {
+                for (mk, mv) in parse_bibtex_fields(body) {
+                    let expanded = expand_bibtex_value(&mv, &macros);
+                    macros.insert(mk, expanded);
+                }
             }
             continue;
         }
@@ -657,7 +675,8 @@ fn parse_bibtex(text: &str) -> Result<AcademicDoc> {
             ..Citation::default()
         };
 
-        for (k, v) in fields {
+        for (k, raw_v) in fields {
+            let v = expand_bibtex_value(&raw_v, &macros);
             match k.as_str() {
                 "title" => cit.title = clean_tex_braces(&v),
                 "author" | "editor" => {
@@ -1549,6 +1568,7 @@ fn parse_turtle(text: &str) -> AcademicDoc {
 
     let joined = cleaned_lines.join(" ");
     let statements = split_turtle_outside_quotes(&joined, '.');
+    let mut bnode_counter = 0usize;
 
     for stmt in statements {
         let s = stmt.trim();
@@ -1560,49 +1580,86 @@ fn parse_turtle(text: &str) -> AcademicDoc {
             continue;
         }
         let subject = tokens[0].clone();
-        let mut idx = 1usize;
-        while idx < tokens.len() && doc.triples.len() < MAX_ACAD_ITEMS {
-            let pred = tokens[idx].clone();
-            idx += 1;
-            if pred == ";" {
-                continue;
-            }
-            while idx < tokens.len() && doc.triples.len() < MAX_ACAD_ITEMS {
-                let obj_tok = &tokens[idx];
-                if obj_tok == ";" {
-                    idx += 1;
-                    break;
-                }
-                if obj_tok == "," {
-                    idx += 1;
-                    continue;
-                }
-                let (obj, is_lit) = unquote_turtle_object(obj_tok);
-                doc.triples.push(RdfTriple {
-                    subject: subject.clone(),
-                    predicate: if pred == "a" {
-                        "rdf:type".to_owned()
-                    } else {
-                        pred.clone()
-                    },
-                    object: obj,
-                    is_literal: is_lit,
-                });
-                idx += 1;
-                if idx < tokens.len() && tokens[idx] == "," {
-                    idx += 1;
-                } else if idx < tokens.len() && tokens[idx] == ";" {
-                    idx += 1;
-                    break;
-                } else {
-                    break;
-                }
-            }
-        }
+        parse_turtle_pred_obj_list(
+            &subject,
+            &tokens,
+            1,
+            &mut bnode_counter,
+            &mut doc.triples,
+        );
     }
 
     reconstruct_citations_from_triples(&mut doc);
     doc
+}
+
+fn parse_turtle_pred_obj_list(
+    subject: &str,
+    tokens: &[String],
+    mut idx: usize,
+    bnode_counter: &mut usize,
+    triples: &mut Vec<RdfTriple>,
+) -> usize {
+    while idx < tokens.len() && triples.len() < MAX_ACAD_ITEMS {
+        if tokens[idx] == "]" {
+            return idx + 1;
+        }
+        let pred = tokens[idx].clone();
+        idx += 1;
+        if pred == ";" {
+            continue;
+        }
+        while idx < tokens.len() && triples.len() < MAX_ACAD_ITEMS {
+            let obj_tok = &tokens[idx];
+            if obj_tok == ";" {
+                idx += 1;
+                break;
+            }
+            if obj_tok == "]" {
+                return idx + 1;
+            }
+            if obj_tok == "," {
+                idx += 1;
+                continue;
+            }
+            let (obj, is_lit) = if obj_tok == "[" {
+                *bnode_counter += 1;
+                let bnode_id = format!("_:b{bnode_counter}");
+                idx = parse_turtle_pred_obj_list(
+                    &bnode_id,
+                    tokens,
+                    idx + 1,
+                    bnode_counter,
+                    triples,
+                );
+                (bnode_id, false)
+            } else {
+                idx += 1;
+                unquote_turtle_object(obj_tok)
+            };
+            triples.push(RdfTriple {
+                subject: subject.to_owned(),
+                predicate: if pred == "a" {
+                    "rdf:type".to_owned()
+                } else {
+                    pred.clone()
+                },
+                object: obj,
+                is_literal: is_lit,
+            });
+            if idx < tokens.len() && tokens[idx] == "," {
+                idx += 1;
+            } else if idx < tokens.len() && tokens[idx] == ";" {
+                idx += 1;
+                break;
+            } else if idx < tokens.len() && tokens[idx] == "]" {
+                return idx + 1;
+            } else {
+                break;
+            }
+        }
+    }
+    idx
 }
 
 fn parse_jsonld(text: &str) -> Result<AcademicDoc> {
@@ -2559,6 +2616,141 @@ fn apply_compact_graph(doc: &mut AcademicDoc) -> usize {
     pruned
 }
 
+fn apply_format_style(doc: &mut AcademicDoc, style: &str) -> String {
+    let norm = match style.trim().to_ascii_lowercase().as_str() {
+        "ieee" => "ieee",
+        "chicago" => "chicago",
+        _ => "apa",
+    };
+    doc.citation_style = Some(norm.to_owned());
+    norm.to_owned()
+}
+
+fn apply_prune_broken_cites(doc: &mut AcademicDoc) -> usize {
+    let defined_keys: BTreeSet<String> = doc.citations.iter().map(|c| c.key.clone()).collect();
+    let mut pruned = 0usize;
+    for sec in &mut doc.sections {
+        let before = sec.citations_used.len();
+        sec.citations_used.retain(|k| defined_keys.contains(k));
+        pruned += before.saturating_sub(sec.citations_used.len());
+        sec.body = prune_broken_cite_tokens(&sec.body, &defined_keys);
+    }
+    pruned
+}
+
+fn prune_broken_cite_tokens(body: &str, defined: &BTreeSet<String>) -> String {
+    let mut s = body.to_owned();
+    for pat in ["\\cite{", "\\citep{", "\\citet{", "\\autocite{"] {
+        let mut out = String::with_capacity(s.len());
+        let mut rest = s.as_str();
+        while let Some(pos) = rest.find(pat) {
+            out.push_str(&rest[..pos]);
+            let after = &rest[pos + pat.len()..];
+            if let Some(end) = after.find('}') {
+                let kept: Vec<&str> = after[..end]
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|k| !k.is_empty() && defined.contains(*k))
+                    .collect();
+                if !kept.is_empty() {
+                    out.push_str(pat);
+                    out.push_str(&kept.join(","));
+                    out.push('}');
+                }
+                rest = &after[end + 1..];
+            } else {
+                out.push_str(pat);
+                rest = after;
+                break;
+            }
+        }
+        out.push_str(rest);
+        s = out;
+    }
+    // Also prune Org-mode `[cite:@broken]` blocks.
+    let mut org_out = String::with_capacity(s.len());
+    let mut rest = s.as_str();
+    while let Some(pos) = rest.find("[cite:") {
+        org_out.push_str(&rest[..pos]);
+        let after = &rest[pos + 6..];
+        if let Some(end) = after.find(']') {
+            let kept: Vec<String> = after[..end]
+                .split(';')
+                .filter_map(|part| {
+                    let at = part.find('@')?;
+                    let k = part[at + 1..].split_whitespace().next().unwrap_or("").trim();
+                    if defined.contains(k) {
+                        Some(format!("@{k}"))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !kept.is_empty() {
+                org_out.push_str("[cite:");
+                org_out.push_str(&kept.join(";"));
+                org_out.push(']');
+            }
+            rest = &after[end + 1..];
+        } else {
+            org_out.push_str("[cite:");
+            rest = after;
+            break;
+        }
+    }
+    org_out.push_str(rest);
+    org_out
+}
+
+fn compute_graph_analytics(doc: &AcademicDoc) -> (usize, Vec<(String, usize)>) {
+    let mut adj: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut labels: BTreeMap<String, String> = BTreeMap::new();
+    for n in &doc.graph_nodes {
+        adj.entry(n.id.clone()).or_default();
+        labels.insert(n.id.clone(), n.label.clone());
+    }
+    let mut deg: BTreeMap<String, usize> = BTreeMap::new();
+    for e in &doc.graph_edges {
+        adj.entry(e.source.clone()).or_default().insert(e.target.clone());
+        adj.entry(e.target.clone()).or_default().insert(e.source.clone());
+        *deg.entry(e.source.clone()).or_insert(0) += 1;
+        *deg.entry(e.target.clone()).or_insert(0) += 1;
+    }
+
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut components = 0usize;
+    for node_id in adj.keys() {
+        if visited.contains(node_id) {
+            continue;
+        }
+        components += 1;
+        let mut stack = vec![node_id.clone()];
+        while let Some(cur) = stack.pop() {
+            if !visited.insert(cur.clone()) {
+                continue;
+            }
+            if let Some(neighbors) = adj.get(&cur) {
+                for nb in neighbors {
+                    if !visited.contains(nb) {
+                        stack.push(nb.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut hubs: Vec<(String, usize)> = deg
+        .into_iter()
+        .map(|(id, d)| {
+            let lbl = labels.get(&id).cloned().unwrap_or(id);
+            (truncate_str(&lbl, 28), d)
+        })
+        .collect();
+    hubs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    hubs.truncate(6);
+    (components, hubs)
+}
+
 // ---------------------------------------------------------------------------
 // Inspection & Validation Diagnostics
 // ---------------------------------------------------------------------------
@@ -2653,6 +2845,8 @@ pub(crate) fn build_academic_info(doc: &AcademicDoc) -> AcademicInfo {
         }
     }
 
+    let (connected_components, top_hubs) = compute_graph_analytics(doc);
+
     AcademicInfo {
         acad_kind: doc.acad_kind.clone(),
         title: doc.title.clone(),
@@ -2671,6 +2865,8 @@ pub(crate) fn build_academic_info(doc: &AcademicDoc) -> AcademicInfo {
         comments_count: doc.comments_count,
         validation_warnings,
         entry_types: entry_type_set.into_iter().collect(),
+        connected_components,
+        top_hubs,
         preview_items,
     }
 }
@@ -3207,17 +3403,24 @@ fn encode_markdown_report(doc: &AcademicDoc, info: &AcademicInfo) -> String {
         }
     }
     if !doc.citations.is_empty() {
-        out.push_str("\n## Citations\n| Key | Year | Authors | Title | DOI |\n|---|---:|---|---|---|\n");
-        for c in doc.citations.iter().take(100) {
-            let _ = writeln!(
-                out,
-                "| {} | {} | {} | {} | {} |",
-                c.key,
-                c.year.map_or_else(|| "-".to_owned(), |y| y.to_string()),
-                c.authors.join("; "),
-                c.title.replace('|', "/"),
-                c.doi.as_deref().unwrap_or("-")
-            );
+        if let Some(style) = &doc.citation_style {
+            let _ = writeln!(out, "\n## References ({})\n", style.to_ascii_uppercase());
+            for (idx, c) in doc.citations.iter().take(100).enumerate() {
+                let _ = writeln!(out, "- {}", format_citation_line(c, idx + 1, style));
+            }
+        } else {
+            out.push_str("\n## Citations\n| Key | Year | Authors | Title | DOI |\n|---|---:|---|---|---|\n");
+            for c in doc.citations.iter().take(100) {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} | {} | {} |",
+                    c.key,
+                    c.year.map_or_else(|| "-".to_owned(), |y| y.to_string()),
+                    c.authors.join("; "),
+                    c.title.replace('|', "/"),
+                    c.doi.as_deref().unwrap_or("-")
+                );
+            }
         }
     }
     out
@@ -3226,15 +3429,74 @@ fn encode_markdown_report(doc: &AcademicDoc, info: &AcademicInfo) -> String {
 fn encode_html_report(doc: &AcademicDoc, info: &AcademicInfo) -> String {
     let svg = render_academic_svg(doc, info);
     let title = doc.title.as_deref().unwrap_or("Academic & Knowledge Graph");
+    let mut refs_html = String::new();
+    if let Some(style) = &doc.citation_style
+        && !doc.citations.is_empty()
+    {
+        let _ = writeln!(
+            refs_html,
+            "<h2>References ({})</h2><ol>",
+            xml_escape(&style.to_ascii_uppercase())
+        );
+        for (idx, c) in doc.citations.iter().take(100).enumerate() {
+            let _ = writeln!(
+                refs_html,
+                "<li>{}</li>",
+                xml_escape(&format_citation_line(c, idx + 1, style))
+            );
+        }
+        refs_html.push_str("</ol>");
+    }
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title><style>body{{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:24px}}table{{border-collapse:collapse;width:100%;margin-top:16px}}th,td{{border:1px solid #334155;padding:6px 10px;text-align:left;font-size:13px}}</style></head><body><h1>{}</h1>{svg}</body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title><style>body{{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:24px}}table{{border-collapse:collapse;width:100%;margin-top:16px}}th,td{{border:1px solid #334155;padding:6px 10px;text-align:left;font-size:13px}}</style></head><body><h1>{}</h1>{svg}{refs_html}</body></html>",
         xml_escape(title),
         xml_escape(title)
     )
 }
 
+fn format_citation_line(c: &Citation, index: usize, style: &str) -> String {
+    let authors = if c.authors.is_empty() {
+        "Unknown".to_owned()
+    } else {
+        c.authors.join(", ")
+    };
+    let year = c.year.map_or_else(|| "n.d.".to_owned(), |y| y.to_string());
+    let venue = c.venue.as_deref().unwrap_or("");
+    let doi_part = c
+        .doi
+        .as_deref()
+        .map_or_else(String::new, |d| format!(" https://doi.org/{}", strip_doi_prefix(d)));
+    match style {
+        "ieee" => {
+            let v = if venue.is_empty() {
+                String::new()
+            } else {
+                format!(" {venue},")
+            };
+            format!("[{index}] {authors}, \"{},\"{v} {year}.{doi_part}", c.title)
+        }
+        "chicago" => {
+            let v = if venue.is_empty() {
+                String::new()
+            } else {
+                format!(" {venue}.")
+            };
+            format!("{authors}. {year}. \"{}\".{v}{doi_part}", c.title)
+        }
+        _ => {
+            let v = if venue.is_empty() {
+                String::new()
+            } else {
+                format!(" {venue}.")
+            };
+            format!("{authors} ({year}). {}.{v}{doi_part}", c.title)
+        }
+    }
+}
+
 /// Renders a dark-slate citation & knowledge graph SVG (`#acad-graph`) with node layout,
-/// directed relation edges, metrics header, and publication-year histogram strip.
+/// directed relation edges, metrics header, publication-year histogram strip, and `#acad-hubs` inset.
+#[expect(clippy::too_many_lines, reason = "renders graph canvas, year histogram, and top-hubs inset in one SVG pass")]
 pub(crate) fn render_academic_svg(doc: &AcademicDoc, info: &AcademicInfo) -> String {
     let w = 960.0_f64;
     let h = 560.0_f64;
@@ -3250,12 +3512,13 @@ pub(crate) fn render_academic_svg(doc: &AcademicDoc, info: &AcademicInfo) -> Str
     );
     let _ = writeln!(
         svg,
-        "  <text x=\"28\" y=\"60\" fill=\"#94a3b8\" font-family=\"ui-monospace,monospace\" font-size=\"12\">{} citations | {} authors | {} triples | {} nodes | {} edges | {} warnings</text>",
+        "  <text x=\"28\" y=\"60\" fill=\"#94a3b8\" font-family=\"ui-monospace,monospace\" font-size=\"12\">{} citations | {} authors | {} triples | {} nodes | {} edges | {} components | {} warnings</text>",
         info.citation_count,
         info.unique_authors,
         info.triple_count,
         info.node_count,
         info.edge_count,
+        info.connected_components,
         info.validation_warnings.len()
     );
 
@@ -3307,9 +3570,9 @@ pub(crate) fn render_academic_svg(doc: &AcademicDoc, info: &AcademicInfo) -> Str
         }
     }
 
-    // Right sidebar: publication year histogram
-    svg.push_str("  <rect x=\"640\" y=\"88\" width=\"292\" height=\"436\" rx=\"10\" fill=\"#1e293b\"/>\n");
-    svg.push_str("  <text x=\"658\" y=\"116\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Publication Years</text>\n");
+    // Right sidebar: publication year histogram + #acad-hubs degree centrality inset
+    svg.push_str("  <rect x=\"640\" y=\"88\" width=\"292\" height=\"236\" rx=\"10\" fill=\"#1e293b\"/>\n");
+    svg.push_str("  <text x=\"658\" y=\"114\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"13\" font-weight=\"600\">Publication Years</text>\n");
 
     let mut year_counts: BTreeMap<i32, usize> = BTreeMap::new();
     for c in &doc.citations {
@@ -3318,8 +3581,8 @@ pub(crate) fn render_academic_svg(doc: &AcademicDoc, info: &AcademicInfo) -> Str
         }
     }
     let max_cnt = year_counts.values().copied().max().unwrap_or(1).max(1) as f64;
-    for (idx, (yr, cnt)) in year_counts.iter().rev().take(12).enumerate() {
-        let y = 142.0 + (idx as f64) * 28.0;
+    for (idx, (yr, cnt)) in year_counts.iter().rev().take(6).enumerate() {
+        let y = 132.0 + (idx as f64) * 28.0;
         let bar_w = ((*cnt as f64) / max_cnt) * 165.0;
         let _ = writeln!(
             svg,
@@ -3338,6 +3601,32 @@ pub(crate) fn render_academic_svg(doc: &AcademicDoc, info: &AcademicInfo) -> Str
         );
     }
 
+    svg.push_str("  <g id=\"acad-hubs\">\n");
+    svg.push_str("    <rect x=\"640\" y=\"338\" width=\"292\" height=\"186\" rx=\"10\" fill=\"#1e293b\"/>\n");
+    svg.push_str("    <text x=\"658\" y=\"362\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"13\" font-weight=\"600\">Top Graph Hubs (Degree)</text>\n");
+    let max_deg = info.top_hubs.first().map_or(1, |(_, d)| (*d).max(1)) as f64;
+    for (idx, (lbl, deg)) in info.top_hubs.iter().take(5).enumerate() {
+        let y = 376.0 + (idx as f64) * 27.0;
+        let bar_w = ((*deg as f64) / max_deg) * 110.0;
+        let _ = writeln!(
+            svg,
+            "    <text x=\"658\" y=\"{:.1}\" fill=\"#cbd5e1\" font-family=\"system-ui,sans-serif\" font-size=\"10\">{}</text>",
+            y + 11.0,
+            xml_escape(&truncate_str(lbl, 16))
+        );
+        let _ = writeln!(
+            svg,
+            "    <rect x=\"772\" y=\"{y:.1}\" width=\"{bar_w:.1}\" height=\"14\" rx=\"3\" fill=\"#a78bfa\"/>"
+        );
+        let _ = writeln!(
+            svg,
+            "    <text x=\"{:.1}\" y=\"{:.1}\" fill=\"#94a3b8\" font-family=\"ui-monospace,monospace\" font-size=\"10\">{deg}</text>",
+            778.0 + bar_w,
+            y + 11.0
+        );
+    }
+    svg.push_str("  </g>\n");
+
     svg.push_str("</svg>\n");
     svg
 }
@@ -3346,8 +3635,83 @@ pub(crate) fn render_academic_svg(doc: &AcademicDoc, info: &AcademicInfo) -> Str
 // Text / XML / Turtle Helpers
 // ---------------------------------------------------------------------------
 
+fn expand_bibtex_value(raw: &str, macros: &BTreeMap<String, String>) -> String {
+    if macros.is_empty() {
+        return raw.to_owned();
+    }
+    let lower = raw.trim().to_ascii_lowercase();
+    if let Some(expanded) = macros.get(&lower) {
+        return expanded.clone();
+    }
+    if raw.contains('#') {
+        let mut out = String::new();
+        for part in raw.split('#') {
+            let trimmed = part.trim();
+            let stripped = trimmed
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')));
+            if let Some(lit) = stripped {
+                out.push_str(lit);
+            } else if let Some(val) = macros.get(&trimmed.to_ascii_lowercase()) {
+                out.push_str(val);
+            } else {
+                out.push_str(trimmed);
+            }
+        }
+        return out;
+    }
+    raw.to_owned()
+}
+
 fn clean_tex_braces(s: &str) -> String {
-    collapse_ws(&s.replace(['{', '}'], ""))
+    const ACCENTS: &[(&str, &str)] = &[
+        ("{\\\"a}", "ä"),
+        ("\\\"{a}", "ä"),
+        ("\\\"a", "ä"),
+        ("{\\\"o}", "ö"),
+        ("\\\"{o}", "ö"),
+        ("\\\"o", "ö"),
+        ("{\\\"u}", "ü"),
+        ("\\\"{u}", "ü"),
+        ("\\\"u", "ü"),
+        ("{\\\"A}", "Ä"),
+        ("{\\\"O}", "Ö"),
+        ("{\\\"U}", "Ü"),
+        ("{\\'e}", "é"),
+        ("\\'{e}", "é"),
+        ("\\'e", "é"),
+        ("{\\'a}", "á"),
+        ("\\'a", "á"),
+        ("{\\'i}", "í"),
+        ("\\'i", "í"),
+        ("{\\'o}", "ó"),
+        ("\\'o", "ó"),
+        ("{\\'u}", "ú"),
+        ("\\'u", "ú"),
+        ("{\\`e}", "è"),
+        ("\\`e", "è"),
+        ("{\\`a}", "à"),
+        ("\\`a", "à"),
+        ("{\\^e}", "ê"),
+        ("\\^e", "ê"),
+        ("{\\^o}", "ô"),
+        ("\\^o", "ô"),
+        ("{\\~n}", "ñ"),
+        ("\\~n", "ñ"),
+        ("{\\c{c}}", "ç"),
+        ("\\c{c}", "ç"),
+        ("{\\ss}", "ß"),
+        ("{\\aa}", "å"),
+        ("{\\o}", "ø"),
+    ];
+    let mut decoded = s.to_owned();
+    for &(pat, rep) in ACCENTS {
+        if decoded.contains(pat) {
+            decoded = decoded.replace(pat, rep);
+        }
+    }
+    collapse_ws(&decoded.replace(['{', '}'], ""))
 }
 
 fn collapse_ws(s: &str) -> String {
@@ -3557,20 +3921,48 @@ fn strip_turtle_comment(line: &str, comments_count: &mut usize) -> String {
 fn split_turtle_outside_quotes(s: &str, sep: char) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0usize;
     let mut in_quotes = false;
+    let mut in_triple = false;
     let mut in_iri = false;
+    let mut bracket_depth = 0usize;
     let mut prev_escape = false;
-    for ch in s.chars() {
-        if ch == '"' && !prev_escape && !in_iri {
+    while i < chars.len() {
+        let ch = chars[i];
+        if !in_iri
+            && !prev_escape
+            && ch == '"'
+            && i + 2 < chars.len()
+            && chars[i + 1] == '"'
+            && chars[i + 2] == '"'
+        {
+            if in_triple {
+                in_triple = false;
+            } else if !in_quotes {
+                in_triple = true;
+            }
+            cur.push_str("\"\"\"");
+            i += 3;
+            prev_escape = false;
+            continue;
+        }
+        if ch == '"' && !prev_escape && !in_iri && !in_triple {
             in_quotes = !in_quotes;
             cur.push(ch);
-        } else if !in_quotes && ch == '<' {
+        } else if !in_quotes && !in_triple && ch == '<' {
             in_iri = true;
             cur.push(ch);
-        } else if !in_quotes && ch == '>' {
+        } else if !in_quotes && !in_triple && ch == '>' {
             in_iri = false;
             cur.push(ch);
-        } else if !in_quotes && !in_iri && ch == sep {
+        } else if !in_quotes && !in_triple && !in_iri && ch == '[' {
+            bracket_depth += 1;
+            cur.push(ch);
+        } else if !in_quotes && !in_triple && !in_iri && ch == ']' {
+            bracket_depth = bracket_depth.saturating_sub(1);
+            cur.push(ch);
+        } else if !in_quotes && !in_triple && !in_iri && bracket_depth == 0 && ch == sep {
             if cur.trim().is_empty() {
                 cur.clear();
             } else {
@@ -3580,6 +3972,7 @@ fn split_turtle_outside_quotes(s: &str, sep: char) -> Vec<String> {
             cur.push(ch);
         }
         prev_escape = ch == '\\' && !prev_escape;
+        i += 1;
     }
     if !cur.trim().is_empty() {
         out.push(cur);
@@ -3599,9 +3992,35 @@ fn tokenize_turtle(s: &str) -> Vec<String> {
             break;
         }
         let ch = chars[i];
-        if ch == ';' || ch == ',' {
+        if ch == ';' || ch == ',' || ch == '[' || ch == ']' {
             tokens.push(ch.to_string());
             i += 1;
+            continue;
+        }
+        if ch == '"' && i + 2 < chars.len() && chars[i + 1] == '"' && chars[i + 2] == '"' {
+            let mut tok = String::from("\"\"\"");
+            i += 3;
+            while i < chars.len() {
+                if chars[i] == '"'
+                    && i + 2 < chars.len()
+                    && chars[i + 1] == '"'
+                    && chars[i + 2] == '"'
+                {
+                    tok.push_str("\"\"\"");
+                    i += 3;
+                    break;
+                }
+                tok.push(chars[i]);
+                i += 1;
+            }
+            while i < chars.len()
+                && !chars[i].is_whitespace()
+                && !matches!(chars[i], ';' | ',' | '[' | ']')
+            {
+                tok.push(chars[i]);
+                i += 1;
+            }
+            tokens.push(tok);
             continue;
         }
         if ch == '"' {
@@ -3615,8 +4034,9 @@ fn tokenize_turtle(s: &str) -> Vec<String> {
                     break;
                 }
             }
-            // Capture optional @lang or ^^datatype suffix
-            while i < chars.len() && !chars[i].is_whitespace() && chars[i] != ';' && chars[i] != ','
+            while i < chars.len()
+                && !chars[i].is_whitespace()
+                && !matches!(chars[i], ';' | ',' | '[' | ']')
             {
                 tok.push(chars[i]);
                 i += 1;
@@ -3639,7 +4059,10 @@ fn tokenize_turtle(s: &str) -> Vec<String> {
             continue;
         }
         let mut tok = String::new();
-        while i < chars.len() && !chars[i].is_whitespace() && chars[i] != ';' && chars[i] != ',' {
+        while i < chars.len()
+            && !chars[i].is_whitespace()
+            && !matches!(chars[i], ';' | ',' | '[' | ']')
+        {
             tok.push(chars[i]);
             i += 1;
         }
@@ -3651,6 +4074,12 @@ fn tokenize_turtle(s: &str) -> Vec<String> {
 }
 
 fn unquote_turtle_object(tok: &str) -> (String, bool) {
+    if let Some(rest) = tok.strip_prefix("\"\"\"") {
+        if let Some(end_q) = rest.rfind("\"\"\"") {
+            return (rest[..end_q].replace("\\\"", "\""), true);
+        }
+        return (rest.to_owned(), true);
+    }
     if let Some(rest) = tok.strip_prefix('"') {
         if let Some(end_q) = rest.rfind('"') {
             return (rest[..end_q].replace("\\\"", "\""), true);

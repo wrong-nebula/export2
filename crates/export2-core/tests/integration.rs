@@ -5571,3 +5571,99 @@ fn wave22_academic_citations_latex_and_knowledge_graphs() {
     let _ = inspect_bytes(b"%\x80abc\n", Some(Path::new("bad.enw")));
     let _ = inspect_bytes(b"<graphml><node </node> id=\"x\"></graphml>", Some(Path::new("bad.graphml")));
 }
+
+#[test]
+fn wave22_polish_macros_diacritics_blank_nodes_hubs_styles_and_broken_cites() {
+    use export2_core::{AssetPolicy, check_bytes, compile_natural_language_recipe};
+    use std::path::Path;
+
+    // 1. BibLaTeX @string macro expansion (# concatenation) + LaTeX diacritic decoding
+    let bib = concat!(
+        "@string{neurips = \"Advances in Neural Information Processing Systems\"}\n",
+        "@inproceedings{scholkopf2001,\n",
+        "  title = {Learning with Kernels},\n",
+        "  author = {Sch{\\\"o}lkopf, Bernhard and M{\\\"u}ller, Klaus-Robert and Bengio, Yoshua},\n",
+        "  booktitle = neurips # \" 2001\",\n",
+        "  year = {2001},\n",
+        "  doi = {10.7551/mitpress/4175.001.0001}\n",
+        "}\n"
+    )
+    .as_bytes();
+    let md_ieee = process_bytes(
+        bib,
+        Some(Path::new("macros.bib")),
+        &[Operation::AcadFormatStyle {
+            style: "ieee".to_owned(),
+        }],
+        Some(Format::Markdown),
+        None,
+    )
+    .expect("bib -> ieee markdown");
+    let md_txt = String::from_utf8_lossy(&md_ieee.bytes);
+    assert!(md_txt.contains("Schölkopf"));
+    assert!(md_txt.contains("Müller"));
+    assert!(md_txt.contains("Advances in Neural Information Processing Systems 2001"));
+    assert!(md_txt.contains("[1] "));
+
+    let svg = process_bytes(bib, Some(Path::new("macros.bib")), &[], Some(Format::Svg), None)
+        .expect("bib -> svg");
+    let svg_txt = String::from_utf8_lossy(&svg.bytes);
+    assert!(svg_txt.contains("id=\"acad-hubs\""));
+    let insp = inspect_bytes(bib, Some(Path::new("macros.bib"))).expect("inspect bib");
+    let acad = insp.academic.as_ref().expect("academic info");
+    assert_eq!(acad.connected_components, 1);
+    assert_ne!(acad.top_hubs.len(), 0);
+
+    // 2. RDF Turtle triple-quoted """...""" literals & inline blank nodes [...]
+    let ttl = concat!(
+        "@prefix schema: <https://schema.org/> .\n",
+        "@prefix ex: <https://example.org/kg/> .\n",
+        "ex:paper1 a schema:ScholarlyArticle ;\n",
+        "  schema:name \"\"\"Multi-line\nAbstract. With dots.\"\"\" ;\n",
+        "  schema:author [ schema:name \"Ada Lovelace\" ; schema:affiliation \"Analytical Engine\" ] .\n"
+    )
+    .as_bytes();
+    let ttl_insp = inspect_bytes(ttl, Some(Path::new("bnode.ttl"))).expect("inspect ttl");
+    let ttl_acad = ttl_insp.academic.as_ref().expect("ttl info");
+    assert!(ttl_acad.triple_count >= 5);
+
+    // 3. Broken citation policy (--forbid-acad-broken-citations) + auto-fix via acad-prune-broken-cites
+    let tex_broken = concat!(
+        "\\documentclass{article}\n",
+        "\\title{Citation Check}\n",
+        "\\begin{document}\n",
+        "\\section{Intro}\n",
+        "Valid \\cite{known2024,ghost999} and orphan \\cite{missing123}.\n",
+        "\\begin{thebibliography}{9}\n",
+        "\\bibitem{known2024} Lovelace, Ada (2024). Known Paper.\n",
+        "\\end{thebibliography}\n",
+        "\\end{document}\n"
+    )
+    .as_bytes();
+    let pol = AssetPolicy {
+        forbid_acad_broken_citations: true,
+        ..AssetPolicy::default()
+    };
+    let chk = check_bytes("broken.tex", tex_broken, &pol, true).expect("check + fix broken cites");
+    assert!(chk.fixed);
+    assert_eq!(chk.violations.len(), 0);
+    let fixed_txt = String::from_utf8_lossy(chk.fixed_bytes.as_ref().expect("fixed bytes"));
+    assert!(fixed_txt.contains("\\cite{known2024}"));
+    assert!(!fixed_txt.contains("ghost999"));
+    assert!(!fixed_txt.contains("missing123"));
+
+    // 4. NL compiler triggers for citation style & broken citation pruning
+    let nl = compile_natural_language_recipe("format ieee prune broken cites export to md");
+    assert!(nl
+        .recipe
+        .rules[0]
+        .ops
+        .iter()
+        .any(|o| matches!(o, Operation::AcadFormatStyle { style } if style == "ieee")));
+    assert!(nl
+        .recipe
+        .rules[0]
+        .ops
+        .iter()
+        .any(|o| matches!(o, Operation::AcadPruneBrokenCites)));
+}

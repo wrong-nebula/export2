@@ -600,6 +600,10 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("forbid_acad_missing_doi")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        forbid_acad_broken_citations: args
+            .get("forbid_acad_broken_citations")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -2979,6 +2983,18 @@ fn tool_acad_convert(args: &Value) -> Result<Value, String> {
     {
         ops.push(Operation::AcadCompactGraph);
     }
+    if let Some(style) = args.get("style").and_then(Value::as_str) {
+        ops.push(Operation::AcadFormatStyle {
+            style: style.to_owned(),
+        });
+    }
+    if args
+        .get("prune_broken_cites")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::AcadPruneBrokenCites);
+    }
 
     let report = process_file_with_options_and_progress(
         &input,
@@ -3045,7 +3061,7 @@ fn tool_acad_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 244 formats and 199 operations in one JSON object")]
+#[expect(clippy::too_many_lines, reason = "lists all 244 formats and 201 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -3245,6 +3261,8 @@ fn tool_list_formats() -> Value {
             "acad-sort",
             "acad-redact-authors",
             "acad-compact-graph",
+            "acad-format-style",
+            "acad-prune-broken-cites",
             "optimize",
             "exec",
     ];
@@ -4103,7 +4121,9 @@ fn tool_definitions() -> Value {
                     "sort": { "type": "string", "description": "Sort key: year, author, title, or key." },
                     "descending": { "type": "boolean" },
                     "redact_authors": { "type": "boolean", "description": "Anonymize author names and ORCIDs for double-blind review." },
-                    "compact_graph": { "type": "boolean", "description": "Prune self-loops, duplicate edges, orphan nodes, and unused RDF prefixes." }
+                    "compact_graph": { "type": "boolean", "description": "Prune self-loops, duplicate edges, orphan nodes, and unused RDF prefixes." },
+                    "style": { "type": "string", "description": "Citation style for Markdown/HTML export: apa, ieee, or chicago." },
+                    "prune_broken_cites": { "type": "boolean", "description": "Strip unresolved \\cite{key} and [cite:@key] references missing from the bibliography." }
                 },
                 "required": ["input", "output"]
             }

@@ -1120,6 +1120,12 @@ pub struct AcademicInfo {
     /// Distinct citation entry types present.
     #[serde(default)]
     pub entry_types: Vec<String>,
+    /// Count of undirected connected components across the citation / knowledge graph.
+    #[serde(default)]
+    pub connected_components: usize,
+    /// Top-degree hub nodes (`(label, degree)` pairs, up to 6, sorted descending).
+    #[serde(default)]
+    pub top_hubs: Vec<(String, usize)>,
     /// Up to 24 leading citations or RDF triples for instant inspection.
     #[serde(default)]
     pub preview_items: Vec<AcademicItemPreview>,

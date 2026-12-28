@@ -193,6 +193,9 @@ pub struct AssetPolicy {
     /// Flag citations missing a DOI or manuscripts containing unresolved `\cite{key}` references.
     #[serde(default)]
     pub forbid_acad_missing_doi: bool,
+    /// Flag manuscripts containing unresolved `\cite{key}` or `[cite:@key]` references (auto-fixable via `--fix`).
+    #[serde(default)]
+    pub forbid_acad_broken_citations: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -1153,6 +1156,20 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: false,
         });
     }
+    if policy.forbid_acad_broken_citations
+        && let Some(acad) = &info.academic
+        && !acad.broken_citations.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "acad-broken-citation".to_owned(),
+            message: format!(
+                "academic manuscript has {} unresolved citation key(s): {}",
+                acad.broken_citations.len(),
+                acad.broken_citations.join(", ")
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -1350,6 +1367,9 @@ fn build_fix_ops(
     }
     if has("acad-draft-content") {
         ops.push(Operation::AcadStripDrafts);
+    }
+    if has("acad-broken-citation") {
+        ops.push(Operation::AcadPruneBrokenCites);
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

@@ -1032,6 +1032,22 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("compact graph") || lower.contains("prune orphans") || lower.contains("compact rdf") {
         ops.push(Operation::AcadCompactGraph);
     }
+    if lower.contains("apa style") || lower.contains("format apa") {
+        ops.push(Operation::AcadFormatStyle {
+            style: "apa".to_owned(),
+        });
+    } else if lower.contains("ieee style") || lower.contains("format ieee") {
+        ops.push(Operation::AcadFormatStyle {
+            style: "ieee".to_owned(),
+        });
+    } else if lower.contains("chicago style") || lower.contains("format chicago") {
+        ops.push(Operation::AcadFormatStyle {
+            style: "chicago".to_owned(),
+        });
+    }
+    if lower.contains("prune broken cite") || lower.contains("fix broken citation") || lower.contains("strip broken cite") {
+        ops.push(Operation::AcadPruneBrokenCites);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
