@@ -83,6 +83,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         security: None,
         network: None,
         devops: None,
+        finance: None,
         export_targets: Format::Lottie.export_targets().to_vec(),
     })
 }
@@ -400,6 +401,13 @@ pub(crate) fn process(
             | Operation::DevopsSort { .. }
             | Operation::DevopsExtractImages
             | Operation::DevopsValidateRefs
+            | Operation::FinRedactPii
+            | Operation::FinReconcile
+            | Operation::FinCategorize
+            | Operation::FinConvertCurrency { .. }
+            | Operation::FinFilter { .. }
+            | Operation::FinDedupe
+            | Operation::FinSort { .. }
             | Operation::Exec { .. } => {}
         }
     }

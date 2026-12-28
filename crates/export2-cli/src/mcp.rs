@@ -12,7 +12,7 @@ use export2_core::{
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
     measure_video_quality, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_devops,
-    merge_documents_to_pdf, merge_geo, merge_localizations, merge_logs, merge_music, merge_network,
+    merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations, merge_logs, merge_music, merge_network,
     merge_security, merge_web, pack_atlas,
     probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
@@ -213,6 +213,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "net_merge" => tool_net_merge(args),
         "devops_convert" => tool_devops_convert(args),
         "devops_merge" => tool_devops_merge(args),
+        "fin_convert" => tool_fin_convert(args),
+        "fin_merge" => tool_fin_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -565,6 +567,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .unwrap_or(false),
         forbid_cyclic_devops_deps: args
             .get("forbid_cyclic_devops_deps")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_fin_pii: args
+            .get("forbid_fin_pii")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        require_balanced_ledger: args
+            .get("require_balanced_ledger")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_fin_duplicates: args
+            .get("forbid_fin_duplicates")
             .and_then(Value::as_bool)
             .unwrap_or(false),
     };
@@ -2746,7 +2760,124 @@ fn tool_devops_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 226 formats and 180 operations in one JSON object")]
+fn tool_fin_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+    let mut ops = Vec::new();
+    if args.get("redact_pii").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::FinRedactPii);
+    }
+    if args.get("reconcile").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::FinReconcile);
+    }
+    if args.get("categorize").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::FinCategorize);
+    }
+    if let Some(ccy) = args.get("currency").and_then(Value::as_str) {
+        ops.push(Operation::FinConvertCurrency {
+            target_currency: ccy.to_owned(),
+            rate: args.get("rate").and_then(Value::as_f64).unwrap_or(1.0),
+        });
+    }
+    let query = args.get("query").and_then(Value::as_str).map(str::to_owned);
+    let min_amount = args.get("min_amount").and_then(Value::as_f64);
+    let max_amount = args.get("max_amount").and_then(Value::as_f64);
+    let direction = args.get("direction").and_then(Value::as_str).map(str::to_owned);
+    if query.is_some() || min_amount.is_some() || max_amount.is_some() || direction.is_some() {
+        ops.push(Operation::FinFilter {
+            query,
+            min_amount,
+            max_amount,
+            direction,
+        });
+    }
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::FinDedupe);
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        ops.push(Operation::FinSort {
+            by: by.to_owned(),
+            descending: args.get("descending").and_then(Value::as_bool).unwrap_or(false),
+        });
+    }
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "finance_after": res.after.finance,
+    }))
+}
+
+fn tool_fin_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Ofx);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("statement.ofx")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_finance(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 235 formats and 189 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -2929,6 +3060,13 @@ fn tool_list_formats() -> Value {
             "devops-sort",
             "devops-extract-images",
             "devops-validate-refs",
+            "fin-redact-pii",
+            "fin-reconcile",
+            "fin-categorize",
+            "fin-convert-currency",
+            "fin-filter",
+            "fin-dedupe",
+            "fin-sort",
             "optimize",
             "exec",
     ];
@@ -3724,6 +3862,44 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input DevOps/IaC/schema file paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default k8s)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "fin_convert",
+            "description": "Inspect, reconcile, redact IBAN/account/PAN PII, categorize, convert currency, filter, dedupe, sort, render cashflow SVG/PNG charts or JSON/CSV/XLSX/Markdown/HTML reports, and cross-convert 9 pure-Rust Finance, Accounting & Banking formats (ofx, qif, mt940, camt053, pain001, ach, beancount, ledger, xbrl).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input OFX, QIF, MT940, camt.053, pain.001, NACHA/ACH, Beancount, Ledger, or XBRL file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "redact_pii": { "type": "boolean", "description": "Mask IBANs, account/routing numbers, PANs, and SSNs with ****." },
+                    "reconcile": { "type": "boolean", "description": "Reconcile unbalanced double-entry postings and recompute closing balances." },
+                    "categorize": { "type": "boolean", "description": "Auto-categorize transactions using deterministic merchant/memo rules." },
+                    "currency": { "type": "string", "description": "Target ISO 4217 currency code (e.g. USD, EUR, GBP)." },
+                    "rate": { "type": "number", "description": "Multiplicative FX rate for currency conversion (default 1.0)." },
+                    "query": { "type": "string", "description": "Filter transactions by payee, memo, category, or account substring." },
+                    "min_amount": { "type": "number" },
+                    "max_amount": { "type": "number" },
+                    "direction": { "type": "string", "description": "Direction filter: credit or debit." },
+                    "dedupe": { "type": "boolean", "description": "Deduplicate repeated transactions sharing FITID or (date, amount, payee)." },
+                    "sort": { "type": "string", "description": "Sort key: date, amount, payee, or category." },
+                    "descending": { "type": "boolean" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "fin_merge",
+            "description": "Merge multiple bank statements, payment batches, double-entry ledgers, or XBRL filings into one reconciled output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input finance/accounting file paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default ofx)." }
                 },
                 "required": ["inputs", "output"]
             }

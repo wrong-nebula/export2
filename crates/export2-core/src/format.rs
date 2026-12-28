@@ -60,6 +60,8 @@ pub enum MediaKind {
     Network,
     /// Cloud, `DevOps`, `IaC`, container stacks, CI workflows, and API schemas (`Dockerfile`, `Compose`, `K8s`, `Terraform`, `OpenAPI`, `GraphQL`, `Protobuf`, `GhActions`, `Helm`).
     Devops,
+    /// Finance, accounting, banking statements, payment batches, and filings (`OFX`, `QIF`, `MT940`, `camt.053`, `pain.001`, `NACHA`, `Beancount`, `Ledger`, `XBRL`).
+    Finance,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -533,10 +535,29 @@ pub enum Format {
     GhActions,
     /// Helm Chart / values YAML (`.helm`, `Chart.yaml`, `values.yaml`).
     Helm,
+    /// Open Financial Exchange bank & credit card statement (`.ofx`, `.qfx`).
+    Ofx,
+    /// Quicken Interchange Format statement (`.qif`).
+    Qif,
+    /// SWIFT MT940 structured bank statement (`.mt940`, `.sta`).
+    Mt940,
+    /// ISO 20022 `camt.053` Bank-to-Customer Statement XML (`.camt053`, `.camt`).
+    Camt053,
+    /// ISO 20022 `pain.001` SEPA Credit Transfer Initiation XML (`.pain001`, `.sepa`).
+    Pain001,
+    /// NACHA / ACH US fixed-width payment batch (`.ach`, `.nacha`).
+    #[serde(rename = "ach")]
+    Nacha,
+    /// Beancount plain-text double-entry accounting ledger (`.beancount`).
+    Beancount,
+    /// Ledger / hledger plain-text double-entry journal (`.ledger`, `.journal`).
+    Ledger,
+    /// XBRL / iXBRL financial reporting filing XML (`.xbrl`).
+    Xbrl,
 }
 
 impl Format {
-    /// Returns a slice of all 226 core media formats supported by `export2-core`.
+    /// Returns a slice of all 235 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -576,6 +597,8 @@ impl Format {
             Self::Zeek, Self::Iptables, Self::Haproxy, Self::Nginx,
             Self::Dockerfile, Self::Compose, Self::K8s, Self::Terraform, Self::OpenApi,
             Self::Graphql, Self::Protobuf, Self::GhActions, Self::Helm,
+            Self::Ofx, Self::Qif, Self::Mt940, Self::Camt053, Self::Pain001,
+            Self::Nacha, Self::Beancount, Self::Ledger, Self::Xbrl,
         ]
     }
 }
@@ -1237,6 +1260,25 @@ const DEVOPS_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const FINANCE_EXPORT_TARGETS: &[Format] = &[
+    Format::Ofx,
+    Format::Qif,
+    Format::Mt940,
+    Format::Camt053,
+    Format::Pain001,
+    Format::Nacha,
+    Format::Beancount,
+    Format::Ledger,
+    Format::Xbrl,
+    Format::JsonData,
+    Format::Csv,
+    Format::Xlsx,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1467,6 +1509,15 @@ impl Format {
             Self::Protobuf => "proto",
             Self::GhActions => "gha",
             Self::Helm => "helm",
+            Self::Ofx => "ofx",
+            Self::Qif => "qif",
+            Self::Mt940 => "mt940",
+            Self::Camt053 => "camt053",
+            Self::Pain001 => "pain001",
+            Self::Nacha => "ach",
+            Self::Beancount => "beancount",
+            Self::Ledger => "ledger",
+            Self::Xbrl => "xbrl",
         }
     }
 
@@ -1691,6 +1742,15 @@ impl Format {
             | Self::Protobuf
             | Self::GhActions
             | Self::Helm => MediaKind::Devops,
+            Self::Ofx
+            | Self::Qif
+            | Self::Mt940
+            | Self::Camt053
+            | Self::Pain001
+            | Self::Nacha
+            | Self::Beancount
+            | Self::Ledger
+            | Self::Xbrl => MediaKind::Finance,
         }
     }
 
@@ -1802,6 +1862,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Devops)
     }
 
+    /// Returns `true` when this format is a finance, accounting, banking, or filing format.
+    #[must_use]
+    pub const fn is_finance(self) -> bool {
+        matches!(self.kind(), MediaKind::Finance)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -1835,7 +1901,11 @@ impl Format {
             | Self::X3d
             | Self::XmlData
             | Self::AndroidXml
-            | Self::Xliff => "application/xml",
+            | Self::Xliff
+            | Self::Ofx
+            | Self::Camt053
+            | Self::Pain001
+            | Self::Xbrl => "application/xml",
             Self::SwiftUi => "text/x-swift",
             Self::Html => "text/html",
             Self::Psd => "image/vnd.adobe.photoshop",
@@ -1913,7 +1983,12 @@ impl Format {
             | Self::Dockerfile
             | Self::Terraform
             | Self::Graphql
-            | Self::Protobuf => "text/plain",
+            | Self::Protobuf
+            | Self::Qif
+            | Self::Mt940
+            | Self::Nacha
+            | Self::Beancount
+            | Self::Ledger => "text/plain",
             Self::MusicXml => "application/vnd.recordare.musicxml+xml",
             Self::Mxl => "application/vnd.recordare.musicxml",
             Self::Dxf => "image/vnd.dxf",
@@ -2280,6 +2355,15 @@ impl Format {
             | Self::Protobuf
             | Self::GhActions
             | Self::Helm => DEVOPS_EXPORT_TARGETS,
+            Self::Ofx
+            | Self::Qif
+            | Self::Mt940
+            | Self::Camt053
+            | Self::Pain001
+            | Self::Nacha
+            | Self::Beancount
+            | Self::Ledger
+            | Self::Xbrl => FINANCE_EXPORT_TARGETS,
         }
     }
 
@@ -2439,6 +2523,15 @@ impl Format {
                     "proto" => return Ok(Self::Protobuf),
                     "gha" => return Ok(Self::GhActions),
                     "helm" => return Ok(Self::Helm),
+                    "ofx" | "qfx" => return Ok(Self::Ofx),
+                    "qif" => return Ok(Self::Qif),
+                    "mt940" | "sta" => return Ok(Self::Mt940),
+                    "camt053" | "camt" => return Ok(Self::Camt053),
+                    "pain001" | "sepa" => return Ok(Self::Pain001),
+                    "ach" | "nacha" => return Ok(Self::Nacha),
+                    "beancount" => return Ok(Self::Beancount),
+                    "ledger" | "journal" => return Ok(Self::Ledger),
+                    "xbrl" => return Ok(Self::Xbrl),
                     _ => {}
                 }
             }
@@ -2994,6 +3087,30 @@ impl Format {
         }
         if trimmed.contains("\njobs:") && trimmed.contains("runs-on:") {
             return Some(Self::GhActions);
+        }
+        if trimmed.contains("OFXHEADER:") || trimmed.contains("<OFX>") {
+            return Some(Self::Ofx);
+        }
+        if trimmed.starts_with("!Type:") && trimmed.contains("\n^") {
+            return Some(Self::Qif);
+        }
+        if trimmed.contains(":20:") && trimmed.contains(":61:") {
+            return Some(Self::Mt940);
+        }
+        if trimmed.contains("<BkToCstmrStmt") || trimmed.contains("camt.053") {
+            return Some(Self::Camt053);
+        }
+        if trimmed.contains("<CstmrCdtTrfInitn") || trimmed.contains("pain.001") {
+            return Some(Self::Pain001);
+        }
+        if trimmed.starts_with("101 ") && trimmed.contains("\n5200") && trimmed.contains("\n62") {
+            return Some(Self::Nacha);
+        }
+        if trimmed.contains("option \"operating_currency\"") {
+            return Some(Self::Beancount);
+        }
+        if trimmed.contains("<xbrl") && trimmed.contains("contextRef=") {
+            return Some(Self::Xbrl);
         }
         if trimmed.starts_with("CEF:0|") || trimmed.contains(" CEF:0|") {
             return Some(Self::Cef);
@@ -3918,6 +4035,15 @@ impl fmt::Display for Format {
             Self::Protobuf => "proto",
             Self::GhActions => "gha",
             Self::Helm => "helm",
+            Self::Ofx => "ofx",
+            Self::Qif => "qif",
+            Self::Mt940 => "mt940",
+            Self::Camt053 => "camt053",
+            Self::Pain001 => "pain001",
+            Self::Nacha => "ach",
+            Self::Beancount => "beancount",
+            Self::Ledger => "ledger",
+            Self::Xbrl => "xbrl",
         })
     }
 }
@@ -4161,6 +4287,15 @@ impl FromStr for Format {
             "proto" | "protobuf" => Ok(Self::Protobuf),
             "gha" | "gh-actions" | "github-actions" | "workflow" => Ok(Self::GhActions),
             "helm" | "chart" => Ok(Self::Helm),
+            "ofx" | "qfx" => Ok(Self::Ofx),
+            "qif" => Ok(Self::Qif),
+            "mt940" | "sta" => Ok(Self::Mt940),
+            "camt053" | "camt" => Ok(Self::Camt053),
+            "pain001" | "sepa" => Ok(Self::Pain001),
+            "ach" | "nacha" => Ok(Self::Nacha),
+            "beancount" => Ok(Self::Beancount),
+            "ledger" | "journal" | "hledger" => Ok(Self::Ledger),
+            "xbrl" | "ixbrl" => Ok(Self::Xbrl),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

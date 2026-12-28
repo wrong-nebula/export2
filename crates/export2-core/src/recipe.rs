@@ -2451,6 +2451,47 @@ pub enum Operation {
     DevopsExtractImages,
     /// Prune dangling `depends_on`/`needs`/`COPY --from` references, break dependency cycles, and topologically sort items.
     DevopsValidateRefs,
+    /// Mask IBANs, bank account numbers, routing numbers, PANs, and SSNs in financial statements, payments, and ledgers.
+    FinRedactPii,
+    /// Reconcile unbalanced double-entry postings and recompute closing statement balances (`opening + net`).
+    FinReconcile,
+    /// Auto-categorize transactions (`Income:Revenue`, `Expenses:Cloud`, `Expenses:Dining`, `Expenses:Housing`, `Expenses:Travel`, etc.).
+    FinCategorize,
+    /// Convert transaction and balance amounts to `target_currency` using deterministic FX `rate`.
+    FinConvertCurrency {
+        /// ISO 4217 target currency code (`USD`, `EUR`, `GBP`, etc.).
+        #[serde(default = "default_fin_currency")]
+        target_currency: String,
+        /// Multiplicative FX exchange rate (defaults to `1.0`).
+        #[serde(default = "default_fin_rate")]
+        rate: f64,
+    },
+    /// Filter financial transactions by query, amount bounds, or direction (`"credit"` / `"debit"`).
+    FinFilter {
+        /// Substring matched against payee, memo, category, or account.
+        #[serde(default)]
+        query: Option<String>,
+        /// Minimum absolute transaction amount.
+        #[serde(default)]
+        min_amount: Option<f64>,
+        /// Maximum absolute transaction amount.
+        #[serde(default)]
+        max_amount: Option<f64>,
+        /// Direction filter (`"credit"` / `"debit"`).
+        #[serde(default)]
+        direction: Option<String>,
+    },
+    /// Deduplicate repeated transactions sharing `FITID` or `(date, amount, payee)`.
+    FinDedupe,
+    /// Sort financial transactions by `"date"`, `"amount"`, `"payee"`, or `"category"`.
+    FinSort {
+        /// Sort key (`"date"`, `"amount"`, `"payee"`, or `"category"`).
+        #[serde(default = "default_fin_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2473,6 +2514,18 @@ fn default_devops_pin_tag() -> String {
 
 fn default_devops_sort_by() -> String {
     "name".to_owned()
+}
+
+fn default_fin_currency() -> String {
+    "USD".to_owned()
+}
+
+const fn default_fin_rate() -> f64 {
+    1.0
+}
+
+fn default_fin_sort_by() -> String {
+    "date".to_owned()
 }
 
 const fn default_music_quantize_grid() -> u16 {
@@ -2998,6 +3051,13 @@ impl Operation {
             Self::DevopsSort { .. } => "devops-sort",
             Self::DevopsExtractImages => "devops-extract-images",
             Self::DevopsValidateRefs => "devops-validate-refs",
+            Self::FinRedactPii => "fin-redact-pii",
+            Self::FinReconcile => "fin-reconcile",
+            Self::FinCategorize => "fin-categorize",
+            Self::FinConvertCurrency { .. } => "fin-convert-currency",
+            Self::FinFilter { .. } => "fin-filter",
+            Self::FinDedupe => "fin-dedupe",
+            Self::FinSort { .. } => "fin-sort",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

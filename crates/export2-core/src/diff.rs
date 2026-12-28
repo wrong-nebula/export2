@@ -160,6 +160,27 @@ pub struct DevopsDiff {
     pub breaking_changes: Vec<String>,
 }
 
+/// Structural, cashflow, balance, and PII diff between two financial statements, payment batches, ledgers, or XBRL filings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FinanceDiff {
+    /// Transaction count in `before`.
+    pub txn_count_before: usize,
+    /// Transaction count in `after`.
+    pub txn_count_after: usize,
+    /// Change in net cashflow (`after - before`).
+    pub net_cashflow_delta: f64,
+    /// Change in unmasked PII findings (`after - before`).
+    pub pii_delta: i64,
+    /// Change in unbalanced entries/mismatches (`after - before`).
+    pub unbalanced_delta: i64,
+    /// Transactions present in `after` but not `before` (up to 16).
+    #[serde(default)]
+    pub added_txns: Vec<String>,
+    /// Transactions present in `before` but not `after` (up to 16).
+    #[serde(default)]
+    pub removed_txns: Vec<String>,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -209,6 +230,9 @@ pub struct AssetDiff {
     /// Structural, pinning, secret-leak, and hardening diff when comparing two `DevOps`/`IaC`/schema files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub devops_diff: Option<DevopsDiff>,
+    /// Structural, cashflow, reconciliation, and PII diff when comparing two finance/banking/accounting files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finance_diff: Option<FinanceDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -321,6 +345,12 @@ pub fn diff_bytes(
         None
     };
 
+    let finance_diff = if before.format.is_finance() && after.format.is_finance() {
+        crate::engines::finance::diff_finance(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -348,6 +378,7 @@ pub fn diff_bytes(
             security_diff,
             network_diff,
             devops_diff,
+            finance_diff,
         },
         heatmap_png,
     })

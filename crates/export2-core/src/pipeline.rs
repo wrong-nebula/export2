@@ -19,9 +19,9 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    archive, audio, bio, cad, codegen, data, devops, document, font, formats_ext, geo, glb,
-    localization, logs, lottie, mesh_pro, music, network, palette, photo, psd, raster, security,
-    subtitle, svg, video, web,
+    archive, audio, bio, cad, codegen, data, devops, document, finance, font, formats_ext, geo,
+    glb, localization, logs, lottie, mesh_pro, music, network, palette, photo, psd, raster,
+    security, subtitle, svg, video, web,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -290,6 +290,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Protobuf
         | Format::GhActions
         | Format::Helm => devops::inspect(format, bytes),
+        Format::Ofx
+        | Format::Qif
+        | Format::Mt940
+        | Format::Camt053
+        | Format::Pain001
+        | Format::Nacha
+        | Format::Beancount
+        | Format::Ledger
+        | Format::Xbrl => finance::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -822,6 +831,15 @@ pub fn process_bytes_with_options(
         | Format::Protobuf
         | Format::GhActions
         | Format::Helm => devops::process(source_format, bytes, ops, output_format)?,
+        Format::Ofx
+        | Format::Qif
+        | Format::Mt940
+        | Format::Camt053
+        | Format::Pain001
+        | Format::Nacha
+        | Format::Beancount
+        | Format::Ledger
+        | Format::Xbrl => finance::process(source_format, bytes, ops, output_format)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

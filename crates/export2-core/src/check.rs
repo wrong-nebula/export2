@@ -172,6 +172,15 @@ pub struct AssetPolicy {
     /// Flag circular dependency chains across stages, Compose services, Terraform resources, CI jobs, or schemas.
     #[serde(default)]
     pub forbid_cyclic_devops_deps: bool,
+    /// Flag unmasked IBANs, account/routing numbers, PANs, or SSNs in financial statements, payments, or ledgers.
+    #[serde(default)]
+    pub forbid_fin_pii: bool,
+    /// Flag unbalanced double-entry postings or opening/closing statement balance mismatches.
+    #[serde(default)]
+    pub require_balanced_ledger: bool,
+    /// Flag duplicate financial transactions sharing `FITID` or `(date, amount, payee)`.
+    #[serde(default)]
+    pub forbid_fin_duplicates: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -1037,6 +1046,46 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if policy.forbid_fin_pii
+        && let Some(fin) = &info.finance
+        && !fin.pii_findings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "fin-pii".to_owned(),
+            message: format!(
+                "financial file exposes {} unmasked PII identifier(s): {}",
+                fin.pii_findings.len(),
+                fin.pii_findings.first().map_or("", String::as_str)
+            ),
+            fixable: true,
+        });
+    }
+    if policy.require_balanced_ledger
+        && let Some(fin) = &info.finance
+        && fin.unbalanced_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "fin-unbalanced".to_owned(),
+            message: format!(
+                "financial ledger/statement has {} unbalanced entry or balance mismatch(es)",
+                fin.unbalanced_count
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_fin_duplicates
+        && let Some(fin) = &info.finance
+        && fin.duplicate_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "fin-duplicates".to_owned(),
+            message: format!(
+                "financial statement contains {} duplicate transaction(s)",
+                fin.duplicate_count
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -1222,6 +1271,15 @@ fn build_fix_ops(
     }
     if has("devops-cyclic-deps") {
         ops.push(Operation::DevopsValidateRefs);
+    }
+    if has("fin-pii") {
+        ops.push(Operation::FinRedactPii);
+    }
+    if has("fin-unbalanced") {
+        ops.push(Operation::FinReconcile);
+    }
+    if has("fin-duplicates") {
+        ops.push(Operation::FinDedupe);
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

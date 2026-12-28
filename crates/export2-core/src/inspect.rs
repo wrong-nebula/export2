@@ -73,6 +73,9 @@ pub struct AssetInspection {
     /// Structural, pinning, secret-leak, and hardening summary for `DevOps`, `IaC`, container, and API schema files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub devops: Option<DevopsInfo>,
+    /// Cashflow, balance, reconciliation, and PII audit summary for finance, accounting, banking, and filing files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finance: Option<FinanceInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -107,6 +110,7 @@ impl AssetInspection {
             security: None,
             network: None,
             devops: None,
+            finance: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -989,4 +993,57 @@ pub struct DevopsInfo {
     /// Up to 24 leading item summaries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_items: Vec<DevopsItemPreview>,
+}
+
+/// Preview record for a single bank transaction, payment instruction, ledger entry, or XBRL fact.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FinanceTxnPreview {
+    /// Posting or execution date (`YYYY-MM-DD`).
+    pub date: String,
+    /// Payee, merchant, beneficiary, or XBRL concept name.
+    pub payee: String,
+    /// Signed transaction amount (positive = inflow/credit, negative = outflow/debit).
+    pub amount: f64,
+    /// ISO 4217 currency code (`USD`, `EUR`, `GBP`, etc.).
+    pub currency: String,
+    /// Assigned accounting category (`Expenses:Cloud`, `Income:Revenue`, etc.).
+    pub category: String,
+    /// Whether this transaction's double-entry postings balance to zero.
+    pub balanced: bool,
+}
+
+/// Cashflow, reconciliation, duplicate, and PII audit summary for finance, banking, and accounting files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FinanceInfo {
+    /// Subdomain kind (`"statement"`, `"payment"`, `"ledger"`, `"filing"`).
+    pub fin_kind: String,
+    /// Primary ISO 4217 currency code (`USD`, `EUR`, `GBP`, etc.).
+    pub currency: String,
+    /// Total transactions, payment instructions, ledger entries, or XBRL facts.
+    pub transaction_count: usize,
+    /// Sum of all positive credit/inflow entries.
+    pub total_inflow: f64,
+    /// Sum of absolute values of all negative debit/outflow entries.
+    pub total_outflow: f64,
+    /// Net cashflow (`total_inflow - total_outflow`).
+    pub net_cashflow: f64,
+    /// Opening statement balance when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_balance: Option<f64>,
+    /// Closing statement balance when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closing_balance: Option<f64>,
+    /// Count of unbalanced double-entry transactions or statement balance mismatches.
+    pub unbalanced_count: usize,
+    /// Count of duplicate transactions sharing `FITID` or `(date, amount, payee)`.
+    pub duplicate_count: usize,
+    /// Unmasked IBAN, account/routing number, PAN, or SSN PII findings (up to 16).
+    #[serde(default)]
+    pub pii_findings: Vec<String>,
+    /// Top categories ranked by absolute cashflow (`(category, net_amount)` pairs, up to 12).
+    #[serde(default)]
+    pub categories: Vec<(String, f64)>,
+    /// Up to 24 leading transactions for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_txns: Vec<FinanceTxnPreview>,
 }

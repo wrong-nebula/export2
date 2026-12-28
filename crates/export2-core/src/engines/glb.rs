@@ -98,6 +98,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         security: None,
         network: None,
         devops: None,
+        finance: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -563,6 +564,13 @@ fn apply_3d_op(
         | Operation::DevopsSort { .. }
         | Operation::DevopsExtractImages
         | Operation::DevopsValidateRefs
+        | Operation::FinRedactPii
+        | Operation::FinReconcile
+        | Operation::FinCategorize
+        | Operation::FinConvertCurrency { .. }
+        | Operation::FinFilter { .. }
+        | Operation::FinDedupe
+        | Operation::FinSort { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1239,6 +1247,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         security: None,
         network: None,
         devops: None,
+        finance: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1281,6 +1290,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         security: None,
         network: None,
         devops: None,
+        finance: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

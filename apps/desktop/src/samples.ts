@@ -2658,6 +2658,147 @@ export function getSampleAssets(): SampleAsset[] {
           "  WEBHOOK_SECRET: secret_helm_token_99\n",
       ),
     },
+    {
+      id: "sample-ofx",
+      label: "OFX Bank Statement",
+      name: "checking.ofx",
+      kindLabel: "OFX · Bank Statement + PII",
+      bytesBase64: utf8ToBase64(
+        "OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\n\n<OFX>\n<BANKMSGSRSV1>\n<STMTTRNRS>\n<STMTRS>\n<CURDEF>USD</CURDEF>\n<BANKACCTFROM>\n<BANKID>021000021</BANKID>\n<ACCTID>9876543210</ACCTID>\n<ACCTTYPE>CHECKING</ACCTTYPE>\n</BANKACCTFROM>\n<BANKTRANLIST>\n" +
+          "<STMTTRN>\n<TRNTYPE>CREDIT</TRNTYPE>\n<DTPOSTED>20260105</DTPOSTED>\n<TRNAMT>8500.00</TRNAMT>\n<FITID>FIT-1001</FITID>\n<NAME>Stripe Payout</NAME>\n<MEMO>January SaaS revenue</MEMO>\n</STMTTRN>\n" +
+          "<STMTTRN>\n<TRNTYPE>DEBIT</TRNTYPE>\n<DTPOSTED>20260108</DTPOSTED>\n<TRNAMT>-420.50</TRNAMT>\n<FITID>FIT-1002</FITID>\n<NAME>AWS Cloud</NAME>\n<MEMO>Compute invoice card 4111111111111111</MEMO>\n</STMTTRN>\n" +
+          "<STMTTRN>\n<TRNTYPE>DEBIT</TRNTYPE>\n<DTPOSTED>20260108</DTPOSTED>\n<TRNAMT>-420.50</TRNAMT>\n<FITID>FIT-1002</FITID>\n<NAME>AWS Cloud</NAME>\n<MEMO>Compute invoice duplicate</MEMO>\n</STMTTRN>\n" +
+          "<STMTTRN>\n<TRNTYPE>DEBIT</TRNTYPE>\n<DTPOSTED>20260112</DTPOSTED>\n<TRNAMT>-24.75</TRNAMT>\n<FITID>FIT-1003</FITID>\n<NAME>Blue Bottle Coffee</NAME>\n<MEMO>Team espresso</MEMO>\n</STMTTRN>\n" +
+          "</BANKTRANLIST>\n<LEDGERBAL>\n<BALAMT>7634.25</BALAMT>\n<DTASOF>20260131</DTASOF>\n</LEDGERBAL>\n</STMTRS>\n</STMTTRNRS>\n</BANKMSGSRSV1>\n</OFX>\n",
+      ),
+    },
+    {
+      id: "sample-qif",
+      label: "QIF Checking",
+      name: "bank.qif",
+      kindLabel: "QIF · Quicken Statement",
+      bytesBase64: utf8ToBase64(
+        "!Type:Bank\n" +
+          "D01/10/2026\nT5200.00\nPAcme Payroll\nMMonthly salary\nLIncome:Revenue\n^\n" +
+          "D01/12/2026\nT-1850.00\nPMetro Office Lease\nMStudio rent\nLExpenses:Housing\n^\n" +
+          "D01/14/2026\nT-89.40\nPWhole Foods Market\nMGroceries\nLExpenses:Dining\n^\n",
+      ),
+    },
+    {
+      id: "sample-mt940",
+      label: "SWIFT MT940",
+      name: "statement.mt940",
+      kindLabel: "MT940 · SWIFT Bank Statement",
+      bytesBase64: utf8ToBase64(
+        ":20:STMT202601\n" +
+          ":25:DE89370400440532013000\n" +
+          ":28C:00012/001\n" +
+          ":60F:C260101EUR10000,00\n" +
+          ":61:260105C3400,00NTRFINV202601\n" +
+          ":86:Enterprise Client GmbH/Invoice 2026-01\n" +
+          ":61:260109D195,50NTRFAWS88\n" +
+          ":86:Cloudflare Europe/CDN billing\n" +
+          ":62F:C260131EUR13204,50\n",
+      ),
+    },
+    {
+      id: "sample-camt053",
+      label: "ISO 20022 camt.053",
+      name: "eu-bank.camt053",
+      kindLabel: "CAMT.053 · ISO 20022 Statement",
+      bytesBase64: utf8ToBase64(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+          "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.053.001.08\">\n" +
+          "  <BkToCstmrStmt><Stmt><Id>STMT-EU-01</Id>\n" +
+          "    <Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>\n" +
+          "    <Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy=\"EUR\">5000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd></Bal>\n" +
+          "    <Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy=\"EUR\">6810.00</Amt><CdtDbtInd>CRDT</CdtDbtInd></Bal>\n" +
+          "    <Ntry><Amt Ccy=\"EUR\">2100.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-01-11</Dt></BookgDt><AcctSvcrRef>E2E-101</AcctSvcrRef><NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Nordic SaaS AB</Nm></Cdtr></RltdPties><RmtInf><Ustrd>Annual license</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>\n" +
+          "    <Ntry><Amt Ccy=\"EUR\">290.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><BookgDt><Dt>2026-01-13</Dt></BookgDt><AcctSvcrRef>E2E-102</AcctSvcrRef><NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Lufthansa Airline</Nm></Cdtr></RltdPties><RmtInf><Ustrd>Berlin flight</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>\n" +
+          "  </Stmt></BkToCstmrStmt>\n</Document>\n",
+      ),
+    },
+    {
+      id: "sample-pain001",
+      label: "SEPA pain.001",
+      name: "sepa-batch.pain001",
+      kindLabel: "PAIN.001 · SEPA Credit Transfer",
+      bytesBase64: utf8ToBase64(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+          "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:pain.001.001.09\">\n" +
+          "  <CstmrCdtTrfInitn>\n" +
+          "    <GrpHdr><MsgId>SEPA-2026-01</MsgId><NbOfTxs>2</NbOfTxs><CtrlSum>1750.00</CtrlSum></GrpHdr>\n" +
+          "    <PmtInf><PmtInfId>PMT-1</PmtInfId><ReqdExctnDt>2026-01-20</ReqdExctnDt><DbtrAcct><Id><IBAN>DE89370400440532013000</IBAN></Id></DbtrAcct>\n" +
+          "      <CdtTrfTxInf><PmtId><EndToEndId>PAY-01</EndToEndId></PmtId><Amt><InstdAmt Ccy=\"EUR\">1250.00</InstdAmt></Amt><Cdtr><Nm>Design Studio Paris</Nm></Cdtr><CdtrAcct><Id><IBAN>FR7630006000011234567890189</IBAN></Id></CdtrAcct><RmtInf><Ustrd>Q1 brand sprint</Ustrd></RmtInf></CdtTrfTxInf>\n" +
+          "      <CdtTrfTxInf><PmtId><EndToEndId>PAY-02</EndToEndId></PmtId><Amt><InstdAmt Ccy=\"EUR\">500.00</InstdAmt></Amt><Cdtr><Nm>Cloudflare EU</Nm></Cdtr><CdtrAcct><Id><IBAN>NL91ABNA0417164300</IBAN></Id></CdtrAcct><RmtInf><Ustrd>Workers enterprise</Ustrd></RmtInf></CdtTrfTxInf>\n" +
+          "    </PmtInf>\n  </CstmrCdtTrfInitn>\n</Document>\n",
+      ),
+    },
+    {
+      id: "sample-nacha",
+      label: "NACHA ACH Batch",
+      name: "payroll.ach",
+      kindLabel: "ACH · NACHA 94-Col Payment Batch",
+      bytesBase64: utf8ToBase64(
+        "101 021000021 1234567892601151200A094101FIRST EXAMPLE BANK     ACME LABS INC                  \n" +
+          "5200ACME LABS INC                       1234567890PPDPAYROLL   260115260115   1021000020000001\n" +
+          "622021000021123456789012     0000325000EMP001         JORDAN RIVERA           0021000020000001\n" +
+          "627021000021987654321098     0000045000VND002         AWS CLOUD BILLING       0021000020000002\n" +
+          "820000000200042000040000000450000000003250001234567890                         021000020000001\n" +
+          "9000001000001000000020004200004000000045000000000325000                                       \n",
+      ),
+    },
+    {
+      id: "sample-beancount",
+      label: "Beancount Ledger",
+      name: "books.beancount",
+      kindLabel: "BEANCOUNT · Double-Entry Ledger",
+      bytesBase64: utf8ToBase64(
+        "option \"operating_currency\" \"USD\"\n\n" +
+          "2026-01-05 * \"Stripe Payout\" \"Monthly subscriptions\"\n" +
+          "  Assets:Checking  4800.00 USD\n" +
+          "  Income:Revenue  -4800.00 USD\n\n" +
+          "2026-01-10 * \"AWS Cloud\" \"Unbalanced staging entry\"\n" +
+          "  Assets:Checking  -312.40 USD\n" +
+          "  Expenses:Cloud  300.00 USD\n\n" +
+          "2026-01-14 * \"Blue Bottle Coffee\" \"Client meeting\"\n" +
+          "  Assets:Checking  -18.50 USD\n" +
+          "  Expenses:Dining  18.50 USD\n",
+      ),
+    },
+    {
+      id: "sample-ledger",
+      label: "Ledger Journal",
+      name: "studio.ledger",
+      kindLabel: "LEDGER · hledger Double-Entry",
+      bytesBase64: utf8ToBase64(
+        "2026-01-04 * Client Retainer  ; January milestone\n" +
+          "    Assets:Checking    6400.00 USD\n" +
+          "    Income:Revenue    -6400.00 USD\n\n" +
+          "2026-01-09 * Studio Office Lease  ; Monthly rent\n" +
+          "    Assets:Checking   -2100.00 USD\n" +
+          "    Expenses:Housing   2100.00 USD\n\n" +
+          "2026-01-15 * GitHub Actions  ; CI runner minutes\n" +
+          "    Assets:Checking     -48.00 USD\n" +
+          "    Expenses:Cloud       48.00 USD\n",
+      ),
+    },
+    {
+      id: "sample-xbrl",
+      label: "XBRL Filing",
+      name: "fy2026.xbrl",
+      kindLabel: "XBRL · US-GAAP Financial Filing",
+      bytesBase64: utf8ToBase64(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+          "<xbrl xmlns=\"http://www.xbrl.org/2003/instance\" xmlns:iso4217=\"http://www.xbrl.org/2003/iso4217\" xmlns:us-gaap=\"http://fasb.org/us-gaap/2026\">\n" +
+          "  <context id=\"FY2026\"><entity><identifier scheme=\"http://www.sec.gov/CIK\">0001999999</identifier></entity><period><startDate>2026-01-01</startDate><endDate>2026-12-31</endDate></period></context>\n" +
+          "  <unit id=\"U1\"><measure>iso4217:USD</measure></unit>\n" +
+          "  <us-gaap:Revenues contextRef=\"FY2026\" unitRef=\"U1\" decimals=\"2\">1420000.00</us-gaap:Revenues>\n" +
+          "  <us-gaap:OperatingExpenses contextRef=\"FY2026\" unitRef=\"U1\" decimals=\"2\">-890000.00</us-gaap:OperatingExpenses>\n" +
+          "  <us-gaap:NetIncomeLoss contextRef=\"FY2026\" unitRef=\"U1\" decimals=\"2\">530000.00</us-gaap:NetIncomeLoss>\n" +
+          "</xbrl>\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

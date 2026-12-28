@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1550,6 +1550,55 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "devops-validate-refs" }),
   },
   {
+    key: "fin-redact-pii",
+    label: "Redact IBAN & Account PII",
+    desc: "Mask IBANs, bank account/routing numbers, 13-19 digit PANs, and SSNs with ****",
+    group: "Finance & Accounting",
+    create: () => ({ op: "fin-redact-pii" }),
+  },
+  {
+    key: "fin-reconcile",
+    label: "Reconcile Ledger & Balances",
+    desc: "Balance double-entry postings and recompute closing statement balances (opening + net)",
+    group: "Finance & Accounting",
+    create: () => ({ op: "fin-reconcile" }),
+  },
+  {
+    key: "fin-categorize",
+    label: "Auto-Categorize Transactions",
+    desc: "Tag entries with Income:Revenue, Expenses:Cloud, Expenses:Dining, Housing, or Travel",
+    group: "Finance & Accounting",
+    create: () => ({ op: "fin-categorize" }),
+  },
+  {
+    key: "fin-convert-currency",
+    label: "Convert Currency (FX)",
+    desc: "Convert transaction and balance amounts to a target ISO 4217 currency with a fixed FX rate",
+    group: "Finance & Accounting",
+    create: () => ({ op: "fin-convert-currency", target_currency: "USD", rate: 1.08 }),
+  },
+  {
+    key: "fin-filter",
+    label: "Filter Transactions",
+    desc: "Keep entries matching payee/memo/category query, min/max amount, or credit/debit direction",
+    group: "Finance & Accounting",
+    create: () => ({ op: "fin-filter", query: null, min_amount: null, max_amount: null, direction: null }),
+  },
+  {
+    key: "fin-dedupe",
+    label: "Dedupe Transactions",
+    desc: "Remove duplicate entries sharing FITID or (date, amount, payee)",
+    group: "Finance & Accounting",
+    create: () => ({ op: "fin-dedupe" }),
+  },
+  {
+    key: "fin-sort",
+    label: "Sort Transactions",
+    desc: "Order bank statements, payments, or ledger entries by date, amount, payee, or category",
+    group: "Finance & Accounting",
+    create: () => ({ op: "fin-sort", by: "date", descending: false }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1914,6 +1963,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   security: ["sec-strip-private-keys", "sec-filter-expired", "sec-redact-claims", "sec-normalize"],
   network: ["net-anonymize-ip", "net-strip-payload", "net-dedupe", "net-sort"],
   devops: ["devops-pin-versions", "devops-redact-secrets", "devops-harden", "devops-sort"],
+  finance: ["fin-redact-pii", "fin-reconcile", "fin-categorize", "fin-dedupe"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -3273,6 +3323,7 @@ export function App() {
       security: ["svg", "pem", "jwks", "jsondata", "markdown"],
       network: ["svg", "pcapng", "netflow", "zeek", "jsondata"],
       devops: ["svg", "k8s", "compose", "openapi", "markdown"],
+      finance: ["svg", "ofx", "beancount", "xlsx", "csv"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -10437,6 +10488,83 @@ function OperationEditor({
                 { value: "kind", label: "Kind" },
                 { value: "risk", label: "Security Risk" },
                 { value: "deps", label: "Dependency Order (Topo)" },
+              ]}
+              onChange={(next) => onChange({ ...op, by: next })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "fin-convert-currency" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Currency</span>
+            <Input
+              value={op.target_currency}
+              placeholder="USD"
+              onChange={(e) => onChange({ ...op, target_currency: e.target.value.toUpperCase() || "USD" })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>FX Rate</span>
+            <Input
+              type="number"
+              step={0.01}
+              min={0.0001}
+              numeric
+              value={op.rate}
+              onChange={(e) => onChange({ ...op, rate: Math.max(0.0001, Number(e.target.value) || 1) })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "fin-filter" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Query</span>
+            <Input
+              value={op.query ?? ""}
+              placeholder="AWS, Stripe"
+              onChange={(e) => onChange({ ...op, query: e.target.value || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Direction</span>
+            <Select
+              ariaLabel="Transaction direction"
+              value={op.direction ?? ""}
+              options={[
+                { value: "", label: "All" },
+                { value: "credit", label: "Credits (+)" },
+                { value: "debit", label: "Debits (-)" },
+              ]}
+              onChange={(next) => onChange({ ...op, direction: next || null })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "fin-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort By</span>
+            <Select
+              ariaLabel="Sort transactions by"
+              value={op.by}
+              options={[
+                { value: "date", label: "Date" },
+                { value: "amount", label: "Amount" },
+                { value: "payee", label: "Payee" },
+                { value: "category", label: "Category" },
               ]}
               onChange={(next) => onChange({ ...op, by: next })}
             />

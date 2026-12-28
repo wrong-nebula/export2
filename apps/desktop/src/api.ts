@@ -19,6 +19,7 @@ import {
   wasmSecMerge,
   wasmNetMerge,
   wasmDevopsMerge,
+  wasmFinMerge,
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
@@ -337,6 +338,15 @@ const FORMAT_MIME: Record<Format, string> = {
   proto: "text/plain",
   gha: "application/yaml",
   helm: "application/yaml",
+  ofx: "application/xml",
+  qif: "text/plain",
+  mt940: "text/plain",
+  camt053: "application/xml",
+  pain001: "application/xml",
+  ach: "text/plain",
+  beancount: "text/plain",
+  ledger: "text/plain",
+  xbrl: "application/xml",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1666,6 +1676,34 @@ export async function combineMergeDevops(params: {
   };
 }
 
+export async function combineMergeFinance(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  transactionCount: number;
+  netCashflow: number;
+  piiFindings: number;
+}> {
+  const res = await wasmFinMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    transactionCount: res.transactionCount,
+    netCashflow: res.netCashflow,
+    piiFindings: res.piiFindings,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1858,6 +1896,22 @@ export function buildCliCommand(
     !hasSecOp &&
     !hasNetOp &&
     ops.some((o) => o.op.startsWith("devops-"));
+  const hasFinOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    !hasLogOp &&
+    !hasSecOp &&
+    !hasNetOp &&
+    !hasDevopsOp &&
+    ops.some((o) => o.op.startsWith("fin-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1873,6 +1927,7 @@ export function buildCliCommand(
     !hasSecOp &&
     !hasNetOp &&
     !hasDevopsOp &&
+    !hasFinOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1909,9 +1964,11 @@ export function buildCliCommand(
                             ? "net"
                             : hasDevopsOp
                               ? "devops"
-                              : hasPhotoOp
-                                ? "photo"
-                                : "convert";
+                              : hasFinOp
+                                ? "fin"
+                                : hasPhotoOp
+                                  ? "photo"
+                                  : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -2178,6 +2235,36 @@ export function buildCliCommand(
           break;
         case "devops-validate-refs":
           parts.push("--validate-refs");
+          break;
+      }
+      continue;
+    }
+    if (hasFinOp) {
+      switch (op.op) {
+        case "fin-redact-pii":
+          parts.push("--redact-pii");
+          break;
+        case "fin-reconcile":
+          parts.push("--reconcile");
+          break;
+        case "fin-categorize":
+          parts.push("--categorize");
+          break;
+        case "fin-convert-currency":
+          parts.push(`--currency ${shellQuote(op.target_currency)} --rate ${op.rate}`);
+          break;
+        case "fin-filter":
+          if (op.query) parts.push(`--query ${shellQuote(op.query)}`);
+          if (op.min_amount != null) parts.push(`--min-amount ${op.min_amount}`);
+          if (op.max_amount != null) parts.push(`--max-amount ${op.max_amount}`);
+          if (op.direction) parts.push(`--direction ${shellQuote(op.direction)}`);
+          break;
+        case "fin-dedupe":
+          parts.push("--dedupe");
+          break;
+        case "fin-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
           break;
       }
       continue;
@@ -3112,6 +3199,17 @@ export function buildYamlRecipe(
         if (op.kind) lines.push(`        kind: ${JSON.stringify(op.kind)}`);
         if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
       } else if (op.op === "devops-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "fin-convert-currency") {
+        lines.push(`        target_currency: ${JSON.stringify(op.target_currency)}`);
+        lines.push(`        rate: ${op.rate}`);
+      } else if (op.op === "fin-filter") {
+        if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
+        if (op.min_amount != null) lines.push(`        min_amount: ${op.min_amount}`);
+        if (op.max_amount != null) lines.push(`        max_amount: ${op.max_amount}`);
+        if (op.direction) lines.push(`        direction: ${JSON.stringify(op.direction)}`);
+      } else if (op.op === "fin-sort") {
         lines.push(`        by: ${JSON.stringify(op.by)}`);
         lines.push(`        descending: ${op.descending}`);
       }
