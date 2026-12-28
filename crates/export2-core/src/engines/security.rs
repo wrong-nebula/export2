@@ -96,6 +96,7 @@ pub(crate) fn inspect(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         log: None,
         security: Some(info),
         network: None,
+        devops: None,
         export_targets: format.export_targets().to_vec(),
     })
 }

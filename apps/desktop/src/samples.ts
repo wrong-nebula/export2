@@ -2436,6 +2436,228 @@ export function getSampleAssets(): SampleAsset[] {
           "}\n",
       ),
     },
+    {
+      id: "sample-dockerfile",
+      label: "Dockerfile",
+      name: "app.dockerfile",
+      kindLabel: "DOCKERFILE · Multi-Stage + Secrets",
+      bytesBase64: utf8ToBase64(
+        "FROM rust:latest AS builder\n" +
+          "WORKDIR /app\n" +
+          "ENV API_TOKEN=sk_live_demo994411223344\n" +
+          "RUN cargo build --release\n\n" +
+          "FROM debian:latest AS runtime\n" +
+          "COPY --from=builder /app/target/release/app /usr/local/bin/app\n" +
+          "EXPOSE 8080\n" +
+          "CMD [\"app\"]\n",
+      ),
+    },
+    {
+      id: "sample-compose",
+      label: "Docker Compose",
+      name: "stack.compose",
+      kindLabel: "COMPOSE · Multi-Service Stack",
+      bytesBase64: utf8ToBase64(
+        "services:\n" +
+          "  api:\n" +
+          "    image: ghcr.io/export2/api:latest\n" +
+          "    ports:\n" +
+          "      - \"8080:8080\"\n" +
+          "    depends_on:\n" +
+          "      - db\n" +
+          "    environment:\n" +
+          "      DB_PASSWORD: super_secret_pw\n" +
+          "      NODE_ENV: production\n" +
+          "  db:\n" +
+          "    image: postgres:16-alpine\n" +
+          "    ports:\n" +
+          "      - \"5432:5432\"\n",
+      ),
+    },
+    {
+      id: "sample-k8s",
+      label: "Kubernetes YAML",
+      name: "prod.k8s",
+      kindLabel: "K8S · Deployment + Service + Secret",
+      bytesBase64: utf8ToBase64(
+        "apiVersion: apps/v1\n" +
+          "kind: Deployment\n" +
+          "metadata:\n" +
+          "  name: edge-api\n" +
+          "spec:\n" +
+          "  replicas: 3\n" +
+          "  template:\n" +
+          "    spec:\n" +
+          "      containers:\n" +
+          "        - name: api\n" +
+          "          image: nginx:latest\n" +
+          "          ports:\n" +
+          "            - containerPort: 8080\n" +
+          "          securityContext:\n" +
+          "            privileged: true\n" +
+          "---\n" +
+          "apiVersion: v1\n" +
+          "kind: Service\n" +
+          "metadata:\n" +
+          "  name: edge-api-svc\n" +
+          "spec:\n" +
+          "  ports:\n" +
+          "    - port: 443\n" +
+          "---\n" +
+          "apiVersion: v1\n" +
+          "kind: Secret\n" +
+          "metadata:\n" +
+          "  name: api-secrets\n" +
+          "stringData:\n" +
+          "  STRIPE_API_KEY: sk_live_demo11223344\n",
+      ),
+    },
+    {
+      id: "sample-tf",
+      label: "Terraform HCL",
+      name: "infra.tf",
+      kindLabel: "TERRAFORM · Security Group + DB",
+      bytesBase64: utf8ToBase64(
+        "provider \"aws\" {\n" +
+          "  region = \"us-east-1\"\n" +
+          "}\n\n" +
+          "resource \"aws_security_group\" \"web_sg\" {\n" +
+          "  name = \"export2-web\"\n" +
+          "  cidr_blocks = \"0.0.0.0/0\"\n" +
+          "}\n\n" +
+          "resource \"aws_db_instance\" \"primary\" {\n" +
+          "  engine = \"postgres\"\n" +
+          "  password = \"hardcoded_tf_pw_123\"\n" +
+          "}\n",
+      ),
+    },
+    {
+      id: "sample-openapi",
+      label: "OpenAPI 3.1 Spec",
+      name: "export2.openapi",
+      kindLabel: "OPENAPI · REST Endpoints + Schemas",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            openapi: "3.1.0",
+            info: { title: "Export2 Cloud API", version: "1.0.0" },
+            paths: {
+              "/v1/convert": {
+                post: { operationId: "convertAsset", summary: "Convert media or schema asset" },
+              },
+              "/v1/jobs/{id}": {
+                get: { operationId: "getJob", summary: "Fetch job status" },
+              },
+            },
+            components: {
+              schemas: {
+                JobStatus: {
+                  type: "object",
+                  properties: {
+                    id: { type: "string" },
+                    state: { type: "string" },
+                    outputBytes: { type: "integer" },
+                  },
+                },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-graphql",
+      label: "GraphQL SDL",
+      name: "schema.graphql",
+      kindLabel: "GRAPHQL · Types + Inputs + Enums",
+      bytesBase64: utf8ToBase64(
+        "enum JobState {\n" +
+          "  QUEUED\n" +
+          "  RUNNING\n" +
+          "  DONE\n" +
+          "}\n\n" +
+          "type AssetJob {\n" +
+          "  id: ID!\n" +
+          "  format: String!\n" +
+          "  byteSize: Int!\n" +
+          "  state: JobState!\n" +
+          "}\n\n" +
+          "type Query {\n" +
+          "  job(id: ID!): AssetJob\n" +
+          "  jobs: [AssetJob!]!\n" +
+          "}\n",
+      ),
+    },
+    {
+      id: "sample-proto",
+      label: "Protobuf v3 IDL",
+      name: "pipeline.proto",
+      kindLabel: "PROTOBUF · Messages + gRPC Service",
+      bytesBase64: utf8ToBase64(
+        "syntax = \"proto3\";\n" +
+          "package export2.v1;\n\n" +
+          "message ConvertRequest {\n" +
+          "  string input_format = 1;\n" +
+          "  string target_format = 2;\n" +
+          "  int32 quality = 3;\n" +
+          "}\n\n" +
+          "message ConvertReply {\n" +
+          "  bool ok = 1;\n" +
+          "  int64 output_bytes = 2;\n" +
+          "}\n\n" +
+          "service Converter {\n" +
+          "  rpc Convert (ConvertRequest) returns (ConvertReply);\n" +
+          "}\n",
+      ),
+    },
+    {
+      id: "sample-gha",
+      label: "GitHub Actions",
+      name: "ci.gha",
+      kindLabel: "GHA · CI Workflow + Supply Chain",
+      bytesBase64: utf8ToBase64(
+        "name: Release Pipeline\n" +
+          "on:\n" +
+          "  push:\n" +
+          "    branches: [main]\n" +
+          "permissions: write-all\n" +
+          "jobs:\n" +
+          "  build:\n" +
+          "    runs-on: ubuntu-latest\n" +
+          "    env:\n" +
+          "      DEPLOY_TOKEN: ghp_demo1234567890abcdef\n" +
+          "    steps:\n" +
+          "      - uses: actions/checkout@main\n" +
+          "      - run: cargo test --workspace\n" +
+          "  deploy:\n" +
+          "    runs-on: ubuntu-24.04\n" +
+          "    needs: [build]\n" +
+          "    steps:\n" +
+          "      - uses: actions/upload-artifact@v4\n",
+      ),
+    },
+    {
+      id: "sample-helm",
+      label: "Helm Values",
+      name: "values.helm",
+      kindLabel: "HELM · Chart Values + Image",
+      bytesBase64: utf8ToBase64(
+        "apiVersion: v2\n" +
+          "name: export2-worker\n" +
+          "version: 0.3.0\n" +
+          "replicaCount: 3\n" +
+          "image:\n" +
+          "  repository: ghcr.io/export2/worker\n" +
+          "  tag: latest\n" +
+          "service:\n" +
+          "  type: ClusterIP\n" +
+          "  port: 8080\n" +
+          "env:\n" +
+          "  WEBHOOK_SECRET: secret_helm_token_99\n",
+      ),
+    },
   ];
   return cachedSamples;
 }

@@ -220,7 +220,16 @@ export type Format =
   | "zeek"
   | "iptables"
   | "haproxy"
-  | "nginx";
+  | "nginx"
+  | "dockerfile"
+  | "compose"
+  | "k8s"
+  | "tf"
+  | "openapi"
+  | "graphql"
+  | "proto"
+  | "gha"
+  | "helm";
 
 export type MediaKind =
   | "raster"
@@ -244,7 +253,8 @@ export type MediaKind =
   | "web"
   | "log"
   | "security"
-  | "network";
+  | "network"
+  | "devops";
 
 export interface LayerInfo {
   name: string;
@@ -619,6 +629,24 @@ export interface NetworkInfo {
   preview_records: NetworkRecordPreview[];
 }
 
+export interface DevopsItemPreview {
+  name: string;
+  item_kind: string;
+  image_or_type?: string | null;
+  detail?: string | null;
+  risk?: string | null;
+}
+
+export interface DevopsInfo {
+  devops_kind: string;
+  item_count: number;
+  unpinned_images: string[];
+  secret_findings: string[];
+  security_findings: string[];
+  dependencies: string[];
+  preview_items: DevopsItemPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -644,6 +672,7 @@ export interface AssetInspection {
   log?: LogInfo | null;
   security?: SecurityInfo | null;
   network?: NetworkInfo | null;
+  devops?: DevopsInfo | null;
   export_targets: Format[];
 }
 
@@ -983,6 +1012,12 @@ export type Operation =
   | { op: "net-limit"; limit: number }
   | { op: "net-filter-bpf"; expr: string }
   | { op: "net-extract-dns" }
+  | { op: "devops-pin-versions"; default_tag: string }
+  | { op: "devops-redact-secrets" }
+  | { op: "devops-harden" }
+  | { op: "devops-filter"; kind?: string | null; query?: string | null }
+  | { op: "devops-dedupe" }
+  | { op: "devops-sort"; by: string; descending: boolean }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1122,6 +1157,15 @@ export interface AssetDiff {
     added_endpoints: string[];
     removed_endpoints: string[];
   } | null;
+  devops_diff?: {
+    item_count_before: number;
+    item_count_after: number;
+    unpinned_delta: number;
+    secrets_delta: number;
+    security_delta: number;
+    added_items: string[];
+    removed_items: string[];
+  } | null;
 }
 
 export interface DiffResponse {
@@ -1174,6 +1218,9 @@ export interface AssetPolicy {
   forbid_insecure_ports?: boolean;
   forbid_net_ips?: boolean;
   max_net_records?: number | null;
+  forbid_unpinned_images?: boolean;
+  forbid_devops_secrets?: boolean;
+  require_hardened_devops?: boolean;
 }
 
 export interface PolicyViolation {

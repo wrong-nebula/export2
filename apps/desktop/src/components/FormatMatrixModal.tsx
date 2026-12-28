@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Cloud, DevOps & Schemas"
     | "Security & PKI"
     | "Networking & Packets"
     | "Logs & Telemetry"
@@ -46,6 +47,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Cloud, DevOps, IaC & API Schemas (9)
+  { format: "dockerfile", ext: ".dockerfile", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Multi-stage Dockerfile: pin :latest base images, add non-root USER, scrub ENV secrets <-> Compose/K8s/SVG", sampleId: "sample-dockerfile" },
+  { format: "compose", ext: ".compose", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Docker Compose YAML stack: service dependency graph, drop privileged, add resource limits <-> K8s/Helm/SVG", sampleId: "sample-compose" },
+  { format: "k8s", ext: ".k8s", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Kubernetes multi-doc YAML manifests: audit root/limits/Secrets, pin container tags, merge & explode <-> Compose/Helm", sampleId: "sample-k8s" },
+  { format: "tf", ext: ".tf", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Terraform HCL infrastructure blocks: detect 0.0.0.0/0 open CIDRs & hardcoded secrets, resource graph <-> K8s/JSON/SVG", sampleId: "sample-tf" },
+  { format: "openapi", ext: ".openapi", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "OpenAPI 3.x / Swagger 2.0 JSON & YAML specs: endpoint & schema inventory, breaking diff <-> GraphQL/Protobuf/MD", sampleId: "sample-openapi" },
+  { format: "graphql", ext: ".graphql", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "GraphQL SDL schemas (type/input/enum/interface): filter, dedupe, sort & schema diff <-> OpenAPI/Protobuf/SVG", sampleId: "sample-graphql" },
+  { format: "proto", ext: ".proto", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Protocol Buffers v2/v3 IDL (message/enum/service/rpc): cross-convert schemas <-> GraphQL/OpenAPI/JSON/SVG", sampleId: "sample-proto" },
+  { format: "gha", ext: ".gha", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "GitHub Actions CI/CD workflows: pin @main actions, restrict write-all permissions, scrub secrets & job graph SVG", sampleId: "sample-gha" },
+  { format: "helm", ext: ".helm", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Helm Chart & values YAML: pin image tags, add resource limits, redact env secrets <-> K8s/Compose/SVG", sampleId: "sample-helm" },
+
   // Crypto, PKI, Certificates & SBOM (9)
   { format: "pem", ext: ".pem", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "PEM X.509 certificates, chains, CSRs & keys: ASN.1 expiry/CN audit, strip private keys, normalize <-> DER/JWKS/SVG", sampleId: "sample-pem" },
   { format: "der", ext: ".der", category: "Security & PKI", io: "Read / Write", engine: "export2-wasm", summary: "Binary ASN.1 DER X.509 certificate or key container: parse OIDs/validity/fingerprints <-> PEM, CSR, JSON & SVG", sampleId: "sample-der" },
@@ -321,6 +333,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Cloud, DevOps & Schemas",
   "Security & PKI",
   "Networking & Packets",
   "Logs & Telemetry",

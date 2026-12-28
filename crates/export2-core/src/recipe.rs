@@ -2417,6 +2417,36 @@ pub enum Operation {
     },
     /// Extract dissected `UDP/53` DNS queries or DNS zone records into a clean normalized DNS record set.
     NetExtractDns,
+    /// Pin unpinned `:latest` / tagless container images and `@main`/`@master` `GitHub` Actions refs.
+    DevopsPinVersions {
+        /// Default tag applied when pinning unpinned container images or action refs (defaults to `"1.0.0"`).
+        #[serde(default = "default_devops_pin_tag")]
+        default_tag: String,
+    },
+    /// Mask hardcoded credentials (`PASSWORD`, `API_KEY`, `SECRET`, `TOKEN`, `sk_live_`, `ghp_`) with `${REDACTED}`.
+    DevopsRedactSecrets,
+    /// Harden `Dockerfiles`, Compose, `K8s`, Terraform, and `GitHub` Actions (non-root user, drop `privileged`, add limits, restrict `0.0.0.0/0` & `write-all`).
+    DevopsHarden,
+    /// Filter `DevOps` stages, services, `K8s` manifests, Terraform blocks, API endpoints, schema types, or CI jobs.
+    DevopsFilter {
+        /// Substring matched against item kind (`Deployment`, `resource`, `endpoint`, `type`, `message`, `job`).
+        #[serde(default)]
+        kind: Option<String>,
+        /// Substring matched against item name, image/type, or fields.
+        #[serde(default)]
+        query: Option<String>,
+    },
+    /// Deduplicate repeated `DevOps` resources, services, endpoints, schema types, or CI jobs by `(kind, name)`.
+    DevopsDedupe,
+    /// Sort `DevOps` or schema items by `"name"`, `"kind"`, or `"risk"`.
+    DevopsSort {
+        /// Sort key (`"name"`, `"kind"`, or `"risk"`).
+        #[serde(default = "default_devops_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2431,6 +2461,14 @@ pub enum Operation {
 
 const fn default_print_dpi() -> u32 {
     300
+}
+
+fn default_devops_pin_tag() -> String {
+    "1.0.0".to_owned()
+}
+
+fn default_devops_sort_by() -> String {
+    "name".to_owned()
 }
 
 const fn default_music_quantize_grid() -> u16 {
@@ -2948,6 +2986,12 @@ impl Operation {
             Self::NetLimit { .. } => "net-limit",
             Self::NetFilterBpf { .. } => "net-filter-bpf",
             Self::NetExtractDns => "net-extract-dns",
+            Self::DevopsPinVersions { .. } => "devops-pin-versions",
+            Self::DevopsRedactSecrets => "devops-redact-secrets",
+            Self::DevopsHarden => "devops-harden",
+            Self::DevopsFilter { .. } => "devops-filter",
+            Self::DevopsDedupe => "devops-dedupe",
+            Self::DevopsSort { .. } => "devops-sort",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

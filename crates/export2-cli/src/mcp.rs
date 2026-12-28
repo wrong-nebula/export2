@@ -11,7 +11,7 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
+    measure_video_quality, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_devops,
     merge_documents_to_pdf, merge_geo, merge_localizations, merge_logs, merge_music, merge_network,
     merge_security, merge_web, pack_atlas,
     probe_video_accel,
@@ -211,6 +211,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "sec_merge" => tool_sec_merge(args),
         "net_convert" => tool_net_convert(args),
         "net_merge" => tool_net_merge(args),
+        "devops_convert" => tool_devops_convert(args),
+        "devops_merge" => tool_devops_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -549,6 +551,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("max_net_records")
             .and_then(Value::as_u64)
             .and_then(|n| usize::try_from(n).ok()),
+        forbid_unpinned_images: args
+            .get("forbid_unpinned_images")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_devops_secrets: args
+            .get("forbid_devops_secrets")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        require_hardened_devops: args
+            .get("require_hardened_devops")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -2589,7 +2603,132 @@ fn tool_net_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 217 formats and 170 operations in one JSON object")]
+fn tool_devops_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+    let mut ops = Vec::new();
+    if let Some(tag) = args.get("pin_versions").and_then(Value::as_str) {
+        ops.push(Operation::DevopsPinVersions {
+            default_tag: tag.to_owned(),
+        });
+    } else if args
+        .get("pin_versions")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::DevopsPinVersions {
+            default_tag: "1.0.0".to_owned(),
+        });
+    }
+    if args
+        .get("redact_secrets")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::DevopsRedactSecrets);
+    }
+    if args
+        .get("harden")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::DevopsHarden);
+    }
+    let kind = args.get("kind").and_then(Value::as_str).map(str::to_owned);
+    let query = args.get("query").and_then(Value::as_str).map(str::to_owned);
+    if kind.is_some() || query.is_some() {
+        ops.push(Operation::DevopsFilter { kind, query });
+    }
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::DevopsDedupe);
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        ops.push(Operation::DevopsSort {
+            by: by.to_owned(),
+            descending: args
+                .get("descending")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+    let res = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": res.source_format,
+        "output_format": res.output_format,
+        "input_bytes": res.before.byte_size,
+        "output_bytes": res.after.byte_size,
+        "applied_ops": res.applied_ops,
+        "devops_after": res.after.devops,
+    }))
+}
+
+fn tool_devops_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::K8s);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("manifest.k8s")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_devops(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 226 formats and 180 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -2764,6 +2903,12 @@ fn tool_list_formats() -> Value {
             "net-limit",
             "net-filter-bpf",
             "net-extract-dns",
+            "devops-pin-versions",
+            "devops-redact-secrets",
+            "devops-harden",
+            "devops-filter",
+            "devops-dedupe",
+            "devops-sort",
             "optimize",
             "exec",
     ];
@@ -3523,6 +3668,40 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input network file paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default pcap)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "devops_convert",
+            "description": "Inspect, audit, transform (pin unpinned :latest images & @main GitHub Actions, redact hardcoded secrets, harden containers/K8s/Terraform/CI, filter, dedupe, sort), render architecture & schema SVG/PNG diagrams or JSON/CSV/Markdown/HTML reports, and cross-convert 9 pure-Rust Cloud/DevOps/Schema formats (dockerfile, compose, k8s, tf, openapi, graphql, proto, gha, helm).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input Dockerfile, Compose, K8s, Terraform, OpenAPI, GraphQL, Protobuf, GitHub Actions, or Helm file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "pin_versions": { "type": "string", "description": "Pin :latest/tagless images and @main CI refs to this version tag (default '1.0.0')." },
+                    "redact_secrets": { "type": "boolean", "description": "Mask hardcoded secrets/tokens with ${REDACTED}." },
+                    "harden": { "type": "boolean", "description": "Enforce non-root USER, drop privileged: true, add limits, narrow 0.0.0.0/0 and write-all." },
+                    "kind": { "type": "string", "description": "Filter by item kind (Deployment, resource, endpoint, type, message, job)." },
+                    "query": { "type": "string", "description": "Filter by name, image, or field substring." },
+                    "dedupe": { "type": "boolean", "description": "Deduplicate items by (kind, name)." },
+                    "sort": { "type": "string", "description": "Sort key: name, kind, or risk." },
+                    "descending": { "type": "boolean" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "devops_merge",
+            "description": "Merge multiple Kubernetes manifests, Compose stacks, Terraform configs, OpenAPI/GraphQL/Protobuf schemas, or CI workflows into one unified output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input DevOps/IaC/schema file paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default k8s)." }
                 },
                 "required": ["inputs", "output"]
             }

@@ -18,6 +18,7 @@ import {
   wasmLogMerge,
   wasmSecMerge,
   wasmNetMerge,
+  wasmDevopsMerge,
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
@@ -327,6 +328,15 @@ const FORMAT_MIME: Record<Format, string> = {
   iptables: "text/plain",
   haproxy: "text/plain",
   nginx: "text/plain",
+  dockerfile: "text/plain",
+  compose: "application/yaml",
+  k8s: "application/yaml",
+  tf: "text/plain",
+  openapi: "application/json",
+  graphql: "text/plain",
+  proto: "text/plain",
+  gha: "application/yaml",
+  helm: "application/yaml",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1628,6 +1638,34 @@ export async function combineMergeNetwork(params: {
   };
 }
 
+export async function combineMergeDevops(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  itemCount: number;
+  secretFindings: number;
+  securityFindings: number;
+}> {
+  const res = await wasmDevopsMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    itemCount: res.itemCount,
+    secretFindings: res.secretFindings,
+    securityFindings: res.securityFindings,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1805,6 +1843,21 @@ export function buildCliCommand(
     !hasLogOp &&
     !hasSecOp &&
     ops.some((o) => o.op.startsWith("net-"));
+  const hasDevopsOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    !hasLogOp &&
+    !hasSecOp &&
+    !hasNetOp &&
+    ops.some((o) => o.op.startsWith("devops-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1819,6 +1872,7 @@ export function buildCliCommand(
     !hasLogOp &&
     !hasSecOp &&
     !hasNetOp &&
+    !hasDevopsOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1853,9 +1907,11 @@ export function buildCliCommand(
                           ? "sec"
                           : hasNetOp
                             ? "net"
-                            : hasPhotoOp
-                              ? "photo"
-                              : "convert";
+                            : hasDevopsOp
+                              ? "devops"
+                              : hasPhotoOp
+                                ? "photo"
+                                : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -2091,6 +2147,31 @@ export function buildCliCommand(
           break;
         case "net-extract-dns":
           parts.push("--extract-dns");
+          break;
+      }
+      continue;
+    }
+    if (hasDevopsOp) {
+      switch (op.op) {
+        case "devops-pin-versions":
+          parts.push(`--pin-versions ${shellQuote(op.default_tag)}`);
+          break;
+        case "devops-redact-secrets":
+          parts.push("--redact-secrets");
+          break;
+        case "devops-harden":
+          parts.push("--harden");
+          break;
+        case "devops-filter":
+          if (op.kind) parts.push(`--kind ${shellQuote(op.kind)}`);
+          if (op.query) parts.push(`--query ${shellQuote(op.query)}`);
+          break;
+        case "devops-dedupe":
+          parts.push("--dedupe");
+          break;
+        case "devops-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
           break;
       }
       continue;
@@ -3019,6 +3100,14 @@ export function buildYamlRecipe(
         lines.push(`        limit: ${op.limit}`);
       } else if (op.op === "net-filter-bpf") {
         lines.push(`        expr: ${JSON.stringify(op.expr)}`);
+      } else if (op.op === "devops-pin-versions") {
+        lines.push(`        default_tag: ${JSON.stringify(op.default_tag)}`);
+      } else if (op.op === "devops-filter") {
+        if (op.kind) lines.push(`        kind: ${JSON.stringify(op.kind)}`);
+        if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
+      } else if (op.op === "devops-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
       }
     }
   }

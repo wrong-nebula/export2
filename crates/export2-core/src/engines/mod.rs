@@ -6,6 +6,7 @@ pub(crate) mod bio;
 pub(crate) mod cad;
 pub(crate) mod codegen;
 pub(crate) mod data;
+pub(crate) mod devops;
 pub(crate) mod document;
 pub(crate) mod font;
 pub(crate) mod formats_ext;

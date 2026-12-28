@@ -70,6 +70,9 @@ pub struct AssetInspection {
     /// Structural, protocol, volume, and security audit summary for packet captures, flows, DNS, and proxy configs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<NetworkInfo>,
+    /// Structural, pinning, secret-leak, and hardening summary for `DevOps`, `IaC`, container, and API schema files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devops: Option<DevopsInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -103,6 +106,7 @@ impl AssetInspection {
             log: None,
             security: None,
             network: None,
+            devops: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -937,4 +941,46 @@ pub struct NetworkInfo {
     /// Up to 24 leading record summaries for instant inspection and UI preview.
     #[serde(default)]
     pub preview_records: Vec<NetworkRecordPreview>,
+}
+
+/// Preview record for a container stage, Compose service, `K8s` workload, Terraform block, API endpoint, or CI job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevopsItemPreview {
+    /// Stage alias, service/workload/resource/type/message/job name, or HTTP route.
+    pub name: String,
+    /// Item classification (`"stage"`, `"service"`, `"Deployment"`, `"resource"`, `"endpoint"`, `"type"`, `"message"`, `"job"`, `"chart"`).
+    pub item_kind: String,
+    /// Container image, resource type, HTTP method, runner, or schema kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_or_type: Option<String>,
+    /// Secondary detail (exposed ports or field count).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Highest severity risk tag when present (`"secret"`, `"privileged"`, `"unpinned"`, `"root"`, `"no-limits"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<String>,
+}
+
+/// Structural, version-pinning, secret-leak, and security hardening summary for `DevOps`, `IaC`, and API schema files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevopsInfo {
+    /// Subdomain kind (`"container"`, `"k8s"`, `"iac"`, `"api"`, `"ci"`, `"helm"`).
+    pub devops_kind: String,
+    /// Total stages, services, manifests, resources, endpoints, schema types, messages, jobs, or charts.
+    pub item_count: usize,
+    /// Unpinned `:latest` / tagless container images or `@main`/`@master` CI action references.
+    #[serde(default)]
+    pub unpinned_images: Vec<String>,
+    /// Hardcoded credential or token findings (`PASSWORD`, `SECRET`, `API_KEY`, `TOKEN`, `sk_live_`, `ghp_`).
+    #[serde(default)]
+    pub secret_findings: Vec<String>,
+    /// Security hardening findings (`root` user, `privileged: true`, `0.0.0.0/0`, missing limits, `write-all`).
+    #[serde(default)]
+    pub security_findings: Vec<String>,
+    /// Service, stage, or job dependency edges (`a -> b`, up to 16).
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    /// Up to 24 leading item summaries for instant inspection and UI preview.
+    #[serde(default)]
+    pub preview_items: Vec<DevopsItemPreview>,
 }

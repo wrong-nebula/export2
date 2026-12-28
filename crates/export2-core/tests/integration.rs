@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 217);
+    assert_eq!(Format::all().len(), 226);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -4973,4 +4973,116 @@ fn wave19_polish_x509_chain_san_sbom_pcap_checksums_dns_and_bpf() {
     let nl_net = compile_natural_language_recipe("extract dns bpf tcp and port 443 export to zone");
     assert!(nl_net.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::NetExtractDns)));
     assert!(nl_net.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::NetFilterBpf { .. })));
+}
+
+#[test]
+fn wave20_cloud_devops_iac_and_api_schemas() {
+    use export2_core::{
+        AssetPolicy, check_bytes, compile_natural_language_recipe, diff_bytes, explode_bytes,
+        merge_devops,
+    };
+    use std::path::Path;
+
+    // 1. Dockerfile: unpinned :latest + hardcoded secret + root user -> pin + redact + harden -> Compose, K8s, SVG, PNG
+    let dockerfile = b"FROM rust:latest AS builder\n\
+ENV API_TOKEN=sk_live_secret123456\n\
+RUN cargo build --release\n\n\
+FROM debian:latest AS runtime\n\
+COPY --from=builder /app/bin /usr/local/bin/app\n\
+EXPOSE 8080\n";
+    let df_info = inspect_bytes(dockerfile, Some(Path::new("Dockerfile"))).expect("inspect dockerfile");
+    assert_eq!(df_info.format, Format::Dockerfile);
+    let dev = df_info.devops.as_ref().expect("devops info");
+    assert_eq!(dev.item_count, 2);
+    assert_ne!(dev.unpinned_images.len(), 0);
+    assert_ne!(dev.secret_findings.len(), 0);
+    assert_ne!(dev.security_findings.len(), 0);
+
+    let hardened_df = process_bytes(
+        dockerfile,
+        Some(Path::new("Dockerfile")),
+        &[
+            Operation::DevopsPinVersions {
+                default_tag: "1.84-slim".to_owned(),
+            },
+            Operation::DevopsRedactSecrets,
+            Operation::DevopsHarden,
+        ],
+        Some(Format::Dockerfile),
+        None,
+    )
+    .expect("harden dockerfile");
+    let hardened_txt = String::from_utf8_lossy(&hardened_df.bytes);
+    assert!(!hardened_txt.contains(":latest"));
+    assert!(!hardened_txt.contains("sk_live_secret123456"));
+    assert!(hardened_txt.contains("USER 10001:10001"));
+    let after_dev = hardened_df.after.devops.as_ref().expect("after dev");
+    assert_eq!(after_dev.unpinned_images.len(), 0);
+    assert_eq!(after_dev.secret_findings.len(), 0);
+    assert_eq!(after_dev.security_findings.len(), 0);
+
+    // 2. Cross-convert across Compose, K8s, Terraform, OpenAPI, GraphQL, Protobuf, GhActions, Helm + SVG/PNG
+    let k8s = b"apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: edge-api\nspec:\n  replicas: 2\n  template:\n    spec:\n      containers:\n        - name: api\n          image: nginx:latest\n          securityContext:\n            privileged: true\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: api-sec\nstringData:\n  DB_PASSWORD: raw_password_123\n";
+    let k8s_svg = process_bytes(k8s, Some(Path::new("prod.k8s")), &[], Some(Format::Svg), None)
+        .expect("k8s -> svg");
+    let svg_txt = String::from_utf8_lossy(&k8s_svg.bytes);
+    assert!(svg_txt.contains("id=\"devops-diagram\""));
+    assert!(svg_txt.contains("id=\"devops-audit-bar\""));
+    let k8s_png = process_bytes(k8s, Some(Path::new("prod.k8s")), &[], Some(Format::Png), None)
+        .expect("k8s -> png");
+    assert_eq!(&k8s_png.bytes[0..8], b"\x89PNG\r\n\x1a\n");
+
+    let openapi = br#"{
+      "openapi": "3.1.0",
+      "info": { "title": "Export2 API", "version": "1.0.0" },
+      "paths": { "/v1/jobs": { "get": { "summary": "List jobs" } } },
+      "components": { "schemas": { "Job": { "type": "object", "properties": { "id": { "type": "string" }, "size": { "type": "integer" } } } } }
+    }"#;
+    let gql_out = process_bytes(openapi, Some(Path::new("api.openapi")), &[], Some(Format::Graphql), None)
+        .expect("openapi -> graphql");
+    assert!(String::from_utf8_lossy(&gql_out.bytes).contains("type Job"));
+    let proto_out = process_bytes(&gql_out.bytes, Some(Path::new("api.graphql")), &[], Some(Format::Protobuf), None)
+        .expect("graphql -> proto");
+    assert!(String::from_utf8_lossy(&proto_out.bytes).contains("syntax = \"proto3\""));
+
+    // 3. Terraform, GitHub Actions, Helm + merge + explode + diff + policy auto-fix
+    let tf = b"resource \"aws_security_group\" \"web\" {\n  cidr_blocks = \"0.0.0.0/0\"\n  password = \"tf_secret\"\n}\n";
+    let gha = b"name: CI\non: [push]\npermissions: write-all\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@main\n";
+    let merged = merge_devops(&[("infra.tf", tf.as_slice()), ("ci.gha", gha.as_slice())], Format::K8s)
+        .expect("merge devops");
+    assert!(String::from_utf8_lossy(&merged).contains("kind: Deployment"));
+
+    let exploded = explode_bytes(k8s, Some(Path::new("prod.k8s"))).expect("explode k8s");
+    assert!(exploded.receipt.files.len() >= 3);
+
+    let d_diff = diff_bytes(
+        dockerfile,
+        Some(Path::new("before.dockerfile")),
+        &hardened_df.bytes,
+        Some(Path::new("after.dockerfile")),
+    )
+    .expect("diff dockerfile");
+    let dd = d_diff.diff.devops_diff.as_ref().expect("devops_diff");
+    assert!(dd.unpinned_delta < 0);
+    assert!(dd.secrets_delta < 0);
+    assert!(dd.security_delta < 0);
+
+    let policy = AssetPolicy {
+        forbid_unpinned_images: true,
+        forbid_devops_secrets: true,
+        require_hardened_devops: true,
+        ..AssetPolicy::default()
+    };
+    let fixed_k8s = check_bytes("prod.k8s", k8s, &policy, true).expect("check k8s --fix");
+    assert!(fixed_k8s.fixed);
+    assert_eq!(fixed_k8s.violations.len(), 0);
+
+    // 4. NL compiler emits DevOps ops & targets
+    let compiled = compile_natural_language_recipe(
+        "pin images scrub k8s harden docker export to k8s",
+    );
+    assert_eq!(compiled.recipe.rules[0].export.format, Some(Format::K8s));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::DevopsPinVersions { .. })));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::DevopsRedactSecrets)));
+    assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::DevopsHarden)));
 }

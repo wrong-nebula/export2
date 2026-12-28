@@ -14,9 +14,9 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_documents_to_pdf,
-    merge_geo, merge_localizations, merge_logs, merge_music, merge_network, merge_security,
-    merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
+    inspect_file, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_devops,
+    merge_documents_to_pdf, merge_geo, merge_localizations, merge_logs, merge_music, merge_network,
+    merge_security, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -200,6 +200,15 @@ enum Command {
         /// Flag unmasked IPv4 addresses in network files (auto-fixable via `--fix`).
         #[arg(long)]
         forbid_net_ips: bool,
+        /// Flag unpinned `:latest` / tagless images or `@main` `GitHub` Actions refs (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_unpinned_images: bool,
+        /// Flag hardcoded credentials in `DevOps`, `K8s`, Compose, Terraform, or CI workflows (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_devops_secrets: bool,
+        /// Flag unhardened `DevOps` configs (root user, `privileged: true`, `0.0.0.0/0`, missing limits; auto-fixable via `--fix`).
+        #[arg(long)]
+        require_hardened_devops: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -615,6 +624,62 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Cloud, `DevOps`, `IaC` & API schema pipeline (`dockerfile`, `compose`, `k8s`, `tf`, `openapi`, `graphql`, `proto`, `gha`, `helm`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Devops(Box<DevopsArgs>),
+
+    /// Merge multiple `DevOps`, `K8s`, Compose, Terraform, or API schema files into one unified bundle.
+    DevopsMerge {
+        /// Ordered input `DevOps`/`IaC`/schema files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.k8s`, `.compose`, `.tf`, `.openapi`, `.graphql`, `.proto`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to DevOps/IaC pipeline switches")]
+struct DevopsArgs {
+    /// Input `Dockerfile`, Compose, `K8s`, Terraform, `OpenAPI`, `GraphQL`, `Protobuf`, `GitHub` Actions, or Helm file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Pin `:latest` / tagless images and `@main`/`@master` CI refs to a version tag (defaults to `1.0.0`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "1.0.0")]
+    pin_versions: Option<String>,
+    /// Mask hardcoded credentials (`PASSWORD`, `API_KEY`, `SECRET`, `TOKEN`, `sk_live_`, `ghp_`) with `${REDACTED}`.
+    #[arg(long)]
+    redact_secrets: bool,
+    /// Harden containers, `K8s`, Terraform, and CI workflows (non-root user, drop `privileged`, add limits, restrict `0.0.0.0/0` & `write-all`).
+    #[arg(long)]
+    harden: bool,
+    /// Filter items by kind substring (`Deployment`, `resource`, `endpoint`, `type`, `message`, `job`).
+    #[arg(long)]
+    kind: Option<String>,
+    /// Filter items by name, image, or field substring.
+    #[arg(long)]
+    query: Option<String>,
+    /// Deduplicate items by `(kind, name)`.
+    #[arg(long)]
+    dedupe: bool,
+    /// Sort items by `name`, `kind`, or `risk`.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending (used with `--sort`).
+    #[arg(long)]
+    desc: bool,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1810,6 +1875,9 @@ fn main() -> Result<()> {
             require_valid_chain,
             forbid_insecure_ports,
             forbid_net_ips,
+            forbid_unpinned_images,
+            forbid_devops_secrets,
+            require_hardened_devops,
             fix,
             json,
         } => cmd_check(
@@ -1861,6 +1929,9 @@ fn main() -> Result<()> {
                 forbid_insecure_ports,
                 forbid_net_ips,
                 max_net_records: None,
+                forbid_unpinned_images,
+                forbid_devops_secrets,
+                require_hardened_devops,
             },
             fix,
             json,
@@ -2104,6 +2175,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_net_merge(&inputs, &output, format),
+        Command::Devops(args) => cmd_devops(&args),
+        Command::DevopsMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_devops_merge(&inputs, &output, format),
     }
 }
 
@@ -3218,6 +3295,107 @@ fn cmd_net(args: &NetArgs) -> Result<()> {
     } else {
         println!(
             "Export² net: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_devops_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("manifest.k8s")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::K8s);
+    let merged = merge_devops(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(output, &merged).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "Export² devops-merge: {} files -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_devops(args: &DevopsArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if let Some(tag) = &args.pin_versions {
+        ops.push(Operation::DevopsPinVersions {
+            default_tag: tag.clone(),
+        });
+    }
+    if args.redact_secrets {
+        ops.push(Operation::DevopsRedactSecrets);
+    }
+    if args.harden {
+        ops.push(Operation::DevopsHarden);
+    }
+    if args.kind.is_some() || args.query.is_some() {
+        ops.push(Operation::DevopsFilter {
+            kind: args.kind.clone(),
+            query: args.query.clone(),
+        });
+    }
+    if args.dedupe {
+        ops.push(Operation::DevopsDedupe);
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::DevopsSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "devops_after": res.after.devops,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² devops: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),
@@ -4825,6 +5003,19 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
         );
         if !net.dns_queries.is_empty() {
             println!("  DNS queries: {}", net.dns_queries.join(", "));
+        }
+    }
+    if let Some(dev) = &info.devops {
+        println!(
+            "  devops ({}): {} item(s) | unpinned: {} | secrets: {} | security risks: {}",
+            dev.devops_kind,
+            dev.item_count,
+            dev.unpinned_images.len(),
+            dev.secret_findings.len(),
+            dev.security_findings.len()
+        );
+        if !dev.dependencies.is_empty() {
+            println!("  deps: {}", dev.dependencies.join(" | "));
         }
     }
     Ok(())

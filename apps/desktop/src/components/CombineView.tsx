@@ -14,6 +14,7 @@ import {
   combineMergeArchives,
   combineMergeBio,
   combineMergeCad,
+  combineMergeDevops,
   combineMergeGeo,
   combineMergeLocales,
   combineMergeLogs,
@@ -38,7 +39,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -213,6 +214,7 @@ export function CombineView({
   const [logMergeFmt, setLogMergeFmt] = useState<"logfmt" | "syslog" | "cef" | "leef" | "clf" | "otlp" | "ctrace" | "folded" | "prom" | "svg">("logfmt");
   const [secMergeFmt, setSecMergeFmt] = useState<"pem" | "jwks" | "sshkey" | "sbom" | "svg">("pem");
   const [netMergeFmt, setNetMergeFmt] = useState<"pcap" | "pcapng" | "zone" | "hosts" | "netflow" | "zeek" | "svg">("pcap");
+  const [devopsMergeFmt, setDevopsMergeFmt] = useState<"k8s" | "compose" | "tf" | "openapi" | "graphql" | "proto" | "svg">("k8s");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -371,12 +373,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-net") {
+      if (effectiveMode === "merge-devops") {
+        const res = await combineMergeDevops({ items: activeItems, targetFormat: devopsMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.itemCount} items · ${res.secretFindings} secrets · ${res.securityFindings} risks · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-net") {
         const res = await combineMergeNetwork({ items: activeItems, targetFormat: netMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -596,6 +609,7 @@ export function CombineView({
     logMergeFmt,
     secMergeFmt,
     netMergeFmt,
+    devopsMergeFmt,
     animFmt,
     fps,
   ]);
@@ -666,6 +680,7 @@ export function CombineView({
             { value: "merge-log", label: "Merge Logs" },
             { value: "merge-sec", label: "Merge Security" },
             { value: "merge-net", label: "Merge Network" },
+            { value: "merge-devops", label: "Merge DevOps" },
           ]}
         />
       </div>
@@ -1359,6 +1374,34 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 net-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${netMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-devops" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>Output Format</span>
+                      <div className="mini-toggle" role="group" aria-label="Merge DevOps format">
+                        {(["k8s", "compose", "tf", "openapi", "graphql", "proto", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={devopsMergeFmt === f ? "active" : ""}
+                            onClick={() => setDevopsMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Merges Dockerfiles, Compose stacks, Kubernetes manifests, Terraform configs, or OpenAPI/GraphQL/Protobuf schemas into one <code>.{devopsMergeFmt}</code> file.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 devops-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${devopsMergeFmt}`}
                       </pre>
                     )}
                   </div>
