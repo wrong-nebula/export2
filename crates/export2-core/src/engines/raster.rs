@@ -574,6 +574,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         finance: None,
         academic: None,
         ml: None,
+        med: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1332,6 +1333,16 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::MlSort { .. }
             | Operation::MlSanitizeNan
             | Operation::MlTruncateTokens { .. }
+            | Operation::MedDeidentifyHipaa
+            | Operation::MedFilterObservations { .. }
+            | Operation::MedFilterChannels { .. }
+            | Operation::MedTrimSignal { .. }
+            | Operation::MedNormalizeUnits
+            | Operation::MedWindowLevel { .. }
+            | Operation::MedStripNotes
+            | Operation::MedSort { .. }
+            | Operation::MedFlagAbnormal
+            | Operation::MedResampleSignal { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

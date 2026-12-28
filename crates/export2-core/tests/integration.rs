@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 253);
+    assert_eq!(Format::all().len(), 262);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -6059,4 +6059,329 @@ fn wave23_polish_multidtype_nan_sanitize_eval_metrics_multiline_pii_and_vram_bre
     let nl = compile_natural_language_recipe("sanitize nan truncate tokens 512tok export to safetensors");
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MlSanitizeNan)));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MlTruncateTokens { max_tokens: 512 })));
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "end-to-end Wave 24 healthcare, clinical, biosignal, and medical imaging suite")]
+fn wave24_healthcare_clinical_dicom_hl7_fhir_cda_edf_nifti_wfdb_astm() {
+    use std::path::Path;
+    use export2_core::{AssetPolicy, MediaKind, check_bytes, compile_natural_language_recipe, diff_bytes, explode_bytes, merge_med};
+
+    // 1. HL7 v2 -> inspect PHI & abnormal labs -> auto-fix HIPAA PHI -> cross-convert across all 9 medical formats + SVG/PNG
+    let hl7 = concat!(
+        "MSH|^~\\&|LABSYS|MERCY_HOSP|||202601151030||ORU^R01|MSG1|P|2.5.1\r",
+        "PID|1||MRN90210||DOE^JANE||19840512|F|||123 MAIN ST^BOSTON||555-014-9988||||||123-45-6789\r",
+        "PV1|1|O|||||SMITH^ALICE^MD\r",
+        "OBR|1||ACC-2026-44|BMP^Panel\r",
+        "OBX|1|NM|2345-7^Glucose||180.18|mg/dL|70-99|H|||F|||202601151015\r",
+        "OBX|2|NM|8310-5^Body Temp||98.6|degF|97-99|N|||F|||202601151015\r",
+        "OBX|3|NM|29463-7^Body Weight||154.32|lb|100-220|N|||F|||202601151015\r",
+        "NTE|1|L|Email jane.doe@clinic.org phone 555-014-9988.\r"
+    )
+    .as_bytes();
+
+    let hl7_info = inspect_bytes(hl7, Some(Path::new("labs.hl7"))).expect("inspect hl7");
+    assert_eq!(hl7_info.kind, MediaKind::Med);
+    let m = hl7_info.med.as_ref().expect("med info");
+    assert_eq!(m.patient_count, 1);
+    assert_eq!(m.observation_count, 3);
+    assert_eq!(m.abnormal_count, 1);
+    assert!(m.phi_findings.len() >= 4);
+
+    // Policy check + auto-fix HIPAA PHI
+    let phi_pol = AssetPolicy {
+        forbid_hipaa_phi: true,
+        forbid_med_abnormal: true,
+        ..Default::default()
+    };
+    let chk = check_bytes("labs.hl7", hl7, &phi_pol, false).expect("check hipaa");
+    assert!(chk.violations.iter().any(|v| v.code == "med-hipaa-phi"));
+    assert!(chk.violations.iter().any(|v| v.code == "med-abnormal-result"));
+
+    let hipaa_only = AssetPolicy {
+        forbid_hipaa_phi: true,
+        ..Default::default()
+    };
+    let fixed = check_bytes("labs.hl7", hl7, &hipaa_only, true).expect("auto-fix hipaa");
+    assert!(fixed.fixed);
+    assert_eq!(fixed.violations.len(), 0);
+    let fixed_bytes = fixed.fixed_bytes.as_ref().expect("fixed hl7 bytes");
+    let fixed_str = String::from_utf8_lossy(fixed_bytes);
+    assert!(!fixed_str.contains("DOE^JANE"));
+    assert!(!fixed_str.contains("jane.doe@clinic.org"));
+    assert!(!fixed_str.contains("123-45-6789"));
+
+    // Cross-convert across all 9 medical formats
+    let all_med = [
+        Format::Dicom,
+        Format::Hl7,
+        Format::FhirJson,
+        Format::FhirNdjson,
+        Format::Cda,
+        Format::Edf,
+        Format::Nifti,
+        Format::Wfdb,
+        Format::Astm,
+    ];
+    for target in all_med {
+        let conv = process_bytes(hl7, Some(Path::new("labs.hl7")), &[], Some(target), None)
+            .expect("cross-convert hl7");
+        assert_eq!(conv.output_format, target);
+        let reinsp = inspect_bytes(&conv.bytes, Some(Path::new(&format!("out.{}", target.extension()))))
+            .expect("re-inspect medical target");
+        assert_eq!(reinsp.kind, MediaKind::Med);
+        assert!(reinsp.med.is_some());
+    }
+
+    // 2. Unit normalization (mg/dL -> mmol/L, degF -> Cel, lb -> kg) + abnormal filtering + MedDiff
+    let norm = process_bytes(
+        hl7,
+        Some(Path::new("labs.hl7")),
+        &[
+            Operation::MedDeidentifyHipaa,
+            Operation::MedNormalizeUnits,
+            Operation::MedSort {
+                by: "value".to_owned(),
+                descending: true,
+            },
+        ],
+        Some(Format::FhirJson),
+        None,
+    )
+    .expect("normalize units -> fhirjson");
+    let fhir_str = String::from_utf8_lossy(&norm.bytes);
+    assert!(fhir_str.contains("mmol/L"));
+    assert!(fhir_str.contains("Cel"));
+    assert!(fhir_str.contains("kg"));
+
+    let diff = diff_bytes(hl7, Some(Path::new("labs.hl7")), &norm.bytes, Some(Path::new("clean.fhir.json")))
+        .expect("diff hl7 vs clean fhir");
+    let md = diff.diff.med_diff.as_ref().expect("med_diff present");
+    assert!(md.phi_delta < 0);
+
+    // 3. DICOM private tag detection + auto-fix + Window/Level + SVG/PNG slice preview
+    let mut dcm = vec![0u8; 128];
+    dcm.extend_from_slice(b"DICM");
+    let mut push_dcm = |g: u16, e: u16, vr: &[u8; 2], v: &[u8]| {
+        dcm.extend_from_slice(&g.to_le_bytes());
+        dcm.extend_from_slice(&e.to_le_bytes());
+        dcm.extend_from_slice(vr);
+        let pad = v.len() % 2;
+        dcm.extend_from_slice(&((v.len() + pad) as u16).to_le_bytes());
+        dcm.extend_from_slice(v);
+        if pad == 1 {
+            dcm.push(b' ');
+        }
+    };
+    push_dcm(0x0008, 0x0060, b"CS", b"CT");
+    push_dcm(0x0010, 0x0010, b"PN", b"SMITH^JOHN");
+    push_dcm(0x0011, 0x0010, b"LO", b"VENDOR_PRIVATE");
+    push_dcm(0x0028, 0x0010, b"US", &8u16.to_le_bytes());
+    push_dcm(0x0028, 0x0011, b"US", &8u16.to_le_bytes());
+    push_dcm(0x0028, 0x0100, b"US", &8u16.to_le_bytes());
+    dcm.extend_from_slice(&0x7FE0u16.to_le_bytes());
+    dcm.extend_from_slice(&0x0010u16.to_le_bytes());
+    dcm.extend_from_slice(b"OB\0\0");
+    dcm.extend_from_slice(&64u32.to_le_bytes());
+    dcm.extend((0..64u8).map(|i| i.saturating_mul(3)));
+
+    let dcm_pol = AssetPolicy {
+        forbid_hipaa_phi: true,
+        forbid_dicom_private_tags: true,
+        ..Default::default()
+    };
+    let dcm_fix = check_bytes("scan.dcm", &dcm, &dcm_pol, true).expect("autofix dicom phi + private");
+    assert!(dcm_fix.fixed);
+    assert_eq!(dcm_fix.violations.len(), 0);
+
+    let dcm_svg = process_bytes(
+        &dcm,
+        Some(Path::new("scan.dcm")),
+        &[Operation::MedWindowLevel { center: 100.0, width: 200.0 }],
+        Some(Format::Svg),
+        None,
+    )
+    .expect("dicom -> svg slice");
+    let dcm_svg_txt = String::from_utf8_lossy(&dcm_svg.bytes);
+    assert!(dcm_svg_txt.contains("id=\"med-chart\""));
+    assert!(dcm_svg_txt.contains("id=\"med-signal-panel\""));
+    assert!(dcm_svg_txt.contains("id=\"med-audit-panel\""));
+
+    // 4. EDF biosignal channel filter & trim + explode + merge_med + NL compiler
+    let edf = process_bytes(
+        b"mit100 2 64 128\nmit100.dat 212 200/mV 11 1024 0 0 0 MLII\nmit100.dat 212 200/mV 11 1024 0 0 0 V5\n",
+        Some(Path::new("mit100.hea")),
+        &[
+            Operation::MedFilterChannels {
+                channels: vec!["MLII".to_owned()],
+                drop: false,
+            },
+            Operation::MedTrimSignal {
+                start_secs: 0.0,
+                end_secs: Some(1.0),
+            },
+        ],
+        Some(Format::Edf),
+        None,
+    )
+    .expect("wfdb -> filtered trimmed edf");
+    let edf_ml = edf.after.med.as_ref().expect("edf med info");
+    assert_eq!(edf_ml.channel_count, 1);
+
+    let exploded = explode_bytes(&edf.bytes, Some(Path::new("ecg.edf"))).expect("explode edf");
+    assert!(exploded.receipt.file_count >= 3); // 1 channel csv + chart.svg + med-audit.json
+
+    let astm = b"H|\\^&|||CHEM||||||||1|20260115\rP|1|P2|||LEE^SAM||19900101|M\rR|1|^^^K|5.9|mmol/L|3.5-5.0|H||F\rL|1|N\r";
+    let merged = merge_med(&[("labs.hl7", hl7), ("chem.astm", astm)], Format::FhirJson)
+        .expect("merge hl7 + astm -> fhirjson");
+    let merged_info = inspect_bytes(&merged, Some(Path::new("merged.fhir.json"))).expect("inspect merged");
+    assert_eq!(merged_info.med.as_ref().expect("merged med").observation_count, 4);
+
+    let nl = compile_natural_language_recipe("deidentify hipaa normalize units abnormal only strip clinical notes export to fhirjson");
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::FhirJson));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MedDeidentifyHipaa)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MedNormalizeUnits)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MedStripNotes)));
+
+    // 5. Fuzz safety on malformed binary DICOM, EDF, NIfTI, and invalid-UTF8 HL7
+    let _ = inspect_bytes(b"DICM\x00\xff\xff", Some(Path::new("bad.dcm")));
+    let _ = inspect_bytes(b"0       truncated", Some(Path::new("bad.edf")));
+    let _ = inspect_bytes(b"\x5c\x01\x00\x00truncated", Some(Path::new("bad.nii")));
+    let _ = inspect_bytes(b"a\x80\x80|MSH", Some(Path::new("bad.hl7")));
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "end-to-end Wave 24 polish verification")]
+fn wave24_polish_hounsfield_rescale_dynamic_edf_ref_range_flag_abnormal_and_resample() {
+    use std::path::Path;
+    use export2_core::compile_natural_language_recipe;
+
+    // 1. DICOM 16-bit CT with RescaleIntercept (-1024), RescaleSlope (1.0), 128x128 strided downsampling, WL/WW, study_uid anonymization, & #med-wl-bar
+    let mut dcm = vec![0u8; 128];
+    dcm.extend_from_slice(b"DICM");
+    let mut push_dcm = |g: u16, e: u16, vr: &[u8; 2], v: &[u8]| {
+        dcm.extend_from_slice(&g.to_le_bytes());
+        dcm.extend_from_slice(&e.to_le_bytes());
+        dcm.extend_from_slice(vr);
+        let pad = v.len() % 2;
+        dcm.extend_from_slice(&((v.len() + pad) as u16).to_le_bytes());
+        dcm.extend_from_slice(v);
+        if pad == 1 {
+            dcm.push(b' ');
+        }
+    };
+    push_dcm(0x0008, 0x0060, b"CS", b"CT");
+    push_dcm(0x0010, 0x0010, b"PN", b"DOE^ALEX");
+    push_dcm(0x0020, 0x000D, b"UI", b"1.2.840.99999.12345");
+    push_dcm(0x0028, 0x0010, b"US", &128u16.to_le_bytes());
+    push_dcm(0x0028, 0x0011, b"US", &128u16.to_le_bytes());
+    push_dcm(0x0028, 0x0100, b"US", &16u16.to_le_bytes());
+    push_dcm(0x0028, 0x1050, b"DS", b"40");
+    push_dcm(0x0028, 0x1051, b"DS", b"400");
+    push_dcm(0x0028, 0x1052, b"DS", b"-1024");
+    push_dcm(0x0028, 0x1053, b"DS", b"1.0");
+    dcm.extend_from_slice(&0x7FE0u16.to_le_bytes());
+    dcm.extend_from_slice(&0x0010u16.to_le_bytes());
+    dcm.extend_from_slice(b"OW\0\0");
+    dcm.extend_from_slice(&((128 * 128 * 2) as u32).to_le_bytes());
+    for i in 0..(128 * 128u16) {
+        let raw_hu: u16 = 1024 + (i % 256);
+        dcm.extend_from_slice(&raw_hu.to_le_bytes());
+    }
+
+    let dcm_insp = inspect_bytes(&dcm, Some(Path::new("ct128.dcm"))).expect("inspect 128x128 CT");
+    let dml = dcm_insp.med.as_ref().expect("med info");
+    assert_eq!(dml.volume_dims, vec![128, 128, 1]);
+    assert_eq!(dml.window_level, Some([40.0, 400.0]));
+
+    let dcm_svg = process_bytes(&dcm, Some(Path::new("ct128.dcm")), &[], Some(Format::Svg), None)
+        .expect("render ct svg");
+    let dcm_svg_txt = String::from_utf8_lossy(&dcm_svg.bytes);
+    assert!(dcm_svg_txt.contains("id=\"med-wl-bar\""));
+    assert!(dcm_svg_txt.contains("WL: 40.0 | WW: 400.0"));
+
+    let dcm_anon = process_bytes(
+        &dcm,
+        Some(Path::new("ct128.dcm")),
+        &[Operation::MedDeidentifyHipaa],
+        Some(Format::Dicom),
+        None,
+    )
+    .expect("deidentify dicom study_uid");
+    assert!(!String::from_utf8_lossy(&dcm_anon.bytes).contains("1.2.840.99999.12345"));
+    assert!(String::from_utf8_lossy(&dcm_anon.bytes).contains("2.25.0000000000000001"));
+
+    // 2. Unit normalization converts reference ranges + MedFlagAbnormal auto-flags out-of-range FHIR labs
+    let fhir_unflagged = br#"{
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [
+            {
+                "resource": {
+                    "resourceType": "Observation",
+                    "code": { "coding": [{ "code": "2345-7", "display": "Glucose" }] },
+                    "valueQuantity": { "value": 162.16, "unit": "mg/dL" },
+                    "referenceRange": [{ "text": "70-99" }]
+                }
+            },
+            {
+                "resource": {
+                    "resourceType": "Observation",
+                    "code": { "coding": [{ "code": "8310-5", "display": "Temp" }] },
+                    "valueQuantity": { "value": 98.6, "unit": "degF" },
+                    "referenceRange": [{ "text": "97-99" }]
+                }
+            },
+            {
+                "resource": {
+                    "resourceType": "Observation",
+                    "code": { "coding": [{ "code": "8302-2", "display": "Height" }] },
+                    "valueQuantity": { "value": 70, "unit": "in" },
+                    "referenceRange": [{ "text": "60-76" }]
+                }
+            }
+        ]
+    }"#;
+    let flagged = process_bytes(
+        fhir_unflagged,
+        Some(Path::new("unflagged.fhir.json")),
+        &[Operation::MedNormalizeUnits, Operation::MedFlagAbnormal],
+        Some(Format::FhirJson),
+        None,
+    )
+    .expect("normalize ref ranges + flag abnormal");
+    let f_ml = flagged.after.med.as_ref().expect("flagged med");
+    assert_eq!(f_ml.observation_count, 3);
+    assert_eq!(f_ml.abnormal_count, 1); // Only Glucose (9.0 mmol/L > 5.49 mmol/L) is out of range!
+    let f_txt = String::from_utf8_lossy(&flagged.bytes);
+    assert!(f_txt.contains("3.88-5.49")); // converted 70-99 mg/dL -> mmol/L!
+    assert!(f_txt.contains("36.11-37.22")); // converted 97-99 degF -> Cel!
+    assert!(f_txt.contains("\"cm\""));
+
+    // 3. Linear resampling WFDB 360Hz -> 128Hz EDF with dynamic per-channel scaling + #med-signal-stats SVG
+    let wfdb = b"mit100 2 360 180\nmit100.dat 212 200/mV 11 1024 0 0 0 MLII\nmit100.dat 212 200/mV 11 1024 0 0 0 V5\n";
+    let resampled = process_bytes(
+        wfdb,
+        Some(Path::new("mit100.hea")),
+        &[
+            Operation::MedDeidentifyHipaa,
+            Operation::MedResampleSignal { target_hz: 128.0 },
+        ],
+        Some(Format::Edf),
+        None,
+    )
+    .expect("resample 360Hz -> 128Hz EDF");
+    let r_ml = resampled.after.med.as_ref().expect("resampled edf med");
+    assert_eq!(r_ml.channel_count, 2);
+    assert_eq!(r_ml.sample_rate_hz, Some(128.0));
+    assert!(String::from_utf8_lossy(&resampled.bytes[168..176]).contains("01.01.85"));
+
+    let sig_svg = process_bytes(&resampled.bytes, Some(Path::new("ecg.edf")), &[], Some(Format::Svg), None)
+        .expect("render resampled edf svg");
+    assert!(String::from_utf8_lossy(&sig_svg.bytes).contains("id=\"med-signal-stats\""));
+
+    // 4. NL compiler for new Wave 24 polish ops
+    let nl = compile_natural_language_recipe("flag abnormal resample ecg 128hz export to edf");
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MedFlagAbnormal)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MedResampleSignal { target_hz } if (*target_hz - 128.0).abs() < 0.01)));
 }

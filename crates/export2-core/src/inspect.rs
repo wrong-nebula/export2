@@ -82,6 +82,9 @@ pub struct AssetInspection {
     /// AI/ML model weights, tensor metadata, tokenizer, dataset, eval, and adapter summary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ml: Option<MlInfo>,
+    /// Healthcare, clinical record, biosignal waveform, and medical imaging inspection summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub med: Option<MedInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -119,6 +122,7 @@ impl AssetInspection {
             finance: None,
             academic: None,
             ml: None,
+            med: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -1205,4 +1209,58 @@ pub struct MlInfo {
     /// Up to 24 leading tensors, ops, examples, tokens, or eval tasks for instant preview.
     #[serde(default)]
     pub preview_items: Vec<MlItemPreview>,
+}
+
+/// Preview record for a single clinical observation, biosignal channel, or medical imaging slice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MedItemPreview {
+    /// Observation display name, channel label, or imaging modality.
+    pub name: String,
+    /// Item kind (`"laboratory"`, `"abnormal"`, `"diagnosis"`, `"channel"`, `"image"`).
+    pub kind: String,
+    /// Value with unit, sampling rate, or image dimensions.
+    pub detail: String,
+    /// Primary numeric value (observation value, sample rate, or pixel count).
+    pub value: f64,
+}
+
+/// Structural clinical, biosignal, neuroimaging, and HIPAA Safe Harbor PHI audit summary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MedInfo {
+    /// Subdomain format label (`"DICOM"`, `"HL7 v2"`, `"FHIR R4 JSON"`, `"FHIR R4 NDJSON"`, `"C-CDA XML"`, `"EDF/EDF+"`, `"NIfTI-1"`, `"WFDB ECG"`, `"ASTM E1394"`).
+    pub med_kind: String,
+    /// Imaging or physiological modality (`"CT"`, `"MR"`, `"CR"`, `"EEG"`, `"ECG"`, `"OT"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modality: Option<String>,
+    /// Number of patient records present.
+    pub patient_count: usize,
+    /// Number of clinical observations, lab results, or diagnoses.
+    pub observation_count: usize,
+    /// Number of observations flagged abnormal or critical.
+    pub abnormal_count: usize,
+    /// Number of physiological signal channels (`EDF`, `WFDB`).
+    pub channel_count: usize,
+    /// Primary channel sampling rate in Hz when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_rate_hz: Option<f64>,
+    /// Total signal recording duration in seconds when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<f64>,
+    /// Image or neuroimaging volume dimensions (`[cols, rows, slices, ...]`).
+    #[serde(default)]
+    pub volume_dims: Vec<u32>,
+    /// Voxel or pixel spacing in millimeters when present.
+    #[serde(default)]
+    pub voxel_spacing_mm: Vec<f64>,
+    /// Active DICOM / `NIfTI` grayscale window `[center, width]` when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_level: Option<[f64; 2]>,
+    /// Count of odd-group DICOM private tags detected.
+    pub dicom_private_tag_count: usize,
+    /// Unredacted HIPAA Safe Harbor PHI findings detected (up to 16).
+    #[serde(default)]
+    pub phi_findings: Vec<String>,
+    /// Up to 24 leading observations, channels, or image metadata rows for instant preview.
+    #[serde(default)]
+    pub preview_items: Vec<MedItemPreview>,
 }

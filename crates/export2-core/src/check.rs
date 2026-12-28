@@ -208,6 +208,15 @@ pub struct AssetPolicy {
     /// Maximum allowed estimated inference VRAM footprint in megabytes for AI/ML weight files.
     #[serde(default)]
     pub max_ml_vram_mb: Option<f64>,
+    /// Flag clinical, biosignal, or medical imaging files containing unredacted HIPAA Safe Harbor PHI (auto-fixable via `--fix`).
+    #[serde(default)]
+    pub forbid_hipaa_phi: bool,
+    /// Flag clinical records containing abnormal or critical laboratory/vital observations.
+    #[serde(default)]
+    pub forbid_med_abnormal: bool,
+    /// Flag DICOM imaging files containing odd-group vendor private tags (auto-fixable via `--fix`).
+    #[serde(default)]
+    pub forbid_dicom_private_tags: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -444,6 +453,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Web
             | crate::format::MediaKind::Log
             | crate::format::MediaKind::Ml
+            | crate::format::MediaKind::Med
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -468,6 +478,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Web
             | crate::format::MediaKind::Log
             | crate::format::MediaKind::Ml
+            | crate::format::MediaKind::Med
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -1234,6 +1245,46 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: false,
         });
     }
+    if policy.forbid_hipaa_phi
+        && let Some(med) = &info.med
+        && !med.phi_findings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "med-hipaa-phi".to_owned(),
+            message: format!(
+                "medical record exposes {} unredacted HIPAA Safe Harbor PHI finding(s): {}",
+                med.phi_findings.len(),
+                med.phi_findings.first().map_or("", String::as_str)
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_med_abnormal
+        && let Some(med) = &info.med
+        && med.abnormal_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "med-abnormal-result".to_owned(),
+            message: format!(
+                "clinical record contains {} abnormal/critical observation(s)",
+                med.abnormal_count
+            ),
+            fixable: false,
+        });
+    }
+    if policy.forbid_dicom_private_tags
+        && let Some(med) = &info.med
+        && med.dicom_private_tag_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "med-dicom-private-tags".to_owned(),
+            message: format!(
+                "DICOM image contains {} odd-group vendor private tag(s)",
+                med.dicom_private_tag_count
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -1440,6 +1491,12 @@ fn build_fix_ops(
     }
     if has("ml-nan-weights") {
         ops.push(Operation::MlSanitizeNan);
+    }
+    if has("med-hipaa-phi") {
+        ops.push(Operation::MedDeidentifyHipaa);
+    }
+    if has("med-dicom-private-tags") {
+        ops.push(Operation::MedStripNotes);
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

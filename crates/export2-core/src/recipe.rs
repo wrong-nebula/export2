@@ -590,6 +590,35 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     detail: "ml-truncate-tokens max_tokens must be >= 1".to_owned(),
                 });
             }
+            Operation::MedWindowLevel { center, width }
+                if !center.is_finite() || !width.is_finite() || *width <= 0.0 =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "med-window-level requires finite center and positive finite width"
+                        .to_owned(),
+                });
+            }
+            Operation::MedTrimSignal {
+                start_secs,
+                end_secs,
+            } if !start_secs.is_finite()
+                || *start_secs < 0.0
+                || end_secs.is_some_and(|e| !e.is_finite() || e < *start_secs) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: "med-trim-signal requires start_secs >= 0 and end_secs >= start_secs"
+                        .to_owned(),
+                });
+            }
+            Operation::MedResampleSignal { target_hz }
+                if !target_hz.is_finite() || !(1.0..=10_000.0).contains(target_hz) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "med-resample-signal target_hz must be in 1.0..=10000.0, got {target_hz}"
+                    ),
+                });
+            }
             Operation::MusicTempo { bpm, scale } => {
                 if let Some(b) = bpm
                     && (!b.is_finite() || !(20.0..=360.0).contains(b))
@@ -2606,6 +2635,74 @@ pub enum Operation {
         #[serde(default = "default_ml_truncate_tokens")]
         max_tokens: usize,
     },
+    /// Redact HIPAA Safe Harbor 18 identifiers (patient names, DOB, MRN, SSN, phone, address, physician, accession, DICOM `(0010,xxxx)`).
+    MedDeidentifyHipaa,
+    /// Filter clinical observations or lab results by code, abnormal flag, numeric range, or query.
+    MedFilterObservations {
+        /// Optional code or test name filter (e.g. LOINC `"2345-7"` or `"GLU"`).
+        #[serde(default)]
+        code: Option<String>,
+        /// Keep only abnormal/critical flagged observations when `true`.
+        #[serde(default)]
+        abnormal_only: bool,
+        /// Optional minimum numeric observation value.
+        #[serde(default)]
+        min_value: Option<f64>,
+        /// Optional maximum numeric observation value.
+        #[serde(default)]
+        max_value: Option<f64>,
+        /// Optional case-insensitive substring query.
+        #[serde(default)]
+        query: Option<String>,
+    },
+    /// Keep or drop physiological biosignal channels (`EDF`, `WFDB`) by label substring.
+    MedFilterChannels {
+        /// Channel label patterns to keep (or drop when `drop == true`).
+        #[serde(default)]
+        channels: Vec<String>,
+        /// Drop matching channels instead of keeping them.
+        #[serde(default)]
+        drop: bool,
+    },
+    /// Trim `EDF` / `WFDB` biosignal waveform channels to a `[start_secs, end_secs]` time window.
+    MedTrimSignal {
+        /// Window start time in seconds.
+        #[serde(default)]
+        start_secs: f64,
+        /// Optional window end time in seconds.
+        #[serde(default)]
+        end_secs: Option<f64>,
+    },
+    /// Normalize clinical lab & vital units to SI/UCUM (`degF -> Cel`, `lb -> kg`, `mg/dL -> mmol/L` for glucose/cholesterol).
+    MedNormalizeUnits,
+    /// Set DICOM / `NIfTI` grayscale visualization window center (`WL`) and width (`WW`).
+    MedWindowLevel {
+        /// Window center / level (`WL`).
+        #[serde(default = "default_med_window_center")]
+        center: f64,
+        /// Window width (`WW`, must be `> 0`).
+        #[serde(default = "default_med_window_width")]
+        width: f64,
+    },
+    /// Strip free-text clinical notes (`NTE`, `C|`, WFDB `#`, `NIfTI` `descrip`) and odd-group DICOM private tags.
+    MedStripNotes,
+    /// Sort clinical observations, patients, or biosignal channels by `"code"`, `"value"`, `"time"`, or `"name"`.
+    MedSort {
+        /// Sort key (`"code"`, `"value"`, `"time"`, or `"name"`).
+        #[serde(default = "default_med_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Evaluate every numeric clinical observation against its reference range and update abnormal flags.
+    MedFlagAbnormal,
+    /// Resample `EDF` / `WFDB` biosignal waveform channels to a uniform `target_hz` sampling rate via linear interpolation.
+    MedResampleSignal {
+        /// Target sampling frequency in Hz (`1.0..=10000.0`, defaults to `250.0`).
+        #[serde(default = "default_med_resample_hz")]
+        target_hz: f64,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2664,6 +2761,22 @@ fn default_ml_sort_by() -> String {
 
 const fn default_ml_truncate_tokens() -> usize {
     2048
+}
+
+const fn default_med_window_center() -> f64 {
+    128.0
+}
+
+const fn default_med_window_width() -> f64 {
+    256.0
+}
+
+fn default_med_sort_by() -> String {
+    "code".to_owned()
+}
+
+const fn default_med_resample_hz() -> f64 {
+    250.0
 }
 
 const fn default_fin_tax_pct() -> f64 {
@@ -3226,6 +3339,16 @@ impl Operation {
             Self::MlSort { .. } => "ml-sort",
             Self::MlSanitizeNan => "ml-sanitize-nan",
             Self::MlTruncateTokens { .. } => "ml-truncate-tokens",
+            Self::MedDeidentifyHipaa => "med-deidentify-hipaa",
+            Self::MedFilterObservations { .. } => "med-filter-observations",
+            Self::MedFilterChannels { .. } => "med-filter-channels",
+            Self::MedTrimSignal { .. } => "med-trim-signal",
+            Self::MedNormalizeUnits => "med-normalize-units",
+            Self::MedWindowLevel { .. } => "med-window-level",
+            Self::MedStripNotes => "med-strip-notes",
+            Self::MedSort { .. } => "med-sort",
+            Self::MedFlagAbnormal => "med-flag-abnormal",
+            Self::MedResampleSignal { .. } => "med-resample-signal",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

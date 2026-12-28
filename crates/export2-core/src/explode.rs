@@ -188,6 +188,15 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::ModelCard
         | Format::MlEval
         | Format::PeftConfig => crate::engines::ml::explode_ml(format, bytes, &stem)?,
+        Format::Dicom
+        | Format::Hl7
+        | Format::FhirJson
+        | Format::FhirNdjson
+        | Format::Cda
+        | Format::Edf
+        | Format::Nifti
+        | Format::Wfdb
+        | Format::Astm => crate::engines::med::explode_med(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

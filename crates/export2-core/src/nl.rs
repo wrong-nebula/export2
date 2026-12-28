@@ -1094,6 +1094,38 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             .map_or(2048, |n| (n as usize).max(16));
         ops.push(Operation::MlTruncateTokens { max_tokens });
     }
+    if lower.contains("deidentify")
+        || lower.contains("de-identify")
+        || lower.contains("hipaa")
+        || lower.contains("redact phi")
+        || lower.contains("scrub phi")
+    {
+        ops.push(Operation::MedDeidentifyHipaa);
+    }
+    if lower.contains("abnormal only") || lower.contains("abnormal labs") || lower.contains("abnormal observations") {
+        ops.push(Operation::MedFilterObservations {
+            code: None,
+            abnormal_only: true,
+            min_value: None,
+            max_value: None,
+            query: None,
+        });
+    }
+    if lower.contains("normalize units") || lower.contains("si units") || lower.contains("ucum") {
+        ops.push(Operation::MedNormalizeUnits);
+    }
+    if lower.contains("strip clinical notes") || lower.contains("strip private tags") || lower.contains("strip dicom private") {
+        ops.push(Operation::MedStripNotes);
+    }
+    if lower.contains("flag abnormal") || lower.contains("check reference range") || lower.contains("out of range") {
+        ops.push(Operation::MedFlagAbnormal);
+    }
+    if lower.contains("resample signal") || lower.contains("resample ecg") || lower.contains("resample eeg") {
+        let hz = extract_number_with_suffix(&lower, "hz").map_or(250.0, f64::from);
+        ops.push(Operation::MedResampleSignal {
+            target_hz: hz.clamp(1.0, 10_000.0),
+        });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1474,6 +1506,19 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("mleval", Format::MlEval),
         ("peft", Format::PeftConfig),
         ("lora", Format::PeftConfig),
+        ("dicom", Format::Dicom),
+        ("dcm", Format::Dicom),
+        ("hl7", Format::Hl7),
+        ("fhirjson", Format::FhirJson),
+        ("fhir", Format::FhirJson),
+        ("fhirndjson", Format::FhirNdjson),
+        ("ccda", Format::Cda),
+        ("cda", Format::Cda),
+        ("edf", Format::Edf),
+        ("nifti", Format::Nifti),
+        ("nii", Format::Nifti),
+        ("wfdb", Format::Wfdb),
+        ("astm", Format::Astm),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

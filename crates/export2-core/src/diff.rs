@@ -251,6 +251,27 @@ pub struct MlDiff {
     pub removed_tensors: Vec<String>,
 }
 
+/// Structural clinical, biosignal, and HIPAA PHI diff between two medical files.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MedDiff {
+    /// Change in patient record count (`after - before`).
+    pub patients_delta: i64,
+    /// Change in clinical observation count (`after - before`).
+    pub observations_delta: i64,
+    /// Change in abnormal/critical observation count (`after - before`).
+    pub abnormal_delta: i64,
+    /// Change in biosignal channel count (`after - before`).
+    pub channels_delta: i64,
+    /// Change in detected HIPAA PHI findings (`after - before`).
+    pub phi_delta: i64,
+    /// Observation codes present in `after` but not `before` (up to 16).
+    #[serde(default)]
+    pub added_codes: Vec<String>,
+    /// Observation codes present in `before` but not `after` (up to 16).
+    #[serde(default)]
+    pub removed_codes: Vec<String>,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -309,6 +330,9 @@ pub struct AssetDiff {
     /// Structural tensor, VRAM, dataset, vocabulary, PII, and eval diff when comparing two AI/ML files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ml_diff: Option<MlDiff>,
+    /// Structural clinical, biosignal, and HIPAA PHI diff when comparing two medical files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub med_diff: Option<MedDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -444,6 +468,12 @@ pub fn diff_bytes(
         None
     };
 
+    let med_diff = if before.format.is_med() && after.format.is_med() {
+        crate::engines::med::diff_med(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -474,6 +504,7 @@ pub fn diff_bytes(
             finance_diff,
             academic_diff,
             ml_diff,
+            med_diff,
         },
         heatmap_png,
     })

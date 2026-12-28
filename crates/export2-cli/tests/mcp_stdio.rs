@@ -50,7 +50,7 @@ fn mcp_stdio_initialize_list_inspect_and_convert() {
         "method": "tools/list"
     }));
     let list = tools["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(list.len(), 49);
+    assert_eq!(list.len(), 51);
 
     // 2b. video_accel_probe over MCP
     let probe = send(&json!({
@@ -118,6 +118,15 @@ fn mcp_stdio_initialize_list_inspect_and_convert() {
     assert!(format_names.contains(&"hosts"));
     assert!(format_names.contains(&"netflow"));
     assert!(format_names.contains(&"zeek"));
+    assert!(format_names.contains(&"dicom"));
+    assert!(format_names.contains(&"hl7"));
+    assert!(format_names.contains(&"fhirjson"));
+    assert!(format_names.contains(&"fhirndjson"));
+    assert!(format_names.contains(&"cda"));
+    assert!(format_names.contains(&"edf"));
+    assert!(format_names.contains(&"nifti"));
+    assert!(format_names.contains(&"wfdb"));
+    assert!(format_names.contains(&"astm"));
     assert!(format_names.contains(&"iptables"));
     assert!(format_names.contains(&"haproxy"));
     assert!(format_names.contains(&"nginx"));

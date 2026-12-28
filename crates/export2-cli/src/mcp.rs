@@ -13,7 +13,7 @@ use export2_core::{
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
     measure_video_quality, merge_academic, merge_archives, merge_bio, merge_cad,
     merge_data_to_xlsx, merge_devops, merge_documents_to_pdf, merge_finance, merge_geo,
-    merge_localizations, merge_logs, merge_ml, merge_music, merge_network,
+    merge_localizations, merge_logs, merge_med, merge_ml, merge_music, merge_network,
     merge_security, merge_web, pack_atlas,
     probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
@@ -220,6 +220,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "acad_merge" => tool_acad_merge(args),
         "ml_convert" => tool_ml_convert(args),
         "ml_merge" => tool_ml_merge(args),
+        "med_convert" => tool_med_convert(args),
+        "med_merge" => tool_med_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -619,6 +621,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         max_ml_vram_mb: args.get("max_ml_vram_mb").and_then(Value::as_f64),
+        forbid_hipaa_phi: args
+            .get("forbid_hipaa_phi")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_med_abnormal: args
+            .get("forbid_med_abnormal")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_dicom_private_tags: args
+            .get("forbid_dicom_private_tags")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -3246,7 +3260,187 @@ fn tool_ml_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 253 formats and 209 operations in one JSON object")]
+#[expect(clippy::too_many_lines, reason = "maps all 8 healthcare/clinical MCP flags directly to Operations")]
+fn tool_med_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+
+    let mut ops = Vec::new();
+    if args
+        .get("deidentify_hipaa")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::MedDeidentifyHipaa);
+    }
+    let code = args
+        .get("code")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let abnormal_only = args
+        .get("abnormal_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let min_value = args.get("min_value").and_then(Value::as_f64);
+    let max_value = args.get("max_value").and_then(Value::as_f64);
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if code.is_some() || abnormal_only || min_value.is_some() || max_value.is_some() || query.is_some() {
+        ops.push(Operation::MedFilterObservations {
+            code,
+            abnormal_only,
+            min_value,
+            max_value,
+            query,
+        });
+    }
+    if let Some(ch_arr) = args.get("channels").and_then(Value::as_array) {
+        let channels: Vec<String> = ch_arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        if !channels.is_empty() {
+            let drop = args
+                .get("drop_channels")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            ops.push(Operation::MedFilterChannels { channels, drop });
+        }
+    }
+    if args.get("start_secs").is_some() || args.get("end_secs").is_some() {
+        ops.push(Operation::MedTrimSignal {
+            start_secs: args.get("start_secs").and_then(Value::as_f64).unwrap_or(0.0),
+            end_secs: args.get("end_secs").and_then(Value::as_f64),
+        });
+    }
+    if args
+        .get("normalize_units")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::MedNormalizeUnits);
+    }
+    if args.get("window_center").is_some() || args.get("window_width").is_some() {
+        ops.push(Operation::MedWindowLevel {
+            center: args
+                .get("window_center")
+                .and_then(Value::as_f64)
+                .unwrap_or(128.0),
+            width: args
+                .get("window_width")
+                .and_then(Value::as_f64)
+                .unwrap_or(256.0),
+        });
+    }
+    if args
+        .get("strip_notes")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::MedStripNotes);
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        let descending = args
+            .get("descending")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        ops.push(Operation::MedSort {
+            by: by.to_owned(),
+            descending,
+        });
+    }
+    if args
+        .get("flag_abnormal")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::MedFlagAbnormal);
+    }
+    if let Some(target_hz) = args.get("resample_hz").and_then(Value::as_f64) {
+        ops.push(Operation::MedResampleSignal { target_hz });
+    }
+
+    let report = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": report.source_format,
+        "output_format": report.output_format,
+        "input_bytes": report.before.byte_size,
+        "output_bytes": report.after.byte_size,
+        "applied_ops": report.applied_ops,
+        "med_after": report.after.med,
+    }))
+}
+
+fn tool_med_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::FhirJson);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("record.fhir.json")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_med(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 262 formats and 219 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -3458,6 +3652,16 @@ fn tool_list_formats() -> Value {
             "ml-sort",
             "ml-sanitize-nan",
             "ml-truncate-tokens",
+            "med-deidentify-hipaa",
+            "med-filter-observations",
+            "med-filter-channels",
+            "med-trim-signal",
+            "med-normalize-units",
+            "med-window-level",
+            "med-strip-notes",
+            "med-sort",
+            "med-flag-abnormal",
+            "med-resample-signal",
             "optimize",
             "exec",
     ];
@@ -3604,6 +3808,9 @@ fn tool_definitions() -> Value {
                     "forbid_ml_nan": { "type": "boolean" },
                     "forbid_ml_pickle": { "type": "boolean" },
                     "max_ml_vram_mb": { "type": "number" },
+                    "forbid_hipaa_phi": { "type": "boolean" },
+                    "forbid_med_abnormal": { "type": "boolean" },
+                    "forbid_dicom_private_tags": { "type": "boolean" },
                     "fix": { "type": "boolean", "description": "Automatically repair fixable violations in place." }
                 },
                 "required": ["input"]
@@ -4377,6 +4584,50 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input AI/ML file paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default chatjsonl)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "med_convert",
+            "description": "Inspect, HIPAA Safe Harbor de-identify, normalize clinical SI/UCUM units, filter abnormal labs or biosignal channels, trim EDF/WFDB waveforms, window/level DICOM/NIfTI axial slices, strip clinical notes/private tags, render clinical/ECG/imaging SVG/PNG charts, and cross-convert 9 pure-Rust healthcare & medical formats (dcm, hl7, fhirjson, fhirndjson, cda, edf, nii, hea, astm).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input DICOM, HL7 v2, FHIR R4 JSON/NDJSON, C-CDA, EDF, NIfTI-1, WFDB .hea, or ASTM E1394 file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "deidentify_hipaa": { "type": "boolean", "description": "Redact HIPAA Safe Harbor 18 identifiers across patients, metadata, DICOM tags, and notes." },
+                    "code": { "type": "string", "description": "Filter observations by LOINC/test code or display substring." },
+                    "abnormal_only": { "type": "boolean" },
+                    "min_value": { "type": "number" },
+                    "max_value": { "type": "number" },
+                    "query": { "type": "string" },
+                    "channels": { "type": "array", "items": { "type": "string" }, "description": "EDF/WFDB channel labels to keep (or drop)." },
+                    "drop_channels": { "type": "boolean" },
+                    "start_secs": { "type": "number" },
+                    "end_secs": { "type": "number" },
+                    "normalize_units": { "type": "boolean", "description": "Convert degF->Cel, lb->kg, and glucose/cholesterol mg/dL->mmol/L." },
+                    "window_center": { "type": "number" },
+                    "window_width": { "type": "number" },
+                    "strip_notes": { "type": "boolean" },
+                    "sort": { "type": "string", "description": "Sort key: code, value, time, or name." },
+                    "descending": { "type": "boolean" },
+                    "flag_abnormal": { "type": "boolean", "description": "Evaluate numeric observations against reference ranges and update abnormal flags." },
+                    "resample_hz": { "type": "number", "description": "Linearly resample EDF/WFDB biosignal channels to target Hz (1..10000)." }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "med_merge",
+            "description": "Merge multiple clinical records (HL7, FHIR, C-CDA, ASTM, DICOM/EDF metadata) into one deduplicated output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input medical file paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default fhirjson)." }
                 },
                 "required": ["inputs", "output"]
             }

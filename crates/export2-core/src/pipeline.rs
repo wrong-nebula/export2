@@ -20,8 +20,8 @@ use walkdir::WalkDir;
 
 use crate::engines::{
     academic, archive, audio, bio, cad, codegen, data, devops, document, finance, font,
-    formats_ext, geo, glb, localization, logs, lottie, mesh_pro, ml, music, network, palette, photo,
-    psd, raster, security, subtitle, svg, video, web,
+    formats_ext, geo, glb, localization, logs, lottie, med, mesh_pro, ml, music, network, palette,
+    photo, psd, raster, security, subtitle, svg, video, web,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -317,6 +317,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::ModelCard
         | Format::MlEval
         | Format::PeftConfig => ml::inspect(format, bytes),
+        Format::Dicom
+        | Format::Hl7
+        | Format::FhirJson
+        | Format::FhirNdjson
+        | Format::Cda
+        | Format::Edf
+        | Format::Nifti
+        | Format::Wfdb
+        | Format::Astm => med::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -876,6 +885,15 @@ pub fn process_bytes_with_options(
         | Format::ModelCard
         | Format::MlEval
         | Format::PeftConfig => ml::process(source_format, bytes, ops, output_format)?,
+        Format::Dicom
+        | Format::Hl7
+        | Format::FhirJson
+        | Format::FhirNdjson
+        | Format::Cda
+        | Format::Edf
+        | Format::Nifti
+        | Format::Wfdb
+        | Format::Astm => med::process(source_format, bytes, ops, output_format)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

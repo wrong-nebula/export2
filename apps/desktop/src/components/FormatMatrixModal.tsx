@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Healthcare & Medical"
     | "AI, ML & Datasets"
     | "Cloud, DevOps & Schemas"
     | "Finance, Accounting & Banking"
@@ -50,6 +51,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Healthcare, Clinical & Medical Imaging (9)
+  { format: "dicom", ext: ".dcm", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "DICOM Part-10 medical imaging: tag audit, private-tag stripping, HIPAA Safe Harbor de-ID & windowed axial slice preview <-> NIfTI/FHIR/SVG", sampleId: "sample-dcm" },
+  { format: "hl7", ext: ".hl7", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "HL7 v2.x clinical messages (MSH/PID/OBX/NTE): HIPAA de-identification, abnormal lab filtering & SI unit normalization <-> FHIR/C-CDA/ASTM", sampleId: "sample-hl7" },
+  { format: "fhirjson", ext: ".fhir.json", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "HL7 FHIR R4 Bundle/Patient/Observation JSON: HIPAA Safe Harbor scrubbing, unit conversion & abnormal lab chart <-> HL7/NDJSON/C-CDA/SVG", sampleId: "sample-fhir" },
+  { format: "fhirndjson", ext: ".fhir.ndjson", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "Bulk FHIR R4 NDJSON line-delimited resources: batch de-identification, lab filtering & bundle merge <-> FHIR JSON/HL7/CSV", sampleId: "sample-fhirndjson" },
+  { format: "cda", ext: ".cda", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "HL7 C-CDA ClinicalDocument XML: patientRole & observation extraction, PHI scrubbing & note stripping <-> FHIR/HL7/Markdown", sampleId: "sample-cda" },
+  { format: "edf", ext: ".edf", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "EDF / EDF+ binary EEG/ECG/PSG biosignals: channel filtering, time-window trimming, HIPAA scrubbing & multi-lead waveform SVG/PNG", sampleId: "sample-edf" },
+  { format: "nifti", ext: ".nii", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "NIfTI-1 3D/4D neuroimaging volumes: binary header/voxel-spacing audit, descrip scrubbing & windowed axial slice preview <-> DICOM/SVG", sampleId: "sample-nii" },
+  { format: "wfdb", ext: ".hea", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "PhysioNet / MIT-BIH WFDB ECG header: multi-lead gain/baseline inspection, comment scrubbing & QRS waveform strip chart <-> EDF/CSV/SVG", sampleId: "sample-wfdb" },
+  { format: "astm", ext: ".astm", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "ASTM E1394 / LIS2-A2 clinical lab analyzer records (H/P/O/R/C/L): abnormal flag audit & unit normalization <-> HL7/FHIR/CSV", sampleId: "sample-astm" },
+
   // AI, ML Weights, Datasets & Tokenizers (9)
   { format: "gguf", ext: ".gguf", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "llama.cpp GGUF v2/v3 model headers, KV metadata, tensor shapes & 4/8/16-bit VRAM projection <-> Safetensors/ModelCard/SVG", sampleId: "sample-gguf" },
   { format: "safetensors", ext: ".safetensors", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "Hugging Face Safetensors binary weight container: JSON header audit, NaN/Inf scan & __metadata__ scrub <-> GGUF/NPY/SVG", sampleId: "sample-safetensors" },
@@ -368,6 +380,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Healthcare & Medical",
   "AI, ML & Datasets",
   "Academic & Knowledge Graphs",
   "Cloud, DevOps & Schemas",
