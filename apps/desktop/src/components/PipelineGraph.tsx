@@ -422,6 +422,22 @@ function summarizeOp(op: Operation): string {
       return "trial balance rollup";
     case "fin-split-tax":
       return `split tax (${op.rate_pct}% -> ${op.tax_account})`;
+    case "acad-dedupe":
+      return "dedupe citations & triples";
+    case "acad-normalize":
+      return "normalize DOIs / authors / keys";
+    case "acad-strip-drafts":
+      return "strip drafts & comments";
+    case "acad-filter-year":
+      return `years ${op.min_year ?? "*"}..${op.max_year ?? "*"}`;
+    case "acad-filter-type":
+      return `type: ${op.entry_type}`;
+    case "acad-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "acad-redact-authors":
+      return "double-blind redact authors";
+    case "acad-compact-graph":
+      return "compact RDF / graph";
     case "optimize":
       return "compact output";
   }

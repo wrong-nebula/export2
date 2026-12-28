@@ -14,8 +14,9 @@ use export2_core::{
     ExecutionMode, Format, LayerTarget, MultiWatchConfig, Operation, OutputSpec, ProcessOptions,
     Recipe, ResizeMode, Rgba, VideoCodec, VideoPreset, WatchEvent, assemble_gif, check_path,
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
-    inspect_file, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_devops,
-    merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations, merge_logs, merge_music, merge_network,
+    inspect_file, merge_academic, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
+    merge_devops, merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations,
+    merge_logs, merge_music, merge_network,
     merge_security, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
@@ -224,6 +225,15 @@ enum Command {
         /// Flag invalid ISO 13616 IBAN MOD-97 or US ABA routing checksums in financial files.
         #[arg(long)]
         forbid_fin_invalid_ids: bool,
+        /// Flag invalid DOI syntax, ORCID MOD 11-2, ISBN-10/13, or ISSN check digits in academic files.
+        #[arg(long)]
+        forbid_acad_invalid_ids: bool,
+        /// Flag unstripped `LaTeX` `\todo`/`\fixme`/`\draft` markers, Org `TODO`/`COMMENT` headings, or draft comments (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_acad_drafts: bool,
+        /// Flag citations missing a DOI or manuscripts with unresolved `\cite{key}` references.
+        #[arg(long)]
+        forbid_acad_missing_doi: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -671,6 +681,68 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Academic, citation, `LaTeX`, and knowledge-graph pipeline (`bib`, `ris`, `csljson`, `enw`, `tex`, `org`, `ttl`, `jsonld`, `graphml`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Acad(Box<AcadArgs>),
+
+    /// Merge multiple bibliographies, manuscripts, or RDF/GraphML knowledge graphs into one deduplicated output.
+    AcadMerge {
+        /// Ordered input academic/citation/knowledge-graph files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.bib`, `.ris`, `.csljson`, `.enw`, `.tex`, `.org`, `.ttl`, `.jsonld`, `.graphml`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to academic/knowledge-graph pipeline switches")]
+struct AcadArgs {
+    /// Input `BibTeX`, RIS, CSL-JSON, `EndNote`, `LaTeX`, Org-mode, RDF Turtle, JSON-LD, or `GraphML` file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Deduplicate citations (by normalized DOI or title+year), RDF triples, and graph edges.
+    #[arg(long)]
+    dedupe: bool,
+    /// Normalize DOIs, ORCIDs, author formatting (`Last, First`), citation keys, and RDF prefixes.
+    #[arg(long)]
+    normalize: bool,
+    /// Strip `LaTeX` `%` comments, `\todo`/`\fixme`/`\draft` macros, and Org `TODO`/`COMMENT` draft sections.
+    #[arg(long)]
+    strip_drafts: bool,
+    /// Inclusive minimum publication year filter.
+    #[arg(long)]
+    min_year: Option<i32>,
+    /// Inclusive maximum publication year filter.
+    #[arg(long)]
+    max_year: Option<i32>,
+    /// Filter citations by entry type (`article`, `inproceedings`, `book`) or RDF/graph by predicate/label.
+    #[arg(long)]
+    entry_type: Option<String>,
+    /// Sort citations by `year`, `author`, `title`, or `key`.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending (used with `--sort`).
+    #[arg(long)]
+    desc: bool,
+    /// Anonymize author names and ORCIDs for double-blind peer review (`Anonymous Author N`).
+    #[arg(long)]
+    redact_authors: bool,
+    /// Prune self-loops, duplicate edges, isolated orphan nodes, and unused RDF namespace prefixes.
+    #[arg(long)]
+    compact_graph: bool,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1981,6 +2053,9 @@ fn main() -> Result<()> {
             require_balanced_ledger,
             forbid_fin_duplicates,
             forbid_fin_invalid_ids,
+            forbid_acad_invalid_ids,
+            forbid_acad_drafts,
+            forbid_acad_missing_doi,
             fix,
             json,
         } => cmd_check(
@@ -2040,6 +2115,9 @@ fn main() -> Result<()> {
                 require_balanced_ledger,
                 forbid_fin_duplicates,
                 forbid_fin_invalid_ids,
+                forbid_acad_invalid_ids,
+                forbid_acad_drafts,
+                forbid_acad_missing_doi,
             },
             fix,
             json,
@@ -2295,6 +2373,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_fin_merge(&inputs, &output, format),
+        Command::Acad(args) => cmd_acad(&args),
+        Command::AcadMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_acad_merge(&inputs, &output, format),
     }
 }
 
@@ -3636,6 +3720,113 @@ fn cmd_fin(args: &FinArgs) -> Result<()> {
     } else {
         println!(
             "Export² fin: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_acad_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("refs.bib")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::Bibtex);
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_academic(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(output, &merged)?;
+    println!(
+        "Export² acad-merge: {} input(s) -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_acad(args: &AcadArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.dedupe {
+        ops.push(Operation::AcadDedupe);
+    }
+    if args.normalize {
+        ops.push(Operation::AcadNormalize);
+    }
+    if args.strip_drafts {
+        ops.push(Operation::AcadStripDrafts);
+    }
+    if args.min_year.is_some() || args.max_year.is_some() {
+        ops.push(Operation::AcadFilterYear {
+            min_year: args.min_year,
+            max_year: args.max_year,
+        });
+    }
+    if let Some(et) = &args.entry_type {
+        ops.push(Operation::AcadFilterType {
+            entry_type: et.clone(),
+        });
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::AcadSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    if args.redact_authors {
+        ops.push(Operation::AcadRedactAuthors);
+    }
+    if args.compact_graph {
+        ops.push(Operation::AcadCompactGraph);
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "academic_after": res.after.academic,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² acad: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),
@@ -5280,6 +5471,25 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
         }
         if !fin.anomalies.is_empty() {
             println!("  anomalies: {}", fin.anomalies.join(" | "));
+        }
+    }
+    if let Some(acad) = &info.academic {
+        println!(
+            "  academic ({}): {} citation(s) | {} author(s) | {} triple(s) | {} node(s) / {} edge(s) | dois: {} | drafts: {}",
+            acad.acad_kind,
+            acad.citation_count,
+            acad.unique_authors,
+            acad.triple_count,
+            acad.node_count,
+            acad.edge_count,
+            acad.doi_count,
+            acad.draft_markers
+        );
+        if !acad.validation_warnings.is_empty() {
+            println!("  warnings: {}", acad.validation_warnings.join(" | "));
+        }
+        if !acad.broken_citations.is_empty() {
+            println!("  broken citations: {}", acad.broken_citations.join(", "));
         }
     }
     Ok(())

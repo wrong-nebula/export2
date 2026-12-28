@@ -20,6 +20,7 @@ import {
   wasmNetMerge,
   wasmDevopsMerge,
   wasmFinMerge,
+  wasmAcadMerge,
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
@@ -347,6 +348,15 @@ const FORMAT_MIME: Record<Format, string> = {
   beancount: "text/plain",
   ledger: "text/plain",
   xbrl: "application/xml",
+  bib: "text/plain",
+  ris: "text/plain",
+  csljson: "application/json",
+  enw: "text/plain",
+  tex: "text/plain",
+  org: "text/plain",
+  ttl: "text/turtle",
+  jsonld: "application/ld+json",
+  graphml: "application/xml",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1704,6 +1714,36 @@ export async function combineMergeFinance(params: {
   };
 }
 
+export async function combineMergeAcademic(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  citationCount: number;
+  tripleCount: number;
+  nodeCount: number;
+  edgeCount: number;
+}> {
+  const res = await wasmAcadMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    citationCount: res.citationCount,
+    tripleCount: res.tripleCount,
+    nodeCount: res.nodeCount,
+    edgeCount: res.edgeCount,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -1912,6 +1952,23 @@ export function buildCliCommand(
     !hasNetOp &&
     !hasDevopsOp &&
     ops.some((o) => o.op.startsWith("fin-"));
+  const hasAcadOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    !hasLogOp &&
+    !hasSecOp &&
+    !hasNetOp &&
+    !hasDevopsOp &&
+    !hasFinOp &&
+    ops.some((o) => o.op.startsWith("acad-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -1928,6 +1985,7 @@ export function buildCliCommand(
     !hasNetOp &&
     !hasDevopsOp &&
     !hasFinOp &&
+    !hasAcadOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -1966,9 +2024,11 @@ export function buildCliCommand(
                               ? "devops"
                               : hasFinOp
                                 ? "fin"
-                                : hasPhotoOp
-                                  ? "photo"
-                                  : "convert";
+                                : hasAcadOp
+                                  ? "acad"
+                                  : hasPhotoOp
+                                    ? "photo"
+                                    : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -2271,6 +2331,37 @@ export function buildCliCommand(
           break;
         case "fin-split-tax":
           parts.push(`--split-tax ${op.rate_pct} --tax-account ${shellQuote(op.tax_account)}`);
+          break;
+      }
+      continue;
+    }
+    if (hasAcadOp) {
+      switch (op.op) {
+        case "acad-dedupe":
+          parts.push("--dedupe");
+          break;
+        case "acad-normalize":
+          parts.push("--normalize");
+          break;
+        case "acad-strip-drafts":
+          parts.push("--strip-drafts");
+          break;
+        case "acad-filter-year":
+          if (op.min_year != null) parts.push(`--min-year ${op.min_year}`);
+          if (op.max_year != null) parts.push(`--max-year ${op.max_year}`);
+          break;
+        case "acad-filter-type":
+          parts.push(`--entry-type ${shellQuote(op.entry_type)}`);
+          break;
+        case "acad-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
+          break;
+        case "acad-redact-authors":
+          parts.push("--redact-authors");
+          break;
+        case "acad-compact-graph":
+          parts.push("--compact-graph");
           break;
       }
       continue;
@@ -3221,6 +3312,14 @@ export function buildYamlRecipe(
       } else if (op.op === "fin-split-tax") {
         lines.push(`        rate_pct: ${op.rate_pct}`);
         lines.push(`        tax_account: ${JSON.stringify(op.tax_account)}`);
+      } else if (op.op === "acad-filter-year") {
+        if (op.min_year != null) lines.push(`        min_year: ${op.min_year}`);
+        if (op.max_year != null) lines.push(`        max_year: ${op.max_year}`);
+      } else if (op.op === "acad-filter-type") {
+        lines.push(`        entry_type: ${JSON.stringify(op.entry_type)}`);
+      } else if (op.op === "acad-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
       }
     }
   }

@@ -190,6 +190,39 @@ pub struct FinanceDiff {
     pub removed_txns: Vec<String>,
 }
 
+/// Structural bibliography, citation, and knowledge-graph diff between two academic files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcademicDiff {
+    /// Citation count in `before`.
+    pub citations_before: usize,
+    /// Citation count in `after`.
+    pub citations_after: usize,
+    /// Citations newly added in `after`.
+    pub citations_added: usize,
+    /// Citations removed from `before`.
+    pub citations_removed: usize,
+    /// Citations present in both whose metadata changed.
+    pub citations_changed: usize,
+    /// RDF triples added in `after`.
+    pub triples_added: usize,
+    /// RDF triples removed from `before`.
+    pub triples_removed: usize,
+    /// Change in knowledge-graph node count (`after - before`).
+    pub nodes_delta: i64,
+    /// Change in knowledge-graph edge count (`after - before`).
+    pub edges_delta: i64,
+    /// Change in manuscript section count (`after - before`).
+    pub sections_delta: i64,
+    /// Change in citations carrying a DOI (`after - before`).
+    pub doi_delta: i64,
+    /// Added citation keys (up to 16).
+    #[serde(default)]
+    pub added_keys: Vec<String>,
+    /// Removed citation keys (up to 16).
+    #[serde(default)]
+    pub removed_keys: Vec<String>,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -242,6 +275,9 @@ pub struct AssetDiff {
     /// Structural, cashflow, reconciliation, and PII diff when comparing two finance/banking/accounting files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finance_diff: Option<FinanceDiff>,
+    /// Structural citation, manuscript, and knowledge-graph diff when comparing two academic files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub academic_diff: Option<AcademicDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -360,6 +396,17 @@ pub fn diff_bytes(
         None
     };
 
+    let academic_diff = if before.format.is_academic() && after.format.is_academic() {
+        crate::engines::academic::diff_academic(
+            before.format,
+            before_bytes,
+            after.format,
+            after_bytes,
+        )
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -388,6 +435,7 @@ pub fn diff_bytes(
             network_diff,
             devops_diff,
             finance_diff,
+            academic_diff,
         },
         heatmap_png,
     })

@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Academic & Knowledge" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1613,6 +1613,62 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "fin-split-tax", rate_pct: 20, tax_account: "Expenses:Taxes" }),
   },
   {
+    key: "acad-dedupe",
+    label: "Dedupe Citations & Triples",
+    desc: "Remove duplicate bibliography entries (by DOI or title+year), RDF triples, and graph edges",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-dedupe" }),
+  },
+  {
+    key: "acad-normalize",
+    label: "Normalize DOIs, Keys & Authors",
+    desc: "Strip DOI URL prefixes, format authors as Last, First, slugify keys, and sort RDF prefixes",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-normalize" }),
+  },
+  {
+    key: "acad-strip-drafts",
+    label: "Strip LaTeX/Org Drafts",
+    desc: "Remove % comments, \\todo/\\fixme/\\draft macros, and Org TODO/COMMENT draft headings",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-strip-drafts" }),
+  },
+  {
+    key: "acad-filter-year",
+    label: "Filter Publication Years",
+    desc: "Keep citations within an inclusive min/max publication year range",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-filter-year", min_year: 2015, max_year: null }),
+  },
+  {
+    key: "acad-filter-type",
+    label: "Filter Entry Type / Predicate",
+    desc: "Keep citations matching entry type (article, inproceedings, book) or RDF predicate",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-filter-type", entry_type: "article" }),
+  },
+  {
+    key: "acad-sort",
+    label: "Sort Citations & Graph",
+    desc: "Deterministically order bibliography entries by year, author, title, or citation key",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-sort", by: "year", descending: true }),
+  },
+  {
+    key: "acad-redact-authors",
+    label: "Double-Blind Redact Authors",
+    desc: "Mask author names and ORCIDs across citations, manuscripts, and graphs for peer review",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-redact-authors" }),
+  },
+  {
+    key: "acad-compact-graph",
+    label: "Compact RDF & Citation Graph",
+    desc: "Prune self-loops, duplicate parallel edges, isolated orphan nodes, and unused RDF prefixes",
+    group: "Academic & Knowledge",
+    create: () => ({ op: "acad-compact-graph" }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -1978,6 +2034,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   network: ["net-anonymize-ip", "net-strip-payload", "net-dedupe", "net-sort"],
   devops: ["devops-pin-versions", "devops-redact-secrets", "devops-harden", "devops-sort"],
   finance: ["fin-redact-pii", "fin-reconcile", "fin-categorize", "fin-dedupe"],
+  academic: ["acad-dedupe", "acad-normalize", "acad-strip-drafts", "acad-redact-authors"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -3338,6 +3395,7 @@ export function App() {
       network: ["svg", "pcapng", "netflow", "zeek", "jsondata"],
       devops: ["svg", "k8s", "compose", "openapi", "markdown"],
       finance: ["svg", "ofx", "beancount", "xlsx", "csv"],
+      academic: ["svg", "bib", "csljson", "ttl", "graphml"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -10617,6 +10675,75 @@ function OperationEditor({
               placeholder="Expenses:Taxes"
               onChange={(e) => onChange({ ...op, tax_account: e.target.value || "Expenses:Taxes" })}
             />
+          </label>
+        </div>
+      )}
+
+      {op.op === "acad-filter-year" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Min Year</span>
+            <Input
+              type="number"
+              numeric
+              value={op.min_year ?? ""}
+              placeholder="2015"
+              onChange={(e) =>
+                onChange({ ...op, min_year: e.target.value ? Number(e.target.value) : null })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Year</span>
+            <Input
+              type="number"
+              numeric
+              value={op.max_year ?? ""}
+              placeholder="2026"
+              onChange={(e) =>
+                onChange({ ...op, max_year: e.target.value ? Number(e.target.value) : null })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "acad-filter-type" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Entry Type / Predicate</span>
+            <Input
+              value={op.entry_type}
+              placeholder="article"
+              onChange={(e) => onChange({ ...op, entry_type: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "acad-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort By</span>
+            <Select
+              ariaLabel="Sort citations by"
+              value={op.by}
+              options={[
+                { value: "year", label: "Year" },
+                { value: "author", label: "Author" },
+                { value: "title", label: "Title" },
+                { value: "key", label: "Citation Key" },
+              ]}
+              onChange={(next) => onChange({ ...op, by: next })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
           </label>
         </div>
       )}

@@ -41,11 +41,12 @@ pub use crate::combine::{
 #[cfg(feature = "native")]
 pub use crate::combine::{assemble_gif, contact_sheet, pack_atlas};
 pub use crate::diff::{
-    ArchiveDiff, AssetDiff, DevopsDiff, DiffResult, FinanceDiff, LogDiff, NetworkDiff,
-    SecurityDiff, WebDiff, diff_bytes,
+    AcademicDiff, ArchiveDiff, AssetDiff, DevopsDiff, DiffResult, FinanceDiff, LogDiff,
+    NetworkDiff, SecurityDiff, WebDiff, diff_bytes,
 };
 #[cfg(feature = "native")]
 pub use crate::diff::diff_files;
+pub use crate::engines::academic::merge_academic;
 pub use crate::engines::archive::merge_archives;
 pub use crate::engines::bio::merge_bio;
 pub use crate::engines::cad::merge_cad;
@@ -64,7 +65,8 @@ pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};
 pub use crate::format::{Format, MediaKind};
 pub use crate::inspect::{
-    AnimationInfo, ArchiveEntryPreview, ArchiveInfo, AssetInspection, BioInfo, BioRecordPreview,
+    AcademicInfo, AcademicItemPreview, AnimationInfo, ArchiveEntryPreview, ArchiveInfo,
+    AssetInspection, BioInfo, BioRecordPreview,
     CadInfo, CadLayerPreview, CatalogPreviewRow, DataColumnInfo, DataInfo, DevopsInfo,
     DevopsItemPreview, DocumentInfo, FinanceInfo, FinanceTxnPreview,
     GeoFeaturePreview, GeoInfo, LayerInfo, LocalizationInfo, LogEntryPreview, LogInfo, MaterialInfo,

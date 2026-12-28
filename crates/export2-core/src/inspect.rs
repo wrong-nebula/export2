@@ -76,6 +76,9 @@ pub struct AssetInspection {
     /// Cashflow, balance, reconciliation, and PII audit summary for finance, accounting, banking, and filing files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finance: Option<FinanceInfo>,
+    /// Citation, manuscript, validation, and knowledge-graph summary for academic and linked-data files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub academic: Option<AcademicInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -111,6 +114,7 @@ impl AssetInspection {
             network: None,
             devops: None,
             finance: None,
+            academic: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -1052,4 +1056,71 @@ pub struct FinanceInfo {
     /// Up to 24 leading transactions for instant inspection and UI preview.
     #[serde(default)]
     pub preview_txns: Vec<FinanceTxnPreview>,
+}
+
+/// Preview record for a single academic citation or RDF triple.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcademicItemPreview {
+    /// Citation key or RDF subject.
+    pub key: String,
+    /// Entry type (`article`, `inproceedings`, `book`) or RDF predicate.
+    pub entry_type: String,
+    /// Title or RDF object preview.
+    pub title: String,
+    /// Primary author (when present).
+    pub authors: String,
+    /// Publication year (when present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<i32>,
+    /// DOI identifier (when present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doi: Option<String>,
+}
+
+/// Bibliography, manuscript, identifier validation, and knowledge-graph summary for academic files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcademicInfo {
+    /// Subdomain format label (`"BibTeX"`, `"RIS"`, `"CSL-JSON"`, `"EndNote"`, `"LaTeX"`, `"Org-mode"`, `"RDF Turtle"`, `"JSON-LD"`, `"GraphML"`).
+    pub acad_kind: String,
+    /// Document or collection title when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Total citation / bibliography entries.
+    pub citation_count: usize,
+    /// Count of distinct authors across citations and manuscript metadata.
+    pub unique_authors: usize,
+    /// Manuscript section count (`LaTeX` / `Org-mode`).
+    pub section_count: usize,
+    /// RDF triple count.
+    pub triple_count: usize,
+    /// Knowledge-graph node count.
+    pub node_count: usize,
+    /// Knowledge-graph edge count.
+    pub edge_count: usize,
+    /// Earliest publication year found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year_min: Option<i32>,
+    /// Latest publication year found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year_max: Option<i32>,
+    /// Citations carrying a DOI.
+    pub doi_count: usize,
+    /// Citations missing a DOI.
+    pub missing_doi_count: usize,
+    /// Citation keys referenced in manuscript text (`\cite{...}` / `[cite:@...]`) without a matching bibliography entry.
+    #[serde(default)]
+    pub broken_citations: Vec<String>,
+    /// Count of draft markers (`\todo`, `\fixme`, `\draft`, `TODO`/`COMMENT` headings).
+    pub draft_markers: usize,
+    /// Count of source comments (`%` / `#`).
+    pub comments_count: usize,
+    /// Identifier checksum warnings (invalid DOI syntax, ORCID MOD 11-2, ISBN-10/13, or ISSN).
+    #[serde(default)]
+    pub validation_warnings: Vec<String>,
+    /// Distinct citation entry types present.
+    #[serde(default)]
+    pub entry_types: Vec<String>,
+    /// Up to 24 leading citations or RDF triples for instant inspection.
+    #[serde(default)]
+    pub preview_items: Vec<AcademicItemPreview>,
 }

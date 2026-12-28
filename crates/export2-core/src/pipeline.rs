@@ -19,9 +19,9 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::engines::{
-    archive, audio, bio, cad, codegen, data, devops, document, finance, font, formats_ext, geo,
-    glb, localization, logs, lottie, mesh_pro, music, network, palette, photo, psd, raster,
-    security, subtitle, svg, video, web,
+    academic, archive, audio, bio, cad, codegen, data, devops, document, finance, font,
+    formats_ext, geo, glb, localization, logs, lottie, mesh_pro, music, network, palette, photo,
+    psd, raster, security, subtitle, svg, video, web,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -299,6 +299,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Beancount
         | Format::Ledger
         | Format::Xbrl => finance::inspect(format, bytes),
+        Format::Bibtex
+        | Format::Ris
+        | Format::CslJson
+        | Format::Endnote
+        | Format::Latex
+        | Format::OrgMode
+        | Format::Turtle
+        | Format::JsonLd
+        | Format::Graphml => academic::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -840,6 +849,15 @@ pub fn process_bytes_with_options(
         | Format::Beancount
         | Format::Ledger
         | Format::Xbrl => finance::process(source_format, bytes, ops, output_format)?,
+        Format::Bibtex
+        | Format::Ris
+        | Format::CslJson
+        | Format::Endnote
+        | Format::Latex
+        | Format::OrgMode
+        | Format::Turtle
+        | Format::JsonLd
+        | Format::Graphml => academic::process(source_format, bytes, ops, output_format)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

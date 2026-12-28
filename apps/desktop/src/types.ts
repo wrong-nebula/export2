@@ -238,7 +238,16 @@ export type Format =
   | "ach"
   | "beancount"
   | "ledger"
-  | "xbrl";
+  | "xbrl"
+  | "bib"
+  | "ris"
+  | "csljson"
+  | "enw"
+  | "tex"
+  | "org"
+  | "ttl"
+  | "jsonld"
+  | "graphml";
 
 export type MediaKind =
   | "raster"
@@ -264,7 +273,8 @@ export type MediaKind =
   | "security"
   | "network"
   | "devops"
-  | "finance";
+  | "finance"
+  | "academic";
 
 export interface LayerInfo {
   name: string;
@@ -686,6 +696,36 @@ export interface FinanceInfo {
   preview_txns: FinanceTxnPreview[];
 }
 
+export interface AcademicItemPreview {
+  key: string;
+  entry_type: string;
+  title: string;
+  authors: string;
+  year?: number | null;
+  doi?: string | null;
+}
+
+export interface AcademicInfo {
+  acad_kind: string;
+  title?: string | null;
+  citation_count: number;
+  unique_authors: number;
+  section_count: number;
+  triple_count: number;
+  node_count: number;
+  edge_count: number;
+  year_min?: number | null;
+  year_max?: number | null;
+  doi_count: number;
+  missing_doi_count: number;
+  broken_citations: string[];
+  draft_markers: number;
+  comments_count: number;
+  validation_warnings: string[];
+  entry_types: string[];
+  preview_items: AcademicItemPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -713,6 +753,7 @@ export interface AssetInspection {
   network?: NetworkInfo | null;
   devops?: DevopsInfo | null;
   finance?: FinanceInfo | null;
+  academic?: AcademicInfo | null;
   export_targets: Format[];
 }
 
@@ -1075,6 +1116,14 @@ export type Operation =
   | { op: "fin-sort"; by: string; descending: boolean }
   | { op: "fin-trial-balance" }
   | { op: "fin-split-tax"; rate_pct: number; tax_account: string }
+  | { op: "acad-dedupe" }
+  | { op: "acad-normalize" }
+  | { op: "acad-strip-drafts" }
+  | { op: "acad-filter-year"; min_year?: number | null; max_year?: number | null }
+  | { op: "acad-filter-type"; entry_type: string }
+  | { op: "acad-sort"; by: string; descending: boolean }
+  | { op: "acad-redact-authors" }
+  | { op: "acad-compact-graph" }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1239,6 +1288,21 @@ export interface AssetDiff {
     added_txns: string[];
     removed_txns: string[];
   } | null;
+  academic_diff?: {
+    citations_before: number;
+    citations_after: number;
+    citations_added: number;
+    citations_removed: number;
+    citations_changed: number;
+    triples_added: number;
+    triples_removed: number;
+    nodes_delta: number;
+    edges_delta: number;
+    sections_delta: number;
+    doi_delta: number;
+    added_keys: string[];
+    removed_keys: string[];
+  } | null;
 }
 
 export interface DiffResponse {
@@ -1299,6 +1363,9 @@ export interface AssetPolicy {
   require_balanced_ledger?: boolean;
   forbid_fin_duplicates?: boolean;
   forbid_fin_invalid_ids?: boolean;
+  forbid_acad_invalid_ids?: boolean;
+  forbid_acad_drafts?: boolean;
+  forbid_acad_missing_doi?: boolean;
 }
 
 export interface PolicyViolation {

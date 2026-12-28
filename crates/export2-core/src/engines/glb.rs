@@ -99,6 +99,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         network: None,
         devops: None,
         finance: None,
+        academic: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -573,6 +574,14 @@ fn apply_3d_op(
         | Operation::FinSort { .. }
         | Operation::FinTrialBalance
         | Operation::FinSplitTax { .. }
+        | Operation::AcadDedupe
+        | Operation::AcadNormalize
+        | Operation::AcadStripDrafts
+        | Operation::AcadFilterYear { .. }
+        | Operation::AcadFilterType { .. }
+        | Operation::AcadSort { .. }
+        | Operation::AcadRedactAuthors
+        | Operation::AcadCompactGraph
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1250,6 +1259,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         network: None,
         devops: None,
         finance: None,
+        academic: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1293,6 +1303,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         network: None,
         devops: None,
         finance: None,
+        academic: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

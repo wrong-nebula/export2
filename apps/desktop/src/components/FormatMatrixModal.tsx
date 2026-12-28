@@ -9,6 +9,7 @@ export interface FormatMatrixEntry {
   category:
     | "Cloud, DevOps & Schemas"
     | "Finance, Accounting & Banking"
+    | "Academic & Knowledge Graphs"
     | "Security & PKI"
     | "Networking & Packets"
     | "Logs & Telemetry"
@@ -48,6 +49,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Academic, Citations, LaTeX & Knowledge Graphs (9)
+  { format: "bib", ext: ".bib", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "BibTeX / BibLaTeX bibliography: DOI/ORCID/ISBN/ISSN validation, dedupe, normalize & double-blind redaction <-> RIS/CSL-JSON/Turtle/SVG", sampleId: "sample-bib" },
+  { format: "ris", ext: ".ris", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "Research Information Systems tagged references (TY/AU/TI/DO/ER) <-> BibTeX, CSL-JSON, EndNote & CSV", sampleId: "sample-bib" },
+  { format: "csljson", ext: ".csljson", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "Citation Style Language JSON bibliography arrays (Zotero/Pandoc) <-> BibTeX, RIS, EndNote & JSON-LD", sampleId: "sample-bib" },
+  { format: "enw", ext: ".enw", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "EndNote Refer tagged (%0/%A/%T/%R) and EndNote XML citation interchange <-> BibTeX/RIS/CSL-JSON", sampleId: "sample-bib" },
+  { format: "tex", ext: ".tex", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "LaTeX scholarly manuscripts: strip % comments & \\todo/\\fixme drafts, audit \\cite keys & double-blind anonymize <-> Org/BibTeX/SVG", sampleId: "sample-tex" },
+  { format: "org", ext: ".org", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "Emacs Org-mode outlines & references: strip TODO/COMMENT drafts, extract [cite:@key] <-> LaTeX/BibTeX/Markdown", sampleId: "sample-tex" },
+  { format: "ttl", ext: ".ttl", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "W3C RDF Turtle linked-data triples: prefix compaction, graph dedupe & schema.org scholarly projection <-> JSON-LD/GraphML/SVG", sampleId: "sample-ttl" },
+  { format: "jsonld", ext: ".jsonld", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "W3C JSON-LD @context/@graph linked data for ScholarlyArticle & knowledge graphs <-> Turtle/GraphML/CSL-JSON", sampleId: "sample-ttl" },
+  { format: "graphml", ext: ".graphml", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "W3C GraphML XML (and DOT) citation & knowledge graphs: prune orphans/self-loops, render #acad-graph SVG/PNG", sampleId: "sample-graphml" },
+
   // Cloud, DevOps, IaC & API Schemas (9)
   { format: "dockerfile", ext: ".dockerfile", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Multi-stage Dockerfile: pin :latest base images, add non-root USER, scrub ENV secrets <-> Compose/K8s/SVG", sampleId: "sample-dockerfile" },
   { format: "compose", ext: ".compose", category: "Cloud, DevOps & Schemas", io: "Read / Write", engine: "export2-wasm", summary: "Docker Compose YAML stack: service dependency graph, drop privileged, add resource limits <-> K8s/Helm/SVG", sampleId: "sample-compose" },
