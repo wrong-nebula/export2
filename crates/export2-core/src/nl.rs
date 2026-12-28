@@ -1017,6 +1017,21 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             tax_account: "Expenses:Taxes".to_owned(),
         });
     }
+    if lower.contains("dedupe citations") || lower.contains("dedupe bib") || lower.contains("dedupe references") {
+        ops.push(Operation::AcadDedupe);
+    }
+    if lower.contains("normalize citations") || lower.contains("normalize doi") || lower.contains("normalize bib") {
+        ops.push(Operation::AcadNormalize);
+    }
+    if lower.contains("strip drafts") || lower.contains("strip todo") || lower.contains("camera ready") || lower.contains("camera-ready") {
+        ops.push(Operation::AcadStripDrafts);
+    }
+    if lower.contains("double blind") || lower.contains("double-blind") || lower.contains("redact authors") || lower.contains("anonymize authors") {
+        ops.push(Operation::AcadRedactAuthors);
+    }
+    if lower.contains("compact graph") || lower.contains("prune orphans") || lower.contains("compact rdf") {
+        ops.push(Operation::AcadCompactGraph);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1367,6 +1382,23 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("beancount", Format::Beancount),
         ("ledger", Format::Ledger),
         ("xbrl", Format::Xbrl),
+        ("bibtex", Format::Bibtex),
+        ("bib", Format::Bibtex),
+        ("ris", Format::Ris),
+        ("csljson", Format::CslJson),
+        ("csl-json", Format::CslJson),
+        ("endnote", Format::Endnote),
+        ("enw", Format::Endnote),
+        ("latex", Format::Latex),
+        ("tex", Format::Latex),
+        ("orgmode", Format::OrgMode),
+        ("org-mode", Format::OrgMode),
+        ("org", Format::OrgMode),
+        ("turtle", Format::Turtle),
+        ("ttl", Format::Turtle),
+        ("jsonld", Format::JsonLd),
+        ("json-ld", Format::JsonLd),
+        ("graphml", Format::Graphml),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

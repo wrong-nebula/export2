@@ -58,6 +58,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         network: None,
         devops: None,
         finance: None,
+        academic: None,
         export_targets: Format::Psd.export_targets().to_vec(),
     })
 }

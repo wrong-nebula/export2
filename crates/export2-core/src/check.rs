@@ -184,6 +184,15 @@ pub struct AssetPolicy {
     /// Flag invalid ISO 13616 IBAN MOD-97 or US ABA 9-digit routing check digits in financial files.
     #[serde(default)]
     pub forbid_fin_invalid_ids: bool,
+    /// Flag invalid DOI syntax, ORCID ISO 7064 MOD 11-2, ISBN-10/13, or ISSN check digits in academic files.
+    #[serde(default)]
+    pub forbid_acad_invalid_ids: bool,
+    /// Flag unstripped `LaTeX` `\todo`/`\fixme`/`\draft` markers, Org `TODO`/`COMMENT` sections, or draft comments.
+    #[serde(default)]
+    pub forbid_acad_drafts: bool,
+    /// Flag citations missing a DOI or manuscripts containing unresolved `\cite{key}` references.
+    #[serde(default)]
+    pub forbid_acad_missing_doi: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -1103,6 +1112,47 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: false,
         });
     }
+    if policy.forbid_acad_invalid_ids
+        && let Some(acad) = &info.academic
+        && !acad.validation_warnings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "acad-invalid-id".to_owned(),
+            message: format!(
+                "academic file has {} invalid identifier checksum(s) (e.g. {})",
+                acad.validation_warnings.len(),
+                acad.validation_warnings.first().map_or("", String::as_str)
+            ),
+            fixable: false,
+        });
+    }
+    if policy.forbid_acad_drafts
+        && let Some(acad) = &info.academic
+        && (acad.draft_markers > 0 || acad.comments_count > 0)
+    {
+        out.push(PolicyViolation {
+            code: "acad-draft-content".to_owned(),
+            message: format!(
+                "academic file contains {} draft marker(s) and {} source comment(s)",
+                acad.draft_markers, acad.comments_count
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_acad_missing_doi
+        && let Some(acad) = &info.academic
+        && (acad.missing_doi_count > 0 || !acad.broken_citations.is_empty())
+    {
+        out.push(PolicyViolation {
+            code: "acad-missing-doi".to_owned(),
+            message: format!(
+                "academic file has {} citation(s) missing a DOI and {} broken citation reference(s)",
+                acad.missing_doi_count,
+                acad.broken_citations.len()
+            ),
+            fixable: false,
+        });
+    }
     out
 }
 
@@ -1297,6 +1347,9 @@ fn build_fix_ops(
     }
     if has("fin-duplicates") {
         ops.push(Operation::FinDedupe);
+    }
+    if has("acad-draft-content") {
+        ops.push(Operation::AcadStripDrafts);
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

@@ -170,6 +170,15 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Beancount
         | Format::Ledger
         | Format::Xbrl => crate::engines::finance::explode_finance(format, bytes, &stem)?,
+        Format::Bibtex
+        | Format::Ris
+        | Format::CslJson
+        | Format::Endnote
+        | Format::Latex
+        | Format::OrgMode
+        | Format::Turtle
+        | Format::JsonLd
+        | Format::Graphml => crate::engines::academic::explode_academic(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

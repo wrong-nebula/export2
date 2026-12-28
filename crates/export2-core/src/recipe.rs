@@ -2503,6 +2503,39 @@ pub enum Operation {
         #[serde(default = "default_fin_tax_account")]
         tax_account: String,
     },
+    /// Deduplicate citations (by normalized DOI or title+year), RDF triples, and graph edges.
+    AcadDedupe,
+    /// Normalize DOIs, ORCIDs, author formatting (`Last, First`), citation keys, and RDF prefixes.
+    AcadNormalize,
+    /// Strip `LaTeX` `%` comments, `\todo`/`\fixme`/`\draft` macros, and Org `TODO`/`COMMENT` draft sections.
+    AcadStripDrafts,
+    /// Filter academic citations by publication year range.
+    AcadFilterYear {
+        /// Inclusive minimum publication year.
+        #[serde(default)]
+        min_year: Option<i32>,
+        /// Inclusive maximum publication year.
+        #[serde(default)]
+        max_year: Option<i32>,
+    },
+    /// Filter citations by entry type (`article`, `inproceedings`, `book`) or RDF/graph items by predicate/label.
+    AcadFilterType {
+        /// Entry type or predicate substring filter.
+        entry_type: String,
+    },
+    /// Sort citations, triples, and graph edges by `"year"`, `"author"`, `"title"`, or `"key"`.
+    AcadSort {
+        /// Sort key (`"year"`, `"author"`, `"title"`, or `"key"`).
+        #[serde(default = "default_acad_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Anonymize author names and ORCIDs for double-blind peer review (`Anonymous Author N`).
+    AcadRedactAuthors,
+    /// Prune self-loops, duplicate edges, isolated orphan nodes, and unused RDF namespace prefixes.
+    AcadCompactGraph,
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2537,6 +2570,10 @@ const fn default_fin_rate() -> f64 {
 
 fn default_fin_sort_by() -> String {
     "date".to_owned()
+}
+
+fn default_acad_sort_by() -> String {
+    "year".to_owned()
 }
 
 const fn default_fin_tax_pct() -> f64 {
@@ -3079,6 +3116,14 @@ impl Operation {
             Self::FinSort { .. } => "fin-sort",
             Self::FinTrialBalance => "fin-trial-balance",
             Self::FinSplitTax { .. } => "fin-split-tax",
+            Self::AcadDedupe => "acad-dedupe",
+            Self::AcadNormalize => "acad-normalize",
+            Self::AcadStripDrafts => "acad-strip-drafts",
+            Self::AcadFilterYear { .. } => "acad-filter-year",
+            Self::AcadFilterType { .. } => "acad-filter-type",
+            Self::AcadSort { .. } => "acad-sort",
+            Self::AcadRedactAuthors => "acad-redact-authors",
+            Self::AcadCompactGraph => "acad-compact-graph",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

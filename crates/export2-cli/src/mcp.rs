@@ -11,8 +11,9 @@ use export2_core::{
     AssetPolicy, ExecutionMode, Format, MatchFilter, Operation, OutputSpec, ProcessOptions, Recipe,
     Rgba, Rule, check_path, concat_videos, contact_sheet, detect_video_scenes, diff_files,
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
-    measure_video_quality, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx, merge_devops,
-    merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations, merge_logs, merge_music, merge_network,
+    measure_video_quality, merge_academic, merge_archives, merge_bio, merge_cad,
+    merge_data_to_xlsx, merge_devops, merge_documents_to_pdf, merge_finance, merge_geo,
+    merge_localizations, merge_logs, merge_music, merge_network,
     merge_security, merge_web, pack_atlas,
     probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
@@ -215,6 +216,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "devops_merge" => tool_devops_merge(args),
         "fin_convert" => tool_fin_convert(args),
         "fin_merge" => tool_fin_merge(args),
+        "acad_convert" => tool_acad_convert(args),
+        "acad_merge" => tool_acad_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -583,6 +586,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .unwrap_or(false),
         forbid_fin_invalid_ids: args
             .get("forbid_fin_invalid_ids")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_acad_invalid_ids: args
+            .get("forbid_acad_invalid_ids")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_acad_drafts: args
+            .get("forbid_acad_drafts")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_acad_missing_doi: args
+            .get("forbid_acad_missing_doi")
             .and_then(Value::as_bool)
             .unwrap_or(false),
     };
@@ -2898,7 +2913,139 @@ fn tool_fin_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 235 formats and 189 operations in one JSON object")]
+fn tool_acad_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+
+    let mut ops = Vec::new();
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::AcadDedupe);
+    }
+    if args.get("normalize").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::AcadNormalize);
+    }
+    if args.get("strip_drafts").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::AcadStripDrafts);
+    }
+    let min_year = args
+        .get("min_year")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok());
+    let max_year = args
+        .get("max_year")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok());
+    if min_year.is_some() || max_year.is_some() {
+        ops.push(Operation::AcadFilterYear { min_year, max_year });
+    }
+    if let Some(et) = args.get("entry_type").and_then(Value::as_str) {
+        ops.push(Operation::AcadFilterType {
+            entry_type: et.to_owned(),
+        });
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        let descending = args
+            .get("descending")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        ops.push(Operation::AcadSort {
+            by: by.to_owned(),
+            descending,
+        });
+    }
+    if args
+        .get("redact_authors")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::AcadRedactAuthors);
+    }
+    if args
+        .get("compact_graph")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::AcadCompactGraph);
+    }
+
+    let report = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": report.source_format,
+        "output_format": report.output_format,
+        "input_bytes": report.before.byte_size,
+        "output_bytes": report.after.byte_size,
+        "applied_ops": report.applied_ops,
+        "academic_after": report.after.academic,
+    }))
+}
+
+fn tool_acad_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Bibtex);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("refs.bib")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_academic(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 244 formats and 199 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -3090,6 +3237,14 @@ fn tool_list_formats() -> Value {
             "fin-sort",
             "fin-trial-balance",
             "fin-split-tax",
+            "acad-dedupe",
+            "acad-normalize",
+            "acad-strip-drafts",
+            "acad-filter-year",
+            "acad-filter-type",
+            "acad-sort",
+            "acad-redact-authors",
+            "acad-compact-graph",
             "optimize",
             "exec",
     ];
@@ -3926,6 +4081,42 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input finance/accounting file paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default ofx)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "acad_convert",
+            "description": "Inspect, validate DOI/ORCID/ISBN/ISSN checksums, deduplicate, normalize, strip LaTeX/Org drafts, double-blind anonymize authors, filter, sort, compact RDF/GraphML graphs, render citation-graph SVG/PNG diagrams, and cross-convert 9 pure-Rust Academic & Knowledge Graph formats (bib, ris, csljson, enw, tex, org, ttl, jsonld, graphml).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input BibTeX, RIS, CSL-JSON, EndNote, LaTeX, Org-mode, RDF Turtle, JSON-LD, or GraphML file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "dedupe": { "type": "boolean", "description": "Deduplicate citations, RDF triples, and graph edges." },
+                    "normalize": { "type": "boolean", "description": "Normalize DOIs, ORCIDs, author names, citation keys, and RDF prefixes." },
+                    "strip_drafts": { "type": "boolean", "description": "Strip LaTeX comments, \\todo/\\fixme/\\draft macros, and Org TODO/COMMENT draft sections." },
+                    "min_year": { "type": "integer", "description": "Inclusive minimum publication year." },
+                    "max_year": { "type": "integer", "description": "Inclusive maximum publication year." },
+                    "entry_type": { "type": "string", "description": "Filter by entry type or RDF predicate/label." },
+                    "sort": { "type": "string", "description": "Sort key: year, author, title, or key." },
+                    "descending": { "type": "boolean" },
+                    "redact_authors": { "type": "boolean", "description": "Anonymize author names and ORCIDs for double-blind review." },
+                    "compact_graph": { "type": "boolean", "description": "Prune self-loops, duplicate edges, orphan nodes, and unused RDF prefixes." }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "acad_merge",
+            "description": "Merge multiple bibliographies, manuscripts, or RDF/GraphML knowledge graphs into one deduplicated output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input academic/citation/knowledge-graph file paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default bib)." }
                 },
                 "required": ["inputs", "output"]
             }

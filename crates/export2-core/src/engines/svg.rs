@@ -96,6 +96,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         network: None,
         devops: None,
         finance: None,
+        academic: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -580,6 +581,14 @@ fn apply_single_svg_op(
         | Operation::FinSort { .. }
         | Operation::FinTrialBalance
         | Operation::FinSplitTax { .. }
+        | Operation::AcadDedupe
+        | Operation::AcadNormalize
+        | Operation::AcadStripDrafts
+        | Operation::AcadFilterYear { .. }
+        | Operation::AcadFilterType { .. }
+        | Operation::AcadSort { .. }
+        | Operation::AcadRedactAuthors
+        | Operation::AcadCompactGraph
         | Operation::Exec { .. } => {}
     }
     Ok(())

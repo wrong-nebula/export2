@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 235);
+    assert_eq!(Format::all().len(), 244);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -5357,4 +5357,211 @@ fn wave21_polish_mod97_aba_nacha_hash_trial_balance_and_tax_split() {
         .expect("diff taxed");
     let fd = diff.diff.finance_diff.as_ref().expect("finance_diff");
     assert!(fd.category_deltas.iter().any(|(c, _)| c == "Expenses:VAT"));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 22 academic, citation, LaTeX, and knowledge-graph test"
+)]
+fn wave22_academic_citations_latex_and_knowledge_graphs() {
+    use export2_core::{
+        AssetPolicy, check_bytes, compile_natural_language_recipe, diff_bytes, explode_bytes,
+        merge_academic,
+    };
+    use std::path::Path;
+
+    let bib = concat!(
+        "% Core papers\n",
+        "@inproceedings{Vaswani2017,\n",
+        "  title = {Attention Is All You Need},\n",
+        "  author = {Ashish Vaswani and Noam Shazeer},\n",
+        "  year = {2017},\n",
+        "  booktitle = {NeurIPS},\n",
+        "  doi = {https://doi.org/10.48550/arXiv.1706.03762},\n",
+        "  orcid = {0000-0002-1825-0097},\n",
+        "  isbn = {978-0-262-03561-3},\n",
+        "  issn = {0028-0836}\n",
+        "}\n\n",
+        "@article{LeCun2015,\n",
+        "  title = {Deep learning},\n",
+        "  author = {Yann LeCun and Geoffrey Hinton},\n",
+        "  year = {2015},\n",
+        "  journal = {Nature},\n",
+        "  doi = {10.1038/nature14539}\n",
+        "}\n\n",
+        "@inproceedings{VaswaniDup,\n",
+        "  title = {Attention Is All You Need},\n",
+        "  author = {Ashish Vaswani},\n",
+        "  year = {2017},\n",
+        "  doi = {10.48550/arXiv.1706.03762}\n",
+        "}\n"
+    )
+    .as_bytes();
+
+    // 1. Inspect + dedupe + normalize + cross-convert across RIS, CSL-JSON, EndNote, Turtle, JSON-LD, GraphML, SVG, PNG
+    let insp = inspect_bytes(bib, Some(Path::new("refs.bib"))).expect("inspect bib");
+    let acad = insp.academic.as_ref().expect("academic info");
+    assert_eq!(acad.citation_count, 3);
+    assert_eq!(acad.validation_warnings.len(), 0);
+
+    let clean = process_bytes(
+        bib,
+        Some(Path::new("refs.bib")),
+        &[
+            Operation::AcadDedupe,
+            Operation::AcadNormalize,
+            Operation::AcadSort {
+                by: "year".to_owned(),
+                descending: true,
+            },
+        ],
+        Some(Format::Ris),
+        None,
+    )
+    .expect("bib -> ris");
+    assert_eq!(clean.after.academic.as_ref().unwrap().citation_count, 2);
+    let ris_txt = String::from_utf8_lossy(&clean.bytes);
+    assert!(ris_txt.contains("TY  - CONF"));
+    assert!(ris_txt.contains("DO  - 10.48550/arXiv.1706.03762"));
+
+    let csl = process_bytes(&clean.bytes, Some(Path::new("r.ris")), &[], Some(Format::CslJson), None)
+        .expect("ris -> csljson");
+    assert_eq!(csl.after.academic.as_ref().unwrap().citation_count, 2);
+
+    let enw = process_bytes(&csl.bytes, Some(Path::new("r.csljson")), &[], Some(Format::Endnote), None)
+        .expect("csljson -> enw");
+    assert!(String::from_utf8_lossy(&enw.bytes).contains("%R 10.48550/arXiv.1706.03762"));
+
+    let ttl = process_bytes(&enw.bytes, Some(Path::new("r.enw")), &[], Some(Format::Turtle), None)
+        .expect("enw -> ttl");
+    let ttl_txt = String::from_utf8_lossy(&ttl.bytes);
+    assert!(ttl_txt.contains("@prefix schema:"));
+    assert!(ttl_txt.contains("dc:title"));
+
+    let jsonld = process_bytes(&ttl.bytes, Some(Path::new("r.ttl")), &[], Some(Format::JsonLd), None)
+        .expect("ttl -> jsonld");
+    assert!(String::from_utf8_lossy(&jsonld.bytes).contains("\"@context\""));
+
+    let graphml = process_bytes(
+        &jsonld.bytes,
+        Some(Path::new("r.jsonld")),
+        &[Operation::AcadCompactGraph],
+        Some(Format::Graphml),
+        None,
+    )
+    .expect("jsonld -> graphml");
+    assert!(String::from_utf8_lossy(&graphml.bytes).contains("<graphml"));
+
+    let svg = process_bytes(&clean.bytes, Some(Path::new("r.ris")), &[], Some(Format::Svg), None)
+        .expect("ris -> svg");
+    assert!(String::from_utf8_lossy(&svg.bytes).contains("id=\"acad-graph\""));
+
+    let png = process_bytes(&clean.bytes, Some(Path::new("r.ris")), &[], Some(Format::Png), None)
+        .expect("ris -> png");
+    assert!(png.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    // 2. Double-blind author anonymization & year filtering
+    let anon = process_bytes(
+        &clean.bytes,
+        Some(Path::new("r.ris")),
+        &[Operation::AcadRedactAuthors],
+        Some(Format::Bibtex),
+        None,
+    )
+    .expect("redact authors");
+    let anon_txt = String::from_utf8_lossy(&anon.bytes);
+    assert!(anon_txt.contains("Anonymous Author 1"));
+    assert!(!anon_txt.contains("Vaswani"));
+
+    let recent = process_bytes(
+        &clean.bytes,
+        Some(Path::new("r.ris")),
+        &[Operation::AcadFilterYear {
+            min_year: Some(2016),
+            max_year: None,
+        }],
+        Some(Format::Bibtex),
+        None,
+    )
+    .expect("filter year");
+    assert_eq!(recent.after.academic.as_ref().unwrap().citation_count, 1);
+
+    // 3. Invalid DOI/ORCID/ISBN/ISSN checksum detection + LaTeX draft stripping + policy auto-fix
+    let bad_bib = b"@article{bad1,\n  title = {Broken IDs},\n  author = {Test},\n  year = {2025},\n  doi = {not-a-doi},\n  orcid = {0000-0002-1825-0099},\n  isbn = {978-0-262-03561-0},\n  issn = {0028-0830}\n}\n";
+    let bad_pol = AssetPolicy {
+        forbid_acad_invalid_ids: true,
+        ..AssetPolicy::default()
+    };
+    let bad_chk = check_bytes("bad.bib", bad_bib, &bad_pol, false).expect("check bad ids");
+    assert_eq!(bad_chk.violations.len(), 1);
+    assert_eq!(bad_chk.violations[0].code, "acad-invalid-id");
+    assert_eq!(
+        inspect_bytes(bad_bib, Some(Path::new("bad.bib")))
+            .unwrap()
+            .academic
+            .unwrap()
+            .validation_warnings
+            .len(),
+        4
+    );
+
+    let draft_tex = b"% draft comment\n\\documentclass{article}\n\\title{Demo}\n\\author{Ada}\n\\begin{document}\n\\section{Intro}\nText \\todo{fix me} citing \\cite{missing_ref}.\n\\section{TODO Scratch}\nHidden draft.\n\\end{document}\n";
+    let draft_pol = AssetPolicy {
+        forbid_acad_drafts: true,
+        ..AssetPolicy::default()
+    };
+    let fixed_tex = check_bytes("paper.tex", draft_tex, &draft_pol, true).expect("check + fix tex");
+    assert!(fixed_tex.fixed);
+    assert_eq!(fixed_tex.violations.len(), 0);
+
+    let tex_to_org = process_bytes(
+        draft_tex,
+        Some(Path::new("paper.tex")),
+        &[Operation::AcadStripDrafts],
+        Some(Format::OrgMode),
+        None,
+    )
+    .expect("tex -> org");
+    let org_txt = String::from_utf8_lossy(&tex_to_org.bytes);
+    assert!(org_txt.contains("#+TITLE: Demo"));
+    assert!(!org_txt.contains("TODO Scratch"));
+
+    // 4. Merge, explode, AcademicDiff, and NL compiler
+    let merged = merge_academic(
+        &[("a.bib", bib), ("b.ris", clean.bytes.as_slice())],
+        Format::CslJson,
+    )
+    .expect("merge academic");
+    assert_eq!(
+        inspect_bytes(&merged, Some(Path::new("m.csljson")))
+            .unwrap()
+            .academic
+            .unwrap()
+            .citation_count,
+        2
+    );
+
+    let exploded = explode_bytes(&clean.bytes, Some(Path::new("clean.ris"))).expect("explode academic");
+    assert!(exploded.receipt.files.len() >= 3);
+
+    let diff = diff_bytes(
+        bib,
+        Some(Path::new("before.bib")),
+        &recent.bytes,
+        Some(Path::new("after.bib")),
+    )
+    .expect("diff academic");
+    let ad = diff.diff.academic_diff.as_ref().expect("academic_diff");
+    assert_eq!(ad.citations_removed, 1);
+
+    let nl = compile_natural_language_recipe(
+        "dedupe citations normalize doi strip drafts double-blind redact authors compact graph export to jsonld",
+    );
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::JsonLd));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::AcadDedupe)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::AcadNormalize)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::AcadStripDrafts)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::AcadRedactAuthors)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::AcadCompactGraph)));
 }

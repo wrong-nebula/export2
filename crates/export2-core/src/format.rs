@@ -62,6 +62,8 @@ pub enum MediaKind {
     Devops,
     /// Finance, accounting, banking statements, payment batches, and filings (`OFX`, `QIF`, `MT940`, `camt.053`, `pain.001`, `NACHA`, `Beancount`, `Ledger`, `XBRL`).
     Finance,
+    /// Academic citations, scholarly manuscripts, and linked-data knowledge graphs (`BibTeX`, `RIS`, `CSL-JSON`, `EndNote`, `LaTeX`, `Org-mode`, `Turtle`, `JSON-LD`, `GraphML`).
+    Academic,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -554,10 +556,35 @@ pub enum Format {
     Ledger,
     /// XBRL / iXBRL financial reporting filing XML (`.xbrl`).
     Xbrl,
+    /// `BibTeX` / `BibLaTeX` bibliography database (`.bib`, `.bibtex`).
+    #[serde(rename = "bib")]
+    Bibtex,
+    /// Research Information Systems tagged citation format (`.ris`).
+    Ris,
+    /// Citation Style Language JSON bibliography (`.csljson`, `.csl.json`).
+    #[serde(rename = "csljson")]
+    CslJson,
+    /// `EndNote` Refer tagged bibliography or `EndNote` XML (`.enw`).
+    #[serde(rename = "enw")]
+    Endnote,
+    /// `LaTeX` scholarly manuscript source (`.tex`, `.ltx`).
+    #[serde(rename = "tex")]
+    Latex,
+    /// Emacs Org-mode structured document and outline (`.org`).
+    #[serde(rename = "org")]
+    OrgMode,
+    /// W3C RDF Turtle linked-data graph (`.ttl`, `.nt`).
+    #[serde(rename = "ttl")]
+    Turtle,
+    /// W3C JSON-LD linked-data graph (`.jsonld`).
+    #[serde(rename = "jsonld")]
+    JsonLd,
+    /// W3C `GraphML` XML citation and knowledge graph (`.graphml`).
+    Graphml,
 }
 
 impl Format {
-    /// Returns a slice of all 235 core media formats supported by `export2-core`.
+    /// Returns a slice of all 244 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -599,6 +626,8 @@ impl Format {
             Self::Graphql, Self::Protobuf, Self::GhActions, Self::Helm,
             Self::Ofx, Self::Qif, Self::Mt940, Self::Camt053, Self::Pain001,
             Self::Nacha, Self::Beancount, Self::Ledger, Self::Xbrl,
+            Self::Bibtex, Self::Ris, Self::CslJson, Self::Endnote, Self::Latex,
+            Self::OrgMode, Self::Turtle, Self::JsonLd, Self::Graphml,
         ]
     }
 }
@@ -1279,6 +1308,24 @@ const FINANCE_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const ACADEMIC_EXPORT_TARGETS: &[Format] = &[
+    Format::Bibtex,
+    Format::Ris,
+    Format::CslJson,
+    Format::Endnote,
+    Format::Latex,
+    Format::OrgMode,
+    Format::Turtle,
+    Format::JsonLd,
+    Format::Graphml,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1518,6 +1565,15 @@ impl Format {
             Self::Beancount => "beancount",
             Self::Ledger => "ledger",
             Self::Xbrl => "xbrl",
+            Self::Bibtex => "bib",
+            Self::Ris => "ris",
+            Self::CslJson => "csljson",
+            Self::Endnote => "enw",
+            Self::Latex => "tex",
+            Self::OrgMode => "org",
+            Self::Turtle => "ttl",
+            Self::JsonLd => "jsonld",
+            Self::Graphml => "graphml",
         }
     }
 
@@ -1751,6 +1807,15 @@ impl Format {
             | Self::Beancount
             | Self::Ledger
             | Self::Xbrl => MediaKind::Finance,
+            Self::Bibtex
+            | Self::Ris
+            | Self::CslJson
+            | Self::Endnote
+            | Self::Latex
+            | Self::OrgMode
+            | Self::Turtle
+            | Self::JsonLd
+            | Self::Graphml => MediaKind::Academic,
         }
     }
 
@@ -1868,6 +1933,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Finance)
     }
 
+    /// Returns `true` when this format is an academic citation, manuscript, or knowledge-graph format.
+    #[must_use]
+    pub const fn is_academic(self) -> bool {
+        matches!(self.kind(), MediaKind::Academic)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -1905,7 +1976,8 @@ impl Format {
             | Self::Ofx
             | Self::Camt053
             | Self::Pain001
-            | Self::Xbrl => "application/xml",
+            | Self::Xbrl
+            | Self::Graphml => "application/xml",
             Self::SwiftUi => "text/x-swift",
             Self::Html => "text/html",
             Self::Psd => "image/vnd.adobe.photoshop",
@@ -1921,7 +1993,9 @@ impl Format {
             | Self::Otlp
             | Self::ChromeTrace
             | Self::Netflow
-            | Self::OpenApi => "application/json",
+            | Self::OpenApi
+            | Self::CslJson
+            | Self::JsonLd => "application/json",
             Self::Css => "text/css",
             Self::DotLottie | Self::Zip => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -1988,7 +2062,13 @@ impl Format {
             | Self::Mt940
             | Self::Nacha
             | Self::Beancount
-            | Self::Ledger => "text/plain",
+            | Self::Ledger
+            | Self::Bibtex
+            | Self::Ris
+            | Self::Endnote
+            | Self::Latex
+            | Self::OrgMode
+            | Self::Turtle => "text/plain",
             Self::MusicXml => "application/vnd.recordare.musicxml+xml",
             Self::Mxl => "application/vnd.recordare.musicxml",
             Self::Dxf => "image/vnd.dxf",
@@ -2364,6 +2444,15 @@ impl Format {
             | Self::Beancount
             | Self::Ledger
             | Self::Xbrl => FINANCE_EXPORT_TARGETS,
+            Self::Bibtex
+            | Self::Ris
+            | Self::CslJson
+            | Self::Endnote
+            | Self::Latex
+            | Self::OrgMode
+            | Self::Turtle
+            | Self::JsonLd
+            | Self::Graphml => ACADEMIC_EXPORT_TARGETS,
         }
     }
 
@@ -2396,6 +2485,9 @@ impl Format {
                 }
                 if lower_name == "chart.yaml" || lower_name == "values.yaml" {
                     return Ok(Self::Helm);
+                }
+                if lower_name.ends_with(".csl.json") {
+                    return Ok(Self::CslJson);
                 }
                 if lower_name.ends_with(".tar.gz")
                     || Path::new(&lower_name)
@@ -2532,6 +2624,15 @@ impl Format {
                     "beancount" => return Ok(Self::Beancount),
                     "ledger" | "journal" => return Ok(Self::Ledger),
                     "xbrl" => return Ok(Self::Xbrl),
+                    "bib" | "bibtex" => return Ok(Self::Bibtex),
+                    "ris" => return Ok(Self::Ris),
+                    "csljson" => return Ok(Self::CslJson),
+                    "enw" | "enxml" => return Ok(Self::Endnote),
+                    "tex" | "ltx" => return Ok(Self::Latex),
+                    "org" => return Ok(Self::OrgMode),
+                    "ttl" | "nt" => return Ok(Self::Turtle),
+                    "jsonld" => return Ok(Self::JsonLd),
+                    "graphml" => return Ok(Self::Graphml),
                     _ => {}
                 }
             }
@@ -3111,6 +3212,39 @@ impl Format {
         }
         if trimmed.contains("<xbrl") && trimmed.contains("contextRef=") {
             return Some(Self::Xbrl);
+        }
+        if trimmed.contains("<graphml") && trimmed.contains("<graph") {
+            return Some(Self::Graphml);
+        }
+        if trimmed.contains("\"@context\"")
+            && (trimmed.contains("\"@graph\"") || trimmed.contains("\"@type\""))
+        {
+            return Some(Self::JsonLd);
+        }
+        if trimmed.starts_with("TY  -") && trimmed.contains("ER  -") {
+            return Some(Self::Ris);
+        }
+        if trimmed.starts_with("%0 ") && (trimmed.contains("\n%T ") || trimmed.contains("\n%A ")) {
+            return Some(Self::Endnote);
+        }
+        if trimmed.contains("\\documentclass")
+            || (trimmed.contains("\\begin{document}") && trimmed.contains("\\section{"))
+        {
+            return Some(Self::Latex);
+        }
+        if trimmed.starts_with("#+TITLE:") || trimmed.starts_with("#+title:") {
+            return Some(Self::OrgMode);
+        }
+        if trimmed.contains("@prefix ") && trimmed.contains(" .") {
+            return Some(Self::Turtle);
+        }
+        if (trimmed.contains("@article{")
+            || trimmed.contains("@inproceedings{")
+            || trimmed.contains("@book{")
+            || trimmed.contains("@misc{"))
+            && trimmed.contains('=')
+        {
+            return Some(Self::Bibtex);
         }
         if trimmed.starts_with("CEF:0|") || trimmed.contains(" CEF:0|") {
             return Some(Self::Cef);
@@ -4044,6 +4178,15 @@ impl fmt::Display for Format {
             Self::Beancount => "beancount",
             Self::Ledger => "ledger",
             Self::Xbrl => "xbrl",
+            Self::Bibtex => "bib",
+            Self::Ris => "ris",
+            Self::CslJson => "csljson",
+            Self::Endnote => "enw",
+            Self::Latex => "tex",
+            Self::OrgMode => "org",
+            Self::Turtle => "ttl",
+            Self::JsonLd => "jsonld",
+            Self::Graphml => "graphml",
         })
     }
 }
@@ -4296,6 +4439,15 @@ impl FromStr for Format {
             "beancount" => Ok(Self::Beancount),
             "ledger" | "journal" | "hledger" => Ok(Self::Ledger),
             "xbrl" | "ixbrl" => Ok(Self::Xbrl),
+            "bib" | "bibtex" | "biblatex" => Ok(Self::Bibtex),
+            "ris" => Ok(Self::Ris),
+            "csljson" | "csl" | "csl-json" => Ok(Self::CslJson),
+            "enw" | "endnote" | "enxml" => Ok(Self::Endnote),
+            "tex" | "ltx" | "latex" => Ok(Self::Latex),
+            "org" | "orgmode" | "org-mode" => Ok(Self::OrgMode),
+            "ttl" | "turtle" | "rdf" | "nt" => Ok(Self::Turtle),
+            "jsonld" | "json-ld" => Ok(Self::JsonLd),
+            "graphml" => Ok(Self::Graphml),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

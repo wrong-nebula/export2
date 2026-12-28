@@ -2799,6 +2799,107 @@ export function getSampleAssets(): SampleAsset[] {
           "</xbrl>\n",
       ),
     },
+    {
+      id: "sample-bib",
+      label: "Research BibTeX",
+      name: "transformers.bib",
+      kindLabel: "BibTeX · DOI + ORCID + Dupes",
+      bytesBase64: utf8ToBase64(
+        "% Core architecture references\n" +
+          "@inproceedings{vaswani2017attention,\n" +
+          "  title = {Attention Is All You Need},\n" +
+          "  author = {Vaswani, Ashish and Shazeer, Noam and Parmar, Niki},\n" +
+          "  year = {2017},\n" +
+          "  booktitle = {NeurIPS},\n" +
+          "  doi = {https://doi.org/10.48550/arXiv.1706.03762},\n" +
+          "  orcid = {0000-0002-1825-0097},\n" +
+          "  keywords = {transformers, attention, nlp}\n" +
+          "}\n\n" +
+          "@article{lecun2015deep,\n" +
+          "  title = {Deep learning},\n" +
+          "  author = {LeCun, Yann and Bengio, Yoshua and Hinton, Geoffrey},\n" +
+          "  year = {2015},\n" +
+          "  journal = {Nature},\n" +
+          "  volume = {521},\n" +
+          "  pages = {436--444},\n" +
+          "  doi = {10.1038/nature14539},\n" +
+          "  issn = {0028-0836}\n" +
+          "}\n\n" +
+          "@inproceedings{vaswani2017dup,\n" +
+          "  title = {Attention Is All You Need},\n" +
+          "  author = {Vaswani, Ashish},\n" +
+          "  year = {2017},\n" +
+          "  doi = {10.48550/arXiv.1706.03762}\n" +
+          "}\n",
+      ),
+    },
+    {
+      id: "sample-tex",
+      label: "Manuscript LaTeX",
+      name: "paper-draft.tex",
+      kindLabel: "LaTeX · Draft + \\cite + Bib",
+      bytesBase64: utf8ToBase64(
+        "% Draft submission notes\n" +
+          "\\documentclass{article}\n" +
+          "\\title{Deterministic Multi-Format Graph Pipelines}\n" +
+          "\\author{Ada Lovelace \\and Alan Turing}\n" +
+          "\\date{2026}\n" +
+          "\\begin{document}\n" +
+          "\\maketitle\n" +
+          "\\begin{abstract}\n" +
+          "Pure-Rust scholarly conversion with checksum validation. \\todo{Tighten abstract}\n" +
+          "\\end{abstract}\n" +
+          "\\section{Introduction}\n" +
+          "Building on \\cite{vaswani2017attention}, we unify citation graphs.\n" +
+          "\\section{TODO Notes}\n" +
+          "Internal reviewer notes to strip before camera-ready.\n" +
+          "\\begin{thebibliography}{99}\n" +
+          "\\bibitem{vaswani2017attention} Vaswani et al. (2017). Attention Is All You Need. doi:10.48550/arXiv.1706.03762\n" +
+          "\\end{thebibliography}\n" +
+          "\\end{document}\n",
+      ),
+    },
+    {
+      id: "sample-ttl",
+      label: "Knowledge RDF Turtle",
+      name: "scholarly-kg.ttl",
+      kindLabel: "RDF Turtle · Linked Data Graph",
+      bytesBase64: utf8ToBase64(
+        "@prefix schema: <https://schema.org/> .\n" +
+          "@prefix dc: <http://purl.org/dc/terms/> .\n" +
+          "@prefix cito: <http://purl.org/spar/cito/> .\n" +
+          "@prefix ex: <https://example.org/kg/> .\n\n" +
+          "ex:paper1 a schema:ScholarlyArticle ;\n" +
+          "  dc:title \"Attention Is All You Need\" ;\n" +
+          "  dc:creator \"Vaswani, Ashish\" ;\n" +
+          "  schema:datePublished \"2017\" ;\n" +
+          "  schema:identifier \"10.48550/arXiv.1706.03762\" ;\n" +
+          "  cito:cites ex:paper2 .\n\n" +
+          "ex:paper2 a schema:ScholarlyArticle ;\n" +
+          "  dc:title \"Deep learning\" ;\n" +
+          "  dc:creator \"LeCun, Yann\" ;\n" +
+          "  schema:datePublished \"2015\" ;\n" +
+          "  schema:identifier \"10.1038/nature14539\" .\n",
+      ),
+    },
+    {
+      id: "sample-graphml",
+      label: "Citation GraphML",
+      name: "citations.graphml",
+      kindLabel: "GraphML · Citation Network",
+      bytesBase64: utf8ToBase64(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+          "<graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">\n" +
+          "  <graph id=\"G\" edgedefault=\"directed\">\n" +
+          "    <node id=\"p1\"><data key=\"label\">Transformers 2017</data><data key=\"kind\">paper</data></node>\n" +
+          "    <node id=\"p2\"><data key=\"label\">Deep Learning 2015</data><data key=\"kind\">paper</data></node>\n" +
+          "    <node id=\"orphan\"><data key=\"label\">Unused Draft Node</data><data key=\"kind\">topic</data></node>\n" +
+          "    <edge source=\"p1\" target=\"p2\"><data key=\"label\">cites</data><data key=\"weight\">1.0</data></edge>\n" +
+          "    <edge source=\"p1\" target=\"p1\"><data key=\"label\">self</data><data key=\"weight\">1.0</data></edge>\n" +
+          "  </graph>\n" +
+          "</graphml>\n",
+      ),
+    },
   ];
   return cachedSamples;
 }
