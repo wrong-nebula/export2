@@ -247,7 +247,16 @@ export type Format =
   | "org"
   | "ttl"
   | "jsonld"
-  | "graphml";
+  | "graphml"
+  | "gguf"
+  | "safetensors"
+  | "onnx"
+  | "npy"
+  | "hftok"
+  | "chatjsonl"
+  | "modelcard"
+  | "mleval"
+  | "peft";
 
 export type MediaKind =
   | "raster"
@@ -274,7 +283,8 @@ export type MediaKind =
   | "network"
   | "devops"
   | "finance"
-  | "academic";
+  | "academic"
+  | "ml";
 
 export interface LayerInfo {
   name: string;
@@ -728,6 +738,36 @@ export interface AcademicInfo {
   preview_items: AcademicItemPreview[];
 }
 
+export interface MlItemPreview {
+  name: string;
+  kind: string;
+  detail: string;
+  value: number;
+}
+
+export interface MlInfo {
+  ml_kind: string;
+  model_name?: string | null;
+  architecture?: string | null;
+  license?: string | null;
+  chat_schema?: string | null;
+  tensor_count: number;
+  total_params: number;
+  estimated_vram_mb: number;
+  dtypes: string[];
+  graph_op_count: number;
+  vocab_size: number;
+  merge_count: number;
+  example_count: number;
+  total_tokens: number;
+  eval_task_count: number;
+  mean_eval_score?: number | null;
+  nan_inf_count: number;
+  unsafe_pickle_detected: boolean;
+  pii_findings: string[];
+  preview_items: MlItemPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -756,6 +796,7 @@ export interface AssetInspection {
   devops?: DevopsInfo | null;
   finance?: FinanceInfo | null;
   academic?: AcademicInfo | null;
+  ml?: MlInfo | null;
   export_targets: Format[];
 }
 
@@ -1128,6 +1169,20 @@ export type Operation =
   | { op: "acad-compact-graph" }
   | { op: "acad-format-style"; style: string }
   | { op: "acad-prune-broken-cites" }
+  | { op: "ml-redact-pii" }
+  | { op: "ml-dedupe" }
+  | { op: "ml-convert-chat-schema"; schema: string }
+  | {
+      op: "ml-filter-examples";
+      role?: string | null;
+      min_tokens?: number | null;
+      max_tokens?: number | null;
+      query?: string | null;
+    }
+  | { op: "ml-strip-metadata" }
+  | { op: "ml-edit-metadata"; key: string; value: string }
+  | { op: "ml-quantize-estimate"; bits: number }
+  | { op: "ml-sort"; by: string; descending: boolean }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1307,6 +1362,18 @@ export interface AssetDiff {
     added_keys: string[];
     removed_keys: string[];
   } | null;
+  ml_diff?: {
+    tensors_before: number;
+    tensors_after: number;
+    param_delta: number;
+    vram_delta_mb: number;
+    examples_delta: number;
+    vocab_delta: number;
+    pii_delta: number;
+    mean_eval_delta?: number | null;
+    added_tensors: string[];
+    removed_tensors: string[];
+  } | null;
 }
 
 export interface DiffResponse {
@@ -1371,6 +1438,9 @@ export interface AssetPolicy {
   forbid_acad_drafts?: boolean;
   forbid_acad_missing_doi?: boolean;
   forbid_acad_broken_citations?: boolean;
+  forbid_ml_pii?: boolean;
+  forbid_ml_nan?: boolean;
+  max_ml_vram_mb?: number | null;
 }
 
 export interface PolicyViolation {

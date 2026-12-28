@@ -18,6 +18,7 @@ pub(crate) mod localization;
 pub(crate) mod logs;
 pub(crate) mod lottie;
 pub(crate) mod mesh_pro;
+pub(crate) mod ml;
 pub(crate) mod music;
 pub(crate) mod network;
 pub(crate) mod palette;

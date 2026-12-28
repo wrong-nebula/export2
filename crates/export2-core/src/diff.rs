@@ -223,6 +223,34 @@ pub struct AcademicDiff {
     pub removed_keys: Vec<String>,
 }
 
+/// Structural tensor, parameter, VRAM, dataset, vocabulary, PII, and eval diff between two AI/ML files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MlDiff {
+    /// Tensor count in `before`.
+    pub tensors_before: usize,
+    /// Tensor count in `after`.
+    pub tensors_after: usize,
+    /// Change in total parameter count (`after - before`).
+    pub param_delta: i64,
+    /// Change in estimated inference VRAM in megabytes (`after - before`).
+    pub vram_delta_mb: f64,
+    /// Change in dataset example count (`after - before`).
+    pub examples_delta: i64,
+    /// Change in tokenizer vocabulary size (`after - before`).
+    pub vocab_delta: i64,
+    /// Change in detected PII/secret findings (`after - before`).
+    pub pii_delta: i64,
+    /// Change in mean benchmark evaluation score (`after - before`) when both carry eval tasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_eval_delta: Option<f64>,
+    /// Tensor names present in `after` but not `before` (up to 16).
+    #[serde(default)]
+    pub added_tensors: Vec<String>,
+    /// Tensor names present in `before` but not `after` (up to 16).
+    #[serde(default)]
+    pub removed_tensors: Vec<String>,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -278,6 +306,9 @@ pub struct AssetDiff {
     /// Structural citation, manuscript, and knowledge-graph diff when comparing two academic files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub academic_diff: Option<AcademicDiff>,
+    /// Structural tensor, VRAM, dataset, vocabulary, PII, and eval diff when comparing two AI/ML files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_diff: Option<MlDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -407,6 +438,12 @@ pub fn diff_bytes(
         None
     };
 
+    let ml_diff = if before.format.is_ml() && after.format.is_ml() {
+        crate::engines::ml::diff_ml(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -436,6 +473,7 @@ pub fn diff_bytes(
             devops_diff,
             finance_diff,
             academic_diff,
+            ml_diff,
         },
         heatmap_png,
     })

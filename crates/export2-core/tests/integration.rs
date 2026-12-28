@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 244);
+    assert_eq!(Format::all().len(), 253);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -5666,4 +5666,202 @@ fn wave22_polish_macros_diacritics_blank_nodes_hubs_styles_and_broken_cites() {
         .ops
         .iter()
         .any(|o| matches!(o, Operation::AcadPruneBrokenCites)));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Wave 23 AI/ML weights, datasets, tokenizers, evals, PEFT, policy, diff, merge, and explode test"
+)]
+fn wave23_ai_ml_weights_datasets_and_tokenizers() {
+    use export2_core::{
+        AssetPolicy, MediaKind, check_bytes, compile_natural_language_recipe, diff_bytes,
+        explode_bytes, merge_ml,
+    };
+    use std::path::Path;
+
+    // 1. Build valid Safetensors fixture (including one NaN float to test NaN audit)
+    let st_header = br#"{"__metadata__":{"model_name":"export2-mini","architecture":"llama","license":"apache-2.0","contact":"ops@example.com"},"blk.0.attn.weight":{"dtype":"F32","shape":[2,4],"data_offsets":[0,32]},"blk.0.bias":{"dtype":"F32","shape":[4],"data_offsets":[32,48]}}"#;
+    let mut st_bytes = Vec::new();
+    st_bytes.extend_from_slice(&(st_header.len() as u64).to_le_bytes());
+    st_bytes.extend_from_slice(st_header);
+    for i in 0..12 {
+        let val: f32 = if i == 3 { f32::NAN } else { (i as f32) * 0.25 };
+        st_bytes.extend_from_slice(&val.to_le_bytes());
+    }
+
+    let st_info = inspect_bytes(&st_bytes, Some(Path::new("mini.safetensors")))
+        .expect("inspect safetensors");
+    assert_eq!(st_info.format, Format::Safetensors);
+    assert_eq!(st_info.kind, MediaKind::Ml);
+    let ml = st_info.ml.as_ref().expect("ml info");
+    assert_eq!(ml.tensor_count, 2);
+    assert_eq!(ml.total_params, 12);
+    assert_eq!(ml.nan_inf_count, 1);
+    assert_ne!(ml.pii_findings.len(), 0);
+
+    // Policy catches NaN weights, PII, and tight VRAM budget
+    let nan_pol = AssetPolicy {
+        forbid_ml_nan: true,
+        forbid_ml_pii: true,
+        max_ml_vram_mb: Some(0.00001),
+        ..Default::default()
+    };
+    let nan_chk = check_bytes("mini.safetensors", &st_bytes, &nan_pol, false).expect("check ml");
+    assert!(nan_chk.violations.iter().any(|v| v.code == "ml-nan-weights"));
+    assert!(nan_chk.violations.iter().any(|v| v.code == "ml-pii"));
+    assert!(nan_chk.violations.iter().any(|v| v.code == "max-ml-vram"));
+
+    // 2. Cross-convert across all 9 Wave 23 formats + structured & visual exports
+    for target in [
+        Format::Gguf,
+        Format::Safetensors,
+        Format::Onnx,
+        Format::Npy,
+        Format::HfTokenizer,
+        Format::ChatJsonl,
+        Format::ModelCard,
+        Format::MlEval,
+        Format::PeftConfig,
+        Format::JsonData,
+        Format::Csv,
+        Format::Markdown,
+        Format::Html,
+        Format::Svg,
+        Format::Png,
+    ] {
+        let out = process_bytes(
+            &st_bytes,
+            Some(Path::new("mini.safetensors")),
+            &[],
+            Some(target),
+            None,
+        )
+        .unwrap_or_else(|e| panic!("safetensors -> {target} failed: {e}"));
+        assert_ne!(out.bytes.len(), 0);
+        if target.is_ml() {
+            let hint_name = format!("out.{}", target.extension());
+            let reinsp = inspect_bytes(&out.bytes, Some(Path::new(&hint_name)))
+                .unwrap_or_else(|e| panic!("re-inspect {target} failed: {e}"));
+            assert_eq!(reinsp.format, target);
+            assert_eq!(reinsp.kind, MediaKind::Ml);
+        } else if target == Format::Svg {
+            let s = String::from_utf8_lossy(&out.bytes);
+            assert!(s.contains("id=\"ml-chart\""));
+            assert!(s.contains("id=\"ml-audit-panel\""));
+        } else if target == Format::Png {
+            assert!(out.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
+    }
+
+    // 3. Quantization VRAM estimate + Metadata edit/strip + Sort -> GGUF + Diff
+    let gguf_q4 = process_bytes(
+        &st_bytes,
+        Some(Path::new("mini.safetensors")),
+        &[
+            Operation::MlStripMetadata,
+            Operation::MlEditMetadata {
+                key: "general.license".to_owned(),
+                value: "mit".to_owned(),
+            },
+            Operation::MlQuantizeEstimate { bits: 4 },
+            Operation::MlSort {
+                by: "params".to_owned(),
+                descending: true,
+            },
+        ],
+        Some(Format::Gguf),
+        None,
+    )
+    .expect("safetensors -> q4 gguf");
+    assert!(gguf_q4.bytes.starts_with(b"GGUF"));
+    let q4_info = inspect_bytes(&gguf_q4.bytes, None).expect("magic sniff gguf");
+    assert_eq!(q4_info.format, Format::Gguf);
+    let q4_ml = q4_info.ml.as_ref().expect("gguf ml info");
+    assert_eq!(q4_ml.tensor_count, 2);
+    assert!(q4_ml.dtypes.iter().any(|d| d == "Q4_K"));
+    assert!(q4_ml.estimated_vram_mb <= ml.estimated_vram_mb);
+
+    let ml_diff = diff_bytes(
+        &st_bytes,
+        Some(Path::new("a.safetensors")),
+        &gguf_q4.bytes,
+        Some(Path::new("b.gguf")),
+    )
+    .expect("diff safetensors vs gguf");
+    let md = ml_diff.diff.ml_diff.as_ref().expect("ml_diff present");
+    assert_eq!(md.tensors_before, 2);
+    assert_eq!(md.tensors_after, 2);
+    assert_eq!(md.param_delta, 0);
+
+    // 4. Chat/SFT JSONL: PII redaction, dedupe, schema conversion (OpenAI -> ShareGPT -> Alpaca -> DPO), filter, and auto-fix policy
+    let sft_jsonl = concat!(
+        "{\"messages\":[{\"role\":\"system\",\"content\":\"Be concise.\"},{\"role\":\"user\",\"content\":\"Email alice@example.com with sk-proj-1234567890abcdef123456\"},{\"role\":\"assistant\",\"content\":\"Done.\"}]}\n",
+        "{\"messages\":[{\"role\":\"user\",\"content\":\"What is GGUF?\"},{\"role\":\"assistant\",\"content\":\"Binary quantized LLM container.\"}]}\n",
+        "{\"messages\":[{\"role\":\"user\",\"content\":\"What is GGUF?\"},{\"role\":\"assistant\",\"content\":\"Binary quantized LLM container.\"}]}\n"
+    )
+    .as_bytes();
+    let pii_pol = AssetPolicy {
+        forbid_ml_pii: true,
+        ..Default::default()
+    };
+    let fixed_sft = check_bytes("train.sft.jsonl", sft_jsonl, &pii_pol, true)
+        .expect("check + fix ml pii");
+    assert!(fixed_sft.fixed);
+    assert_eq!(fixed_sft.violations.len(), 0);
+    let fixed_sft_str = String::from_utf8_lossy(fixed_sft.fixed_bytes.as_ref().expect("fixed bytes"));
+    assert!(!fixed_sft_str.contains("alice@example.com"));
+    assert!(!fixed_sft_str.contains("sk-proj-1234567890abcdef123456"));
+
+    for schema in ["sharegpt", "alpaca", "dpo", "openai"] {
+        let conv = process_bytes(
+            sft_jsonl,
+            Some(Path::new("train.sft.jsonl")),
+            &[
+                Operation::MlRedactPii,
+                Operation::MlDedupe,
+                Operation::MlConvertChatSchema {
+                    schema: schema.to_owned(),
+                },
+            ],
+            Some(Format::ChatJsonl),
+            None,
+        )
+        .expect("convert chat schema");
+        let after_ml = conv.after.ml.as_ref().expect("chat ml info");
+        assert_eq!(after_ml.example_count, 2);
+        assert_eq!(after_ml.pii_findings.len(), 0);
+        assert_eq!(after_ml.chat_schema.as_deref(), Some(schema));
+    }
+
+    // 5. Merge SFT + Eval + ModelCard + Explode Safetensors into .npy slices + NL compiler
+    let eval_json = br#"{"model_name":"Nano-7B","harness":"lm-eval","results":{"mmlu":{"acc":0.74,"samples":100},"gsm8k":{"exact_match":0.82,"samples":100}}}"#;
+    let merged = merge_ml(
+        &[("train.sft.jsonl", sft_jsonl), ("eval.eval.json", eval_json)],
+        Format::ModelCard,
+    )
+    .expect("merge ml -> modelcard");
+    let merged_str = String::from_utf8_lossy(&merged);
+    assert!(merged_str.contains("mmlu"));
+    assert!(merged_str.contains("gsm8k"));
+
+    let exploded = explode_bytes(&st_bytes, Some(Path::new("mini.safetensors")))
+        .expect("explode safetensors");
+    assert_eq!(exploded.source_format, Format::Safetensors);
+    assert!(exploded.receipt.file_count >= 4); // 2 .npy + diagram.svg + ml-audit.json
+
+    let nl = compile_natural_language_recipe(
+        "redact ml pii dedupe dataset sharegpt quantize 4bit export to modelcard",
+    );
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::ModelCard));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MlRedactPii)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MlDedupe)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MlConvertChatSchema { schema } if schema == "sharegpt")));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MlQuantizeEstimate { bits: 4 })));
+
+    // 6. Fuzz safety: malformed/truncated binary GGUF, Safetensors, ONNX, and NPY never panic
+    let _ = inspect_bytes(b"GGUF\x03\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", Some(Path::new("bad.gguf")));
+    let _ = inspect_bytes(b"\x93NUMPY\x01\x00\xff\xff{'descr':'<f4'", Some(Path::new("bad.npy")));
+    let _ = inspect_bytes(b"\xff\xff\xff\xff\xff\xff\xff\xff{", Some(Path::new("bad.safetensors")));
+    let _ = inspect_bytes(b"\x08\x08\x3a\xff\xff\xff\xff\x0f", Some(Path::new("bad.onnx")));
 }

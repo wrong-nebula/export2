@@ -442,6 +442,22 @@ function summarizeOp(op: Operation): string {
       return `style ${op.style.toUpperCase()}`;
     case "acad-prune-broken-cites":
       return "prune broken cites";
+    case "ml-redact-pii":
+      return "redact ML PII / secrets";
+    case "ml-dedupe":
+      return "dedupe ML items";
+    case "ml-convert-chat-schema":
+      return `schema -> ${op.schema}`;
+    case "ml-filter-examples":
+      return op.query || op.role || "filter ML examples";
+    case "ml-strip-metadata":
+      return "strip ML metadata";
+    case "ml-edit-metadata":
+      return `meta ${op.key}=${op.value}`;
+    case "ml-quantize-estimate":
+      return `quantize ${op.bits}-bit est.`;
+    case "ml-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
     case "optimize":
       return "compact output";
   }

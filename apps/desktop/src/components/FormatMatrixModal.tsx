@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "AI, ML & Datasets"
     | "Cloud, DevOps & Schemas"
     | "Finance, Accounting & Banking"
     | "Academic & Knowledge Graphs"
@@ -49,6 +50,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // AI, ML Weights, Datasets & Tokenizers (9)
+  { format: "gguf", ext: ".gguf", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "llama.cpp GGUF v2/v3 model headers, KV metadata, tensor shapes & 4/8/16-bit VRAM projection <-> Safetensors/ModelCard/SVG", sampleId: "sample-gguf" },
+  { format: "safetensors", ext: ".safetensors", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "Hugging Face Safetensors binary weight container: JSON header audit, NaN/Inf scan & __metadata__ scrub <-> GGUF/NPY/SVG", sampleId: "sample-safetensors" },
+  { format: "onnx", ext: ".onnx", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "Open Neural Network Exchange protobuf graph: pure-Rust op topology, initializers & parameter audit <-> Safetensors/ModelCard/SVG", sampleId: "sample-onnx" },
+  { format: "npy", ext: ".npy", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "NumPy v1/v2 binary N-dimensional tensor array: 64-byte aligned header, dtype/shape stats & NaN/Inf scan <-> Safetensors/CSV/SVG", sampleId: "sample-npy" },
+  { format: "hftok", ext: ".hftok", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "Hugging Face tokenizers JSON: BPE/WordPiece/Unigram vocab size, merges & special token audit <-> JSON/CSV/ModelCard/SVG", sampleId: "sample-hftok" },
+  { format: "chatjsonl", ext: ".chatjsonl", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "SFT & DPO training JSONL: redact PII/API keys, dedupe & transcode OpenAI <-> ShareGPT <-> Alpaca <-> DPO", sampleId: "sample-chatjsonl" },
+  { format: "modelcard", ext: ".modelcard", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "Hugging Face Model Card (YAML frontmatter + Markdown): license, base_model, tags & auto-generated weight/eval tables", sampleId: "sample-modelcard" },
+  { format: "mleval", ext: ".mleval", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "ML benchmark evaluation JSON (lm-eval): MMLU/HumanEval/GSM8K score summary, diff & SVG/PNG chart export", sampleId: "sample-mleval" },
+  { format: "peft", ext: ".peft", category: "AI, ML & Datasets", io: "Read / Write", engine: "export2-wasm", summary: "PEFT / LoRA adapter_config.json: rank, alpha, dropout, target_modules & adapter parameter overhead audit <-> ModelCard/JSON/SVG", sampleId: "sample-peft" },
+
   // Academic, Citations, LaTeX & Knowledge Graphs (9)
   { format: "bib", ext: ".bib", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "BibTeX / BibLaTeX bibliography: DOI/ORCID/ISBN/ISSN validation, dedupe, normalize & double-blind redaction <-> RIS/CSL-JSON/Turtle/SVG", sampleId: "sample-bib" },
   { format: "ris", ext: ".ris", category: "Academic & Knowledge Graphs", io: "Read / Write", engine: "export2-wasm", summary: "Research Information Systems tagged references (TY/AU/TI/DO/ER) <-> BibTeX, CSL-JSON, EndNote & CSV", sampleId: "sample-bib" },
@@ -356,6 +368,8 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "AI, ML & Datasets",
+  "Academic & Knowledge Graphs",
   "Cloud, DevOps & Schemas",
   "Finance, Accounting & Banking",
   "Security & PKI",

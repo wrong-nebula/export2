@@ -13,7 +13,7 @@ use export2_core::{
     export_cmaf_dash_hls, export_hls_ladder, export_video_sprites_vtt, inspect_file,
     measure_video_quality, merge_academic, merge_archives, merge_bio, merge_cad,
     merge_data_to_xlsx, merge_devops, merge_documents_to_pdf, merge_finance, merge_geo,
-    merge_localizations, merge_logs, merge_music, merge_network,
+    merge_localizations, merge_logs, merge_ml, merge_music, merge_network,
     merge_security, merge_web, pack_atlas,
     probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
@@ -218,6 +218,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "fin_merge" => tool_fin_merge(args),
         "acad_convert" => tool_acad_convert(args),
         "acad_merge" => tool_acad_merge(args),
+        "ml_convert" => tool_ml_convert(args),
+        "ml_merge" => tool_ml_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -604,6 +606,15 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("forbid_acad_broken_citations")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        forbid_ml_pii: args
+            .get("forbid_ml_pii")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_ml_nan: args
+            .get("forbid_ml_nan")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_ml_vram_mb: args.get("max_ml_vram_mb").and_then(Value::as_f64),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -3061,7 +3072,163 @@ fn tool_acad_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 244 formats and 201 operations in one JSON object")]
+#[expect(clippy::too_many_lines, reason = "maps all 8 ML operations from MCP JSON arguments")]
+fn tool_ml_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+
+    let mut ops = Vec::new();
+    if args
+        .get("redact_pii")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::MlRedactPii);
+    }
+    if args.get("dedupe").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::MlDedupe);
+    }
+    if let Some(schema) = args.get("chat_schema").and_then(Value::as_str) {
+        ops.push(Operation::MlConvertChatSchema {
+            schema: schema.to_owned(),
+        });
+    }
+    let role = args
+        .get("role")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let min_tokens = args
+        .get("min_tokens")
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok());
+    let max_tokens = args
+        .get("max_tokens")
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok());
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if role.is_some() || min_tokens.is_some() || max_tokens.is_some() || query.is_some() {
+        ops.push(Operation::MlFilterExamples {
+            role,
+            min_tokens,
+            max_tokens,
+            query,
+        });
+    }
+    if args
+        .get("strip_metadata")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::MlStripMetadata);
+    }
+    if let (Some(k), Some(v)) = (
+        args.get("meta_key").and_then(Value::as_str),
+        args.get("meta_value").and_then(Value::as_str),
+    ) {
+        ops.push(Operation::MlEditMetadata {
+            key: k.to_owned(),
+            value: v.to_owned(),
+        });
+    }
+    if let Some(bits) = args
+        .get("quantize_bits")
+        .and_then(Value::as_u64)
+        .and_then(|v| u8::try_from(v).ok())
+    {
+        ops.push(Operation::MlQuantizeEstimate { bits });
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        let descending = args
+            .get("descending")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        ops.push(Operation::MlSort {
+            by: by.to_owned(),
+            descending,
+        });
+    }
+
+    let report = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": report.source_format,
+        "output_format": report.output_format,
+        "input_bytes": report.before.byte_size,
+        "output_bytes": report.after.byte_size,
+        "applied_ops": report.applied_ops,
+        "ml_after": report.after.ml,
+    }))
+}
+
+fn tool_ml_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::ChatJsonl);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("dataset.chatjsonl")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_ml(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 253 formats and 209 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -3263,6 +3430,14 @@ fn tool_list_formats() -> Value {
             "acad-compact-graph",
             "acad-format-style",
             "acad-prune-broken-cites",
+            "ml-redact-pii",
+            "ml-dedupe",
+            "ml-convert-chat-schema",
+            "ml-filter-examples",
+            "ml-strip-metadata",
+            "ml-edit-metadata",
+            "ml-quantize-estimate",
+            "ml-sort",
             "optimize",
             "exec",
     ];
@@ -3405,6 +3580,9 @@ fn tool_definitions() -> Value {
                     "max_cad_entities": { "type": "integer" },
                     "max_cad_width_mm": { "type": "number" },
                     "min_cad_feature_mm": { "type": "number" },
+                    "forbid_ml_pii": { "type": "boolean" },
+                    "forbid_ml_nan": { "type": "boolean" },
+                    "max_ml_vram_mb": { "type": "number" },
                     "fix": { "type": "boolean", "description": "Automatically repair fixable violations in place." }
                 },
                 "required": ["input"]
@@ -4137,6 +4315,45 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input academic/citation/knowledge-graph file paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default bib)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "ml_convert",
+            "description": "Inspect, scan NaN/Inf weights & VRAM footprint, redact dataset PII/secrets, deduplicate, convert OpenAI/ShareGPT/Alpaca/DPO chat schemas, filter examples, edit/strip tensor metadata, project 4/8/16-bit quantization, render parameter/eval SVG/PNG charts, and cross-convert 9 pure-Rust AI/ML formats (gguf, safetensors, onnx, npy, hftok, chatjsonl, modelcard, mleval, peft).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input GGUF, Safetensors, ONNX, NumPy .npy, HF Tokenizer, Chat/SFT JSONL, Model Card, ML Eval, or PEFT/LoRA config file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "redact_pii": { "type": "boolean", "description": "Mask emails, API keys, secrets, SSNs, and IPs in ML datasets and metadata." },
+                    "dedupe": { "type": "boolean", "description": "Deduplicate examples, tensors, vocabulary entries, or eval tasks." },
+                    "chat_schema": { "type": "string", "description": "Target chat dataset schema: openai, sharegpt, alpaca, or dpo." },
+                    "role": { "type": "string", "description": "Require message role: system, user, or assistant." },
+                    "min_tokens": { "type": "integer" },
+                    "max_tokens": { "type": "integer" },
+                    "query": { "type": "string", "description": "Case-insensitive substring filter." },
+                    "strip_metadata": { "type": "boolean" },
+                    "meta_key": { "type": "string" },
+                    "meta_value": { "type": "string" },
+                    "quantize_bits": { "type": "integer", "description": "Target bit width for VRAM projection: 4, 8, or 16." },
+                    "sort": { "type": "string", "description": "Sort key: name, params, tokens, or score." },
+                    "descending": { "type": "boolean" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "ml_merge",
+            "description": "Merge multiple AI/ML datasets, model weight headers, tokenizers, or eval reports into one deduplicated output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input AI/ML file paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default chatjsonl)." }
                 },
                 "required": ["inputs", "output"]
             }

@@ -16,7 +16,7 @@ use export2_core::{
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
     inspect_file, merge_academic, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
     merge_devops, merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations,
-    merge_logs, merge_music, merge_network,
+    merge_logs, merge_ml, merge_music, merge_network,
     merge_security, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
@@ -237,6 +237,15 @@ enum Command {
         /// Flag manuscripts with unresolved `\cite{key}` or `[cite:@key]` references (auto-fixable via `--fix`).
         #[arg(long)]
         forbid_acad_broken_citations: bool,
+        /// Flag AI/ML datasets, model cards, or tensor metadata containing unredacted PII or API keys (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_ml_pii: bool,
+        /// Flag tensor weight files (`Safetensors`, `NumPy`) containing `NaN` or `Inf` values.
+        #[arg(long)]
+        forbid_ml_nan: bool,
+        /// Maximum allowed estimated inference VRAM in megabytes for AI/ML model weights.
+        #[arg(long)]
+        max_ml_vram_mb: Option<f64>,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -700,6 +709,74 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// AI, ML weights, datasets, tokenizers, evals, and PEFT adapters (`gguf`, `safetensors`, `onnx`, `npy`, `hftok`, `chatjsonl`, `modelcard`, `mleval`, `peft`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Ml(Box<MlArgs>),
+
+    /// Merge multiple AI/ML datasets, weight headers, tokenizers, or eval reports into one deduplicated output.
+    MlMerge {
+        /// Ordered input AI/ML files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.chatjsonl`, `.gguf`, `.safetensors`, `.hftok`, `.mleval`, `.modelcard`, `.json`, `.csv`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to AI/ML pipeline switches")]
+struct MlArgs {
+    /// Input GGUF, Safetensors, ONNX, `NumPy` `.npy`, HF Tokenizer, Chat/SFT JSONL, Model Card, ML Eval, or PEFT/LoRA config file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit target format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Mask emails, API keys, secrets, SSNs, and IPs in ML datasets, model cards, and tensor metadata.
+    #[arg(long)]
+    redact_pii: bool,
+    /// Deduplicate chat/SFT examples, duplicate tensors, vocabulary entries, or eval tasks.
+    #[arg(long)]
+    dedupe: bool,
+    /// Convert chat/SFT dataset schema (`openai`, `sharegpt`, `alpaca`, `dpo`).
+    #[arg(long)]
+    chat_schema: Option<String>,
+    /// Filter chat/SFT examples requiring a specific role (`system`, `user`, `assistant`).
+    #[arg(long)]
+    role: Option<String>,
+    /// Filter chat/SFT examples with at least this many approximate tokens.
+    #[arg(long)]
+    min_tokens: Option<usize>,
+    /// Filter chat/SFT examples with at most this many approximate tokens.
+    #[arg(long)]
+    max_tokens: Option<usize>,
+    /// Filter chat/SFT examples or tensors containing this substring (case-insensitive).
+    #[arg(long)]
+    query: Option<String>,
+    /// Strip custom metadata KV pairs from GGUF, Safetensors, ONNX, or model cards.
+    #[arg(long)]
+    strip_metadata: bool,
+    /// Insert or update a metadata key-value entry (`KEY=VALUE`).
+    #[arg(long)]
+    set_meta: Option<String>,
+    /// Project tensor quantization (`4`, `8`, or `16` bits) and recalculate VRAM estimates.
+    #[arg(long)]
+    quantize_bits: Option<u8>,
+    /// Sort tensors, examples, eval tasks, or vocab by `name`, `params`, `tokens`, or `score`.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending (used with `--sort`).
+    #[arg(long)]
+    desc: bool,
+    /// Emit JSON summary instead of plain text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -2066,6 +2143,9 @@ fn main() -> Result<()> {
             forbid_acad_drafts,
             forbid_acad_missing_doi,
             forbid_acad_broken_citations,
+            forbid_ml_pii,
+            forbid_ml_nan,
+            max_ml_vram_mb,
             fix,
             json,
         } => cmd_check(
@@ -2129,6 +2209,9 @@ fn main() -> Result<()> {
                 forbid_acad_drafts,
                 forbid_acad_missing_doi,
                 forbid_acad_broken_citations,
+                forbid_ml_pii,
+                forbid_ml_nan,
+                max_ml_vram_mb,
             },
             fix,
             json,
@@ -2390,6 +2473,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_acad_merge(&inputs, &output, format),
+        Command::Ml(args) => cmd_ml(&args),
+        Command::MlMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_ml_merge(&inputs, &output, format),
     }
 }
 
@@ -3846,6 +3935,124 @@ fn cmd_acad(args: &AcadArgs) -> Result<()> {
     } else {
         println!(
             "Export² acad: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_ml_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("dataset.chatjsonl")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::ChatJsonl);
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_ml(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(output, &merged)?;
+    println!(
+        "Export² ml-merge: {} input(s) -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_ml(args: &MlArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.redact_pii {
+        ops.push(Operation::MlRedactPii);
+    }
+    if args.dedupe {
+        ops.push(Operation::MlDedupe);
+    }
+    if let Some(schema) = &args.chat_schema {
+        ops.push(Operation::MlConvertChatSchema {
+            schema: schema.clone(),
+        });
+    }
+    if args.role.is_some()
+        || args.min_tokens.is_some()
+        || args.max_tokens.is_some()
+        || args.query.is_some()
+    {
+        ops.push(Operation::MlFilterExamples {
+            role: args.role.clone(),
+            min_tokens: args.min_tokens,
+            max_tokens: args.max_tokens,
+            query: args.query.clone(),
+        });
+    }
+    if args.strip_metadata {
+        ops.push(Operation::MlStripMetadata);
+    }
+    if let Some(kv) = &args.set_meta
+        && let Some((k, v)) = kv.split_once('=')
+    {
+        ops.push(Operation::MlEditMetadata {
+            key: k.trim().to_owned(),
+            value: v.trim().to_owned(),
+        });
+    }
+    if let Some(bits) = args.quantize_bits {
+        ops.push(Operation::MlQuantizeEstimate { bits });
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::MlSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "ml_after": res.after.ml,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² ml: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),
@@ -5510,6 +5717,24 @@ fn cmd_inspect(path: &Path, as_json: bool) -> Result<()> {
         }
         if !acad.broken_citations.is_empty() {
             println!("  broken citations: {}", acad.broken_citations.join(", "));
+        }
+    }
+    if let Some(ml) = &info.ml {
+        println!(
+            "  ml ({}): {} tensor(s) | {} params | {:.2} MB VRAM | {} vocab | {} example(s) ({} tok) | {} eval(s) | nan/inf: {} | pii: {}",
+            ml.ml_kind,
+            ml.tensor_count,
+            ml.total_params,
+            ml.estimated_vram_mb,
+            ml.vocab_size,
+            ml.example_count,
+            ml.total_tokens,
+            ml.eval_task_count,
+            ml.nan_inf_count,
+            ml.pii_findings.len()
+        );
+        if !ml.pii_findings.is_empty() {
+            println!("  ml pii findings: {}", ml.pii_findings.join(" | "));
         }
     }
     Ok(())

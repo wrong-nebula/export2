@@ -79,6 +79,9 @@ pub struct AssetInspection {
     /// Citation, manuscript, validation, and knowledge-graph summary for academic and linked-data files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub academic: Option<AcademicInfo>,
+    /// AI/ML model weights, tensor metadata, tokenizer, dataset, eval, and adapter summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml: Option<MlInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -115,6 +118,7 @@ impl AssetInspection {
             devops: None,
             finance: None,
             academic: None,
+            ml: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -1129,4 +1133,70 @@ pub struct AcademicInfo {
     /// Up to 24 leading citations or RDF triples for instant inspection.
     #[serde(default)]
     pub preview_items: Vec<AcademicItemPreview>,
+}
+
+/// Preview record for a single tensor, graph op, dataset example, eval task, or tokenizer token.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MlItemPreview {
+    /// Tensor name, graph op name, token text, example role/snippet, or eval task name.
+    pub name: String,
+    /// Item kind (`"tensor"`, `"op"`, `"token"`, `"example"`, `"eval"`, `"module"`).
+    pub kind: String,
+    /// Shape/dtype, op inputs, role/tokens, or metric summary.
+    pub detail: String,
+    /// Primary numeric value (parameter count, score, token count, or rank).
+    pub value: f64,
+}
+
+/// Structural, parameter, VRAM, safety, PII, and evaluation summary for AI/ML artifacts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MlInfo {
+    /// Subdomain format label (`"GGUF"`, `"Safetensors"`, `"ONNX"`, `"NumPy"`, `"HF Tokenizer"`, `"Chat/SFT JSONL"`, `"Model Card"`, `"Eval Report"`, `"PEFT/LoRA Config"`).
+    pub ml_kind: String,
+    /// Model, dataset, or adapter name when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
+    /// Architecture family (e.g. `"llama"`, `"qwen2"`, `"mistral"`, `"lora"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture: Option<String>,
+    /// Declared license string when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    /// Detected chat/fine-tuning schema (`"openai"`, `"sharegpt"`, `"alpaca"`, `"dpo"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_schema: Option<String>,
+    /// Number of tensors or weight arrays.
+    pub tensor_count: usize,
+    /// Total parameter count across tensors.
+    pub total_params: u64,
+    /// Estimated inference VRAM footprint in megabytes (weights + ~15% KV/activation overhead).
+    pub estimated_vram_mb: f64,
+    /// Distinct tensor data types present (`F32`, `F16`, `BF16`, `Q4_K`, `Q8_0`, etc.).
+    #[serde(default)]
+    pub dtypes: Vec<String>,
+    /// Computation graph operator count (`ONNX`).
+    pub graph_op_count: usize,
+    /// Vocabulary size (`HF Tokenizer` / `GGUF`).
+    pub vocab_size: usize,
+    /// BPE merge rule count (`HF Tokenizer`).
+    pub merge_count: usize,
+    /// Training / SFT / DPO example count (`Chat/SFT JSONL`).
+    pub example_count: usize,
+    /// Approximate total token count across examples.
+    pub total_tokens: usize,
+    /// Benchmark evaluation task count (`ML Eval`).
+    pub eval_task_count: usize,
+    /// Mean evaluation score across benchmark tasks when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_eval_score: Option<f64>,
+    /// Count of non-finite (`NaN` / `Inf`) weight values detected.
+    pub nan_inf_count: usize,
+    /// Whether unsafe pickle/code-execution opcodes or signatures were detected.
+    pub unsafe_pickle_detected: bool,
+    /// Unredacted PII or secret findings detected across dataset examples or metadata (up to 16).
+    #[serde(default)]
+    pub pii_findings: Vec<String>,
+    /// Up to 24 leading tensors, ops, examples, tokens, or eval tasks for instant preview.
+    #[serde(default)]
+    pub preview_items: Vec<MlItemPreview>,
 }

@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Academic & Knowledge" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Academic & Knowledge" | "AI & ML" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1683,6 +1683,62 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "acad-prune-broken-cites" }),
   },
   {
+    key: "ml-redact-pii",
+    label: "Redact ML Dataset PII",
+    desc: "Mask emails, API keys, secrets, SSNs, and IPs in SFT/DPO datasets, model cards, and tensor metadata",
+    group: "AI & ML",
+    create: () => ({ op: "ml-redact-pii" }),
+  },
+  {
+    key: "ml-dedupe",
+    label: "Dedupe ML Examples & Tensors",
+    desc: "Remove duplicate chat/SFT examples, tensors, vocabulary entries, or benchmark eval tasks",
+    group: "AI & ML",
+    create: () => ({ op: "ml-dedupe" }),
+  },
+  {
+    key: "ml-convert-chat-schema",
+    label: "Convert Chat Schema (SFT/DPO)",
+    desc: "Transcode conversational fine-tuning datasets between OpenAI, ShareGPT, Alpaca, and DPO",
+    group: "AI & ML",
+    create: () => ({ op: "ml-convert-chat-schema", schema: "sharegpt" }),
+  },
+  {
+    key: "ml-filter-examples",
+    label: "Filter ML Examples / Tensors",
+    desc: "Filter chat/SFT examples by role, token budget, or substring query (or tensors by name)",
+    group: "AI & ML",
+    create: () => ({ op: "ml-filter-examples", role: null, min_tokens: null, max_tokens: null, query: "" }),
+  },
+  {
+    key: "ml-strip-metadata",
+    label: "Strip Tensor Metadata",
+    desc: "Remove custom metadata KV pairs from GGUF, Safetensors __metadata__, ONNX, or model cards",
+    group: "AI & ML",
+    create: () => ({ op: "ml-strip-metadata" }),
+  },
+  {
+    key: "ml-edit-metadata",
+    label: "Edit ML Metadata KV",
+    desc: "Insert or update a metadata key-value entry on GGUF, Safetensors, ONNX, or model cards",
+    group: "AI & ML",
+    create: () => ({ op: "ml-edit-metadata", key: "general.license", value: "apache-2.0" }),
+  },
+  {
+    key: "ml-quantize-estimate",
+    label: "Quantize VRAM Estimate",
+    desc: "Project 4-bit, 8-bit, or 16-bit tensor quantization and recalculate estimated inference VRAM",
+    group: "AI & ML",
+    create: () => ({ op: "ml-quantize-estimate", bits: 4 }),
+  },
+  {
+    key: "ml-sort",
+    label: "Sort ML Tensors / Eval / Data",
+    desc: "Deterministically order tensors, examples, eval tasks, or vocab by name, params, tokens, or score",
+    group: "AI & ML",
+    create: () => ({ op: "ml-sort", by: "params", descending: true }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -2049,6 +2105,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   devops: ["devops-pin-versions", "devops-redact-secrets", "devops-harden", "devops-sort"],
   finance: ["fin-redact-pii", "fin-reconcile", "fin-categorize", "fin-dedupe"],
   academic: ["acad-dedupe", "acad-normalize", "acad-strip-drafts", "acad-redact-authors"],
+  ml: ["ml-redact-pii", "ml-dedupe", "ml-convert-chat-schema", "ml-quantize-estimate"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -3410,6 +3467,7 @@ export function App() {
       devops: ["svg", "k8s", "compose", "openapi", "markdown"],
       finance: ["svg", "ofx", "beancount", "xlsx", "csv"],
       academic: ["svg", "bib", "csljson", "ttl", "graphml"],
+      ml: ["svg", "safetensors", "gguf", "chatjsonl", "modelcard"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -10776,6 +10834,113 @@ function OperationEditor({
               ]}
               onChange={(next) => onChange({ ...op, style: next })}
             />
+          </label>
+        </div>
+      )}
+
+      {op.op === "ml-convert-chat-schema" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Chat Schema</span>
+            <Select
+              ariaLabel="Target chat schema"
+              value={op.schema}
+              options={[
+                { value: "openai", label: "OpenAI Messages" },
+                { value: "sharegpt", label: "ShareGPT Conversations" },
+                { value: "alpaca", label: "Alpaca Instruction" },
+                { value: "dpo", label: "DPO Chosen/Rejected" },
+              ]}
+              onChange={(next) => onChange({ ...op, schema: next })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "ml-filter-examples" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Query</span>
+            <Input
+              value={op.query ?? ""}
+              placeholder="substring..."
+              onChange={(e) => onChange({ ...op, query: e.target.value || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Min Tok</span>
+            <Input
+              type="number"
+              numeric
+              value={op.min_tokens ?? ""}
+              onChange={(e) =>
+                onChange({ ...op, min_tokens: e.target.value ? Number(e.target.value) : null })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "ml-edit-metadata" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Key</span>
+            <Input
+              value={op.key}
+              onChange={(e) => onChange({ ...op, key: e.target.value })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Value</span>
+            <Input
+              value={op.value}
+              onChange={(e) => onChange({ ...op, value: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "ml-quantize-estimate" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Precision</span>
+            <Select
+              ariaLabel="Quantization bit width"
+              value={String(op.bits)}
+              options={[
+                { value: "4", label: "4-bit (Q4_K)" },
+                { value: "8", label: "8-bit (Q8_0)" },
+                { value: "16", label: "16-bit (BF16)" },
+              ]}
+              onChange={(next) => onChange({ ...op, bits: Number(next) || 4 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "ml-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort ML By</span>
+            <Select
+              ariaLabel="Sort ML items by"
+              value={op.by}
+              options={[
+                { value: "name", label: "Name" },
+                { value: "params", label: "Parameters" },
+                { value: "tokens", label: "Tokens" },
+                { value: "score", label: "Eval Score" },
+              ]}
+              onChange={(next) => onChange({ ...op, by: next })}
+            />
+          </label>
+          <label className="op-check">
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
           </label>
         </div>
       )}

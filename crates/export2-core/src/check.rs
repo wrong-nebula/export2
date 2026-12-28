@@ -196,6 +196,15 @@ pub struct AssetPolicy {
     /// Flag manuscripts containing unresolved `\cite{key}` or `[cite:@key]` references (auto-fixable via `--fix`).
     #[serde(default)]
     pub forbid_acad_broken_citations: bool,
+    /// Flag AI/ML datasets, model cards, or weight metadata containing unmasked PII or API keys (auto-fixable via `--fix`).
+    #[serde(default)]
+    pub forbid_ml_pii: bool,
+    /// Flag tensor weight files (`Safetensors`, `NumPy`) containing `NaN` or `Inf` values.
+    #[serde(default)]
+    pub forbid_ml_nan: bool,
+    /// Maximum allowed estimated inference VRAM footprint in megabytes for AI/ML weight files.
+    #[serde(default)]
+    pub max_ml_vram_mb: Option<f64>,
 }
 
 /// A single budget violation detected on an asset.
@@ -1170,6 +1179,46 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if policy.forbid_ml_pii
+        && let Some(ml) = &info.ml
+        && !ml.pii_findings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "ml-pii".to_owned(),
+            message: format!(
+                "AI/ML artifact exposes {} unredacted PII/secret finding(s): {}",
+                ml.pii_findings.len(),
+                ml.pii_findings.first().map_or("", String::as_str)
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_ml_nan
+        && let Some(ml) = &info.ml
+        && ml.nan_inf_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "ml-nan-weights".to_owned(),
+            message: format!(
+                "tensor weights contain {} non-finite (NaN/Inf) value(s)",
+                ml.nan_inf_count
+            ),
+            fixable: false,
+        });
+    }
+    if let Some(max_vram) = policy.max_ml_vram_mb
+        && let Some(ml) = &info.ml
+        && ml.estimated_vram_mb > max_vram
+    {
+        out.push(PolicyViolation {
+            code: "max-ml-vram".to_owned(),
+            message: format!(
+                "estimated VRAM ({:.1} MB) exceeds budget ({max_vram:.1} MB)",
+                ml.estimated_vram_mb
+            ),
+            fixable: false,
+        });
+    }
     out
 }
 
@@ -1370,6 +1419,9 @@ fn build_fix_ops(
     }
     if has("acad-broken-citation") {
         ops.push(Operation::AcadPruneBrokenCites);
+    }
+    if has("ml-pii") {
+        ops.push(Operation::MlRedactPii);
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

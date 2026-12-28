@@ -2900,6 +2900,158 @@ export function getSampleAssets(): SampleAsset[] {
           "</graphml>\n",
       ),
     },
+    {
+      id: "sample-gguf",
+      label: "LLM Weights GGUF",
+      name: "tiny-llama-q4.gguf",
+      kindLabel: "GGUF v3 · Q4_K + VRAM Audit",
+      bytesBase64: buildSampleGgufBase64(),
+    },
+    {
+      id: "sample-safetensors",
+      label: "Weights Safetensors",
+      name: "mini-model.safetensors",
+      kindLabel: "Safetensors · F32 + Metadata",
+      bytesBase64: buildSampleSafetensorsBase64(),
+    },
+    {
+      id: "sample-onnx",
+      label: "Graph ONNX",
+      name: "mini-mlp.onnx",
+      kindLabel: "ONNX · Protobuf Ops + Weights",
+      bytesBase64: buildSampleOnnxBase64(),
+    },
+    {
+      id: "sample-npy",
+      label: "Tensor NumPy",
+      name: "embeddings.npy",
+      kindLabel: "NumPy .npy · 4x4 Float32",
+      bytesBase64: buildSampleNpyBase64(),
+    },
+    {
+      id: "sample-hftok",
+      label: "HF Tokenizer",
+      name: "bpe.tokenizer.json",
+      kindLabel: "HF Tokenizer · BPE Vocab + Merges",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            version: "1.0",
+            added_tokens: [
+              { id: 0, content: "<|bos|>", special: true },
+              { id: 1, content: "<|eos|>", special: true },
+            ],
+            model: {
+              type: "BPE",
+              vocab: {
+                "<|bos|>": 0,
+                "<|eos|>": 1,
+                "export": 2,
+                "rust": 3,
+                "tensor": 4,
+                "model": 5,
+                "weights": 6,
+                "token": 7,
+              },
+              merges: ["e x", "ex port", "t en", "ten sor"],
+            },
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-chatjsonl",
+      label: "SFT Chat JSONL",
+      name: "instruct.sft.jsonl",
+      kindLabel: "Chat JSONL · OpenAI + PII + Dupe",
+      bytesBase64: utf8ToBase64(
+        [
+          JSON.stringify({
+            messages: [
+              { role: "system", content: "You are a concise Rust systems assistant." },
+              { role: "user", content: "Contact alice@example.com with key sk-proj-1234567890abcdef123456." },
+              { role: "assistant", content: "I have redacted the credential and verified the Safetensors header." },
+            ],
+          }),
+          JSON.stringify({
+            messages: [
+              { role: "user", content: "How many bytes per parameter does Q4_K use?" },
+              { role: "assistant", content: "Roughly 0.56 bytes per parameter plus block scale overhead." },
+            ],
+          }),
+          JSON.stringify({
+            messages: [
+              { role: "user", content: "How many bytes per parameter does Q4_K use?" },
+              { role: "assistant", content: "Roughly 0.56 bytes per parameter plus block scale overhead." },
+            ],
+          }),
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-modelcard",
+      label: "HF Model Card",
+      name: "release.modelcard.md",
+      kindLabel: "Model Card · YAML + Markdown",
+      bytesBase64: utf8ToBase64(
+        "---\n" +
+          "model_name: Export2-Nano-7B\n" +
+          "base_model: Qwen/Qwen2.5-7B-Instruct\n" +
+          "license: apache-2.0\n" +
+          "pipeline_tag: text-generation\n" +
+          "tags:\n" +
+          "  - llm\n" +
+          "  - safetensors\n" +
+          "  - gguf\n" +
+          "---\n\n" +
+          "# Export2-Nano-7B\n\n" +
+          "Deterministic local-first model card with audited quantization budgets.\n",
+      ),
+    },
+    {
+      id: "sample-mleval",
+      label: "Benchmark Eval",
+      name: "nano-7b.eval.json",
+      kindLabel: "ML Eval · MMLU / HumanEval / GSM8K",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            model_name: "Export2-Nano-7B",
+            harness: "lm-eval",
+            results: {
+              mmlu: { acc: 0.742, samples: 14042, latency_ms: 18.4 },
+              humaneval: { "pass@1": 0.689, samples: 164, latency_ms: 42.1 },
+              gsm8k: { exact_match: 0.815, samples: 1319, latency_ms: 35.0 },
+              hellaswag: { acc_norm: 0.841, samples: 10042, latency_ms: 12.2 },
+            },
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-peft",
+      label: "LoRA Adapter",
+      name: "adapter_config.json",
+      kindLabel: "PEFT / LoRA · r=16 alpha=32",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            peft_type: "LORA",
+            base_model_name_or_path: "Qwen/Qwen2.5-7B-Instruct",
+            r: 16,
+            lora_alpha: 32,
+            lora_dropout: 0.05,
+            target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
   ];
   return cachedSamples;
 }
@@ -3431,4 +3583,152 @@ function buildSamplePcapngBytes(): Uint8Array {
   epb.set(f1, 28);
   edv.setUint32(blen - 4, blen, true);
   return concatBytes([shb, idb, epb]);
+}
+
+function buildSampleGgufBase64(): string {
+  const te = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const pushU32 = (v: number) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, v, true);
+    chunks.push(b);
+  };
+  const pushU64 = (v: number) => {
+    const b = new Uint8Array(8);
+    const dv = new DataView(b.buffer);
+    dv.setUint32(0, v >>> 0, true);
+    dv.setUint32(4, Math.floor(v / 0x1_0000_0000) >>> 0, true);
+    chunks.push(b);
+  };
+  const pushStr = (s: string) => {
+    const raw = te.encode(s);
+    pushU64(raw.length);
+    chunks.push(raw);
+  };
+  // Magic GGUF + v3 + 2 tensors + 3 KVs
+  chunks.push(te.encode("GGUF"));
+  pushU32(3);
+  pushU64(2);
+  pushU64(3);
+  const kvs: [string, string][] = [
+    ["general.name", "tiny-llama-q4"],
+    ["general.architecture", "llama"],
+    ["general.license", "apache-2.0"],
+  ];
+  for (const [k, v] of kvs) {
+    pushStr(k);
+    pushU32(8); // GGUF_TYPE_STRING
+    pushStr(v);
+  }
+  // Tensor 1: blk.0.attn_q.weight [256, 256] Q4_K (12)
+  pushStr("blk.0.attn_q.weight");
+  pushU32(2);
+  pushU64(256);
+  pushU64(256);
+  pushU32(12);
+  pushU64(0);
+  // Tensor 2: output.weight [512, 256] F16 (1)
+  pushStr("output.weight");
+  pushU32(2);
+  pushU64(512);
+  pushU64(256);
+  pushU32(1);
+  pushU64(32768);
+  return bytesToBase64(concatBytes(chunks));
+}
+
+function buildSampleSafetensorsBase64(): string {
+  const te = new TextEncoder();
+  const headerObj = {
+    __metadata__: {
+      model_name: "export2-mini",
+      architecture: "transformer",
+      license: "mit",
+    },
+    "layer0.weight": { dtype: "F32", shape: [2, 4], data_offsets: [0, 32] },
+    "layer0.bias": { dtype: "F32", shape: [4], data_offsets: [32, 48] },
+  };
+  const hdrBytes = te.encode(JSON.stringify(headerObj));
+  const lenBuf = new Uint8Array(8);
+  new DataView(lenBuf.buffer).setUint32(0, hdrBytes.length, true);
+  const data = new Uint8Array(48);
+  const dv = new DataView(data.buffer);
+  for (let i = 0; i < 12; i++) {
+    dv.setFloat32(i * 4, (i - 5) * 0.25, true);
+  }
+  return bytesToBase64(concatBytes([lenBuf, hdrBytes, data]));
+}
+
+function pbVarint(v: number): Uint8Array {
+  const out: number[] = [];
+  let n = v >>> 0;
+  while (n >= 0x80) {
+    out.push((n & 0x7f) | 0x80);
+    n >>>= 7;
+  }
+  out.push(n);
+  return new Uint8Array(out);
+}
+
+function pbBytes(fieldNum: number, payload: Uint8Array): Uint8Array {
+  return concatBytes([pbVarint((fieldNum << 3) | 2), pbVarint(payload.length), payload]);
+}
+
+function pbStr(fieldNum: number, s: string): Uint8Array {
+  return pbBytes(fieldNum, new TextEncoder().encode(s));
+}
+
+function pbInt(fieldNum: number, v: number): Uint8Array {
+  return concatBytes([pbVarint((fieldNum << 3) | 0), pbVarint(v)]);
+}
+
+function buildSampleOnnxBase64(): string {
+  const n1 = concatBytes([
+    pbStr(1, "input"),
+    pbStr(1, "w0"),
+    pbStr(2, "h0"),
+    pbStr(3, "matmul_0"),
+    pbStr(4, "MatMul"),
+  ]);
+  const n2 = concatBytes([
+    pbStr(1, "h0"),
+    pbStr(2, "logits"),
+    pbStr(3, "relu_0"),
+    pbStr(4, "Relu"),
+  ]);
+  const init0 = concatBytes([
+    pbInt(1, 16),
+    pbInt(1, 16),
+    pbInt(2, 1), // FLOAT
+    pbStr(8, "w0"),
+  ]);
+  const graph = concatBytes([
+    pbBytes(1, n1),
+    pbBytes(1, n2),
+    pbStr(2, "mini_mlp"),
+    pbBytes(5, init0),
+  ]);
+  const model = concatBytes([
+    pbInt(1, 8), // ir_version = 8
+    pbStr(2, "export2"),
+    pbBytes(7, graph),
+  ]);
+  return bytesToBase64(model);
+}
+
+function buildSampleNpyBase64(): string {
+  const te = new TextEncoder();
+  const baseDict = "{'descr': '<f4', 'fortran_order': False, 'shape': (4, 4), }";
+  const padLen = (64 - ((10 + baseDict.length + 1) % 64)) % 64;
+  const hdrText = baseDict + " ".repeat(padLen) + "\n";
+  const hdrBytes = te.encode(hdrText);
+  const pre = new Uint8Array(10);
+  pre.set([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 0x01, 0x00]);
+  new DataView(pre.buffer).setUint16(8, hdrBytes.length, true);
+  const data = new Uint8Array(16 * 4);
+  const dv = new DataView(data.buffer);
+  for (let i = 0; i < 16; i++) {
+    dv.setFloat32(i * 4, (i + 1) * 0.125, true);
+  }
+  return bytesToBase64(concatBytes([pre, hdrBytes, data]));
 }

@@ -64,6 +64,8 @@ pub enum MediaKind {
     Finance,
     /// Academic citations, scholarly manuscripts, and linked-data knowledge graphs (`BibTeX`, `RIS`, `CSL-JSON`, `EndNote`, `LaTeX`, `Org-mode`, `Turtle`, `JSON-LD`, `GraphML`).
     Academic,
+    /// AI, machine-learning model weights, tensors, tokenizers, SFT/DPO datasets, model cards, evals, and adapters (`GGUF`, `Safetensors`, `ONNX`, `NumPy`, `HF Tokenizer`, `Chat JSONL`, `Model Card`, `ML Eval`, `PEFT/LoRA`).
+    Ml,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -581,10 +583,33 @@ pub enum Format {
     JsonLd,
     /// W3C `GraphML` XML citation and knowledge graph (`.graphml`).
     Graphml,
+    /// `llama.cpp` GGUF v2/v3 binary model weights & metadata (`.gguf`).
+    Gguf,
+    /// Hugging Face `Safetensors` binary tensor container (`.safetensors`).
+    Safetensors,
+    /// Open Neural Network Exchange binary protobuf model graph (`.onnx`).
+    Onnx,
+    /// `NumPy` v1/v2 binary N-dimensional array (`.npy`).
+    Npy,
+    /// Hugging Face `tokenizers` JSON vocabulary & merge rules (`.hftok`, `.tokenizer.json`).
+    #[serde(rename = "hftok")]
+    HfTokenizer,
+    /// Conversational SFT / DPO training dataset JSONL (`OpenAI`, `ShareGPT`, `Alpaca`, `.chatjsonl`, `.sft.jsonl`).
+    #[serde(rename = "chatjsonl")]
+    ChatJsonl,
+    /// Hugging Face Model Card with YAML frontmatter & Markdown documentation (`.modelcard`, `.modelcard.md`).
+    #[serde(rename = "modelcard")]
+    ModelCard,
+    /// ML benchmark evaluation report JSON (`.mleval`, `.eval.json`).
+    #[serde(rename = "mleval")]
+    MlEval,
+    /// Hugging Face PEFT / `LoRA` adapter configuration JSON (`.peft`, `.lora`, `adapter_config.json`).
+    #[serde(rename = "peft")]
+    PeftConfig,
 }
 
 impl Format {
-    /// Returns a slice of all 244 core media formats supported by `export2-core`.
+    /// Returns a slice of all 253 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -628,6 +653,8 @@ impl Format {
             Self::Nacha, Self::Beancount, Self::Ledger, Self::Xbrl,
             Self::Bibtex, Self::Ris, Self::CslJson, Self::Endnote, Self::Latex,
             Self::OrgMode, Self::Turtle, Self::JsonLd, Self::Graphml,
+            Self::Gguf, Self::Safetensors, Self::Onnx, Self::Npy, Self::HfTokenizer,
+            Self::ChatJsonl, Self::ModelCard, Self::MlEval, Self::PeftConfig,
         ]
     }
 }
@@ -1326,6 +1353,24 @@ const ACADEMIC_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const ML_EXPORT_TARGETS: &[Format] = &[
+    Format::Gguf,
+    Format::Safetensors,
+    Format::Onnx,
+    Format::Npy,
+    Format::HfTokenizer,
+    Format::ChatJsonl,
+    Format::ModelCard,
+    Format::MlEval,
+    Format::PeftConfig,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1574,6 +1619,15 @@ impl Format {
             Self::Turtle => "ttl",
             Self::JsonLd => "jsonld",
             Self::Graphml => "graphml",
+            Self::Gguf => "gguf",
+            Self::Safetensors => "safetensors",
+            Self::Onnx => "onnx",
+            Self::Npy => "npy",
+            Self::HfTokenizer => "hftok",
+            Self::ChatJsonl => "chatjsonl",
+            Self::ModelCard => "modelcard",
+            Self::MlEval => "mleval",
+            Self::PeftConfig => "peft",
         }
     }
 
@@ -1816,6 +1870,15 @@ impl Format {
             | Self::Turtle
             | Self::JsonLd
             | Self::Graphml => MediaKind::Academic,
+            Self::Gguf
+            | Self::Safetensors
+            | Self::Onnx
+            | Self::Npy
+            | Self::HfTokenizer
+            | Self::ChatJsonl
+            | Self::ModelCard
+            | Self::MlEval
+            | Self::PeftConfig => MediaKind::Ml,
         }
     }
 
@@ -1939,6 +2002,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Academic)
     }
 
+    /// Returns `true` when this format is an AI/ML model weight, tokenizer, dataset, eval, or adapter format.
+    #[must_use]
+    pub const fn is_ml(self) -> bool {
+        matches!(self.kind(), MediaKind::Ml)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -1995,7 +2064,10 @@ impl Format {
             | Self::Netflow
             | Self::OpenApi
             | Self::CslJson
-            | Self::JsonLd => "application/json",
+            | Self::JsonLd
+            | Self::HfTokenizer
+            | Self::MlEval
+            | Self::PeftConfig => "application/json",
             Self::Css => "text/css",
             Self::DotLottie | Self::Zip => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -2080,7 +2152,14 @@ impl Format {
             Self::Sdf => "chemical/x-mdl-sdfile",
             Self::Stl => "model/stl",
             Self::Usdz => "model/vnd.usdz+zip",
-            Self::Ase | Self::Aco | Self::Shp | Self::Dst => "application/octet-stream",
+            Self::Ase
+            | Self::Aco
+            | Self::Shp
+            | Self::Dst
+            | Self::Gguf
+            | Self::Safetensors
+            | Self::Onnx
+            | Self::Npy => "application/octet-stream",
             Self::Ttf => "font/ttf",
             Self::Otf => "font/otf",
             Self::Woff => "font/woff",
@@ -2128,7 +2207,7 @@ impl Format {
             Self::Cr2 => "image/x-canon-cr2",
             Self::Nef => "image/x-nikon-nef",
             Self::Arw => "image/x-sony-arw",
-            Self::Markdown => "text/markdown",
+            Self::Markdown | Self::ModelCard => "text/markdown",
             Self::Docx => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             Self::Pptx => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             Self::Epub => "application/epub+zip",
@@ -2136,7 +2215,7 @@ impl Format {
             Self::Csv | Self::MidCsv => "text/csv",
             Self::Tsv | Self::Zeek => "text/tab-separated-values",
             Self::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            Self::Jsonl => "application/x-ndjson",
+            Self::Jsonl | Self::ChatJsonl => "application/x-ndjson",
             Self::Yaml
             | Self::Compose
             | Self::K8s
@@ -2453,6 +2532,15 @@ impl Format {
             | Self::Turtle
             | Self::JsonLd
             | Self::Graphml => ACADEMIC_EXPORT_TARGETS,
+            Self::Gguf
+            | Self::Safetensors
+            | Self::Onnx
+            | Self::Npy
+            | Self::HfTokenizer
+            | Self::ChatJsonl
+            | Self::ModelCard
+            | Self::MlEval
+            | Self::PeftConfig => ML_EXPORT_TARGETS,
         }
     }
 
@@ -2488,6 +2576,24 @@ impl Format {
                 }
                 if lower_name.ends_with(".csl.json") {
                     return Ok(Self::CslJson);
+                }
+                if lower_name == "tokenizer.json" || lower_name.ends_with(".tokenizer.json") {
+                    return Ok(Self::HfTokenizer);
+                }
+                if lower_name.ends_with(".sft.jsonl")
+                    || lower_name.ends_with(".chat.jsonl")
+                    || lower_name.ends_with(".dpo.jsonl")
+                {
+                    return Ok(Self::ChatJsonl);
+                }
+                if lower_name == "modelcard.md" || lower_name.ends_with(".modelcard.md") {
+                    return Ok(Self::ModelCard);
+                }
+                if lower_name.ends_with(".eval.json") {
+                    return Ok(Self::MlEval);
+                }
+                if lower_name == "adapter_config.json" || lower_name.ends_with(".peft.json") {
+                    return Ok(Self::PeftConfig);
                 }
                 if lower_name.ends_with(".tar.gz")
                     || Path::new(&lower_name)
@@ -2633,6 +2739,15 @@ impl Format {
                     "ttl" | "nt" => return Ok(Self::Turtle),
                     "jsonld" => return Ok(Self::JsonLd),
                     "graphml" => return Ok(Self::Graphml),
+                    "gguf" => return Ok(Self::Gguf),
+                    "safetensors" => return Ok(Self::Safetensors),
+                    "onnx" => return Ok(Self::Onnx),
+                    "npy" => return Ok(Self::Npy),
+                    "hftok" => return Ok(Self::HfTokenizer),
+                    "chatjsonl" => return Ok(Self::ChatJsonl),
+                    "modelcard" => return Ok(Self::ModelCard),
+                    "mleval" => return Ok(Self::MlEval),
+                    "peft" | "lora" => return Ok(Self::PeftConfig),
                     _ => {}
                 }
             }
@@ -2901,6 +3016,32 @@ impl Format {
         }
         if bytes.starts_with(b"glTF") {
             return Some(Self::Glb);
+        }
+        if bytes.len() >= 24 && bytes.starts_with(b"GGUF") {
+            let ver = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+            if (2..=3).contains(&ver) {
+                return Some(Self::Gguf);
+            }
+        }
+        if bytes.len() >= 10 && bytes.starts_with(b"\x93NUMPY") {
+            return Some(Self::Npy);
+        }
+        if bytes.len() >= 16 {
+            let hdr_len = u64::from_le_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]);
+            if (2..=16_777_216).contains(&hdr_len)
+                && 8usize.saturating_add(hdr_len as usize) <= bytes.len()
+                && bytes[8] == b'{'
+            {
+                let scan_end = 8 + (hdr_len as usize).min(4096);
+                let hdr = &bytes[8..scan_end];
+                if hdr.windows(12).any(|w| w == b"data_offsets")
+                    || hdr.windows(12).any(|w| w == b"__metadata__")
+                {
+                    return Some(Self::Safetensors);
+                }
+            }
         }
         // SFNT OpenType / TrueType font headers (12-byte offset table)
         if bytes.len() >= 12 {
@@ -3462,11 +3603,35 @@ impl Format {
                 if val.get("@@locale").is_some() {
                     return Some(Self::Arb);
                 }
+                if val.get("peft_type").is_some()
+                    && (val.get("r").is_some() || val.get("target_modules").is_some())
+                {
+                    return Some(Self::PeftConfig);
+                }
+                if val.get("model").and_then(|m| m.get("vocab")).is_some()
+                    && (val.get("added_tokens").is_some() || val.get("version").is_some())
+                {
+                    return Some(Self::HfTokenizer);
+                }
+                if (val.get("results").is_some()
+                    || val.get("tasks").and_then(|t| t.as_array()).is_some())
+                    && (val.get("harness").is_some()
+                        || val.get("eval_tasks").is_some()
+                        || val.get("model_name").is_some())
+                {
+                    return Some(Self::MlEval);
+                }
+                if val.get("messages").and_then(|m| m.as_array()).is_some()
+                    || val.get("conversations").and_then(|m| m.as_array()).is_some()
+                    || (val.get("chosen").is_some() && val.get("rejected").is_some())
+                {
+                    return Some(Self::ChatJsonl);
+                }
                 if val.is_array() || val.is_object() {
                     return Some(Self::JsonData);
                 }
             } else if trimmed.starts_with('{') || trimmed.starts_with('\u{001e}') {
-                // Multi-line GeoJSONSeq / NDJSON sniffing
+                // Multi-line GeoJSONSeq / ChatJsonl / NDJSON sniffing
                 let mut non_empty = trimmed
                     .lines()
                     .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{001e}'))
@@ -3479,6 +3644,13 @@ impl Format {
                         && v1.get("geometry").is_some()
                     {
                         return Some(Self::GeojsonSeq);
+                    }
+                    if v1.get("messages").and_then(|m| m.as_array()).is_some()
+                        || v1.get("conversations").and_then(|m| m.as_array()).is_some()
+                        || (v1.get("instruction").is_some() && v1.get("output").is_some())
+                        || (v1.get("chosen").is_some() && v1.get("rejected").is_some())
+                    {
+                        return Some(Self::ChatJsonl);
                     }
                     if let Some(l2) = non_empty.next()
                         && l2.starts_with('{')
@@ -3552,6 +3724,14 @@ impl Format {
         }
         if trimmed.starts_with("[[") && trimmed.contains("]]\n") && trimmed.contains(" = ") {
             return Some(Self::Toml);
+        }
+        if (trimmed.starts_with("---\n") || trimmed.starts_with("---\r\n"))
+            && (trimmed.contains("\nbase_model:")
+                || trimmed.contains("\npipeline_tag:")
+                || trimmed.contains("\nmodel_name:")
+                || (trimmed.contains("\nlicense:") && trimmed.contains("\ntags:")))
+        {
+            return Some(Self::ModelCard);
         }
         if (trimmed.starts_with("# ")
             || trimmed.starts_with("## ")
@@ -4187,6 +4367,15 @@ impl fmt::Display for Format {
             Self::Turtle => "ttl",
             Self::JsonLd => "jsonld",
             Self::Graphml => "graphml",
+            Self::Gguf => "gguf",
+            Self::Safetensors => "safetensors",
+            Self::Onnx => "onnx",
+            Self::Npy => "npy",
+            Self::HfTokenizer => "hftok",
+            Self::ChatJsonl => "chatjsonl",
+            Self::ModelCard => "modelcard",
+            Self::MlEval => "mleval",
+            Self::PeftConfig => "peft",
         })
     }
 }
@@ -4448,6 +4637,15 @@ impl FromStr for Format {
             "ttl" | "turtle" | "rdf" | "nt" => Ok(Self::Turtle),
             "jsonld" | "json-ld" => Ok(Self::JsonLd),
             "graphml" => Ok(Self::Graphml),
+            "gguf" => Ok(Self::Gguf),
+            "safetensors" => Ok(Self::Safetensors),
+            "onnx" => Ok(Self::Onnx),
+            "npy" | "numpy" => Ok(Self::Npy),
+            "hftok" | "tokenizer" | "tokenizer.json" => Ok(Self::HfTokenizer),
+            "chatjsonl" | "sft" | "sft.jsonl" | "dpo" => Ok(Self::ChatJsonl),
+            "modelcard" | "modelcard.md" => Ok(Self::ModelCard),
+            "mleval" | "eval.json" => Ok(Self::MlEval),
+            "peft" | "lora" | "adapter_config.json" => Ok(Self::PeftConfig),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),
