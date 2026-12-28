@@ -451,6 +451,7 @@ fn parse_dicom(bytes: &[u8]) -> Result<MedDoc> {
     let mut doc = MedDoc::new("DICOM");
     let mut patient = MedPatient::default();
     let mut bits_allocated: u16 = 8;
+    let mut pixel_representation: u16 = 0;
     let mut rescale_intercept = 0.0f64;
     let mut rescale_slope = 1.0f64;
     let mut orig_rows = 0usize;
@@ -523,6 +524,12 @@ fn parse_dicom(bytes: &[u8]) -> Result<MedDoc> {
         };
 
         match (group, elem) {
+            (0x0008, 0x0020) => {
+                let d = str_val();
+                if !d.is_empty() {
+                    doc.metadata.insert("dicom.study_date".to_owned(), d);
+                }
+            }
             (0x0008, 0x0050) => doc.accession = Some(str_val()),
             (0x0008, 0x0060) => doc.modality = Some(str_val()),
             (0x0008, 0x0080) => doc.institution = Some(str_val()),
@@ -556,6 +563,9 @@ fn parse_dicom(bytes: &[u8]) -> Result<MedDoc> {
             }
             (0x0028, 0x0100) if val.len() >= 2 => {
                 bits_allocated = u16::from_le_bytes([val[0], val[1]]);
+            }
+            (0x0028, 0x0103) if val.len() >= 2 => {
+                pixel_representation = u16::from_le_bytes([val[0], val[1]]);
             }
             (0x0028, 0x1050) => {
                 let s = str_val();
@@ -607,7 +617,11 @@ fn parse_dicom(bytes: &[u8]) -> Result<MedDoc> {
                         let raw = if is_u16 {
                             let off = idx.saturating_mul(2);
                             if off + 2 <= val.len() {
-                                f64::from(u16::from_le_bytes([val[off], val[off + 1]]))
+                                if pixel_representation == 1 {
+                                    f64::from(i16::from_le_bytes([val[off], val[off + 1]]))
+                                } else {
+                                    f64::from(u16::from_le_bytes([val[off], val[off + 1]]))
+                                }
                             } else {
                                 0.0
                             }
@@ -1043,17 +1057,93 @@ fn ingest_fhir_value(val: &JsonValue, doc: &mut MedDoc) {
                 }
             }
 
-            doc.observations.push(MedObservation {
-                code,
-                display,
-                value,
-                numeric_value,
-                unit,
-                reference_range,
-                abnormal,
-                timestamp,
-                category: "laboratory".to_owned(),
-            });
+            let components = val.get("component").and_then(JsonValue::as_array);
+            if !value.is_empty() || components.is_none_or(Vec::is_empty) {
+                doc.observations.push(MedObservation {
+                    code,
+                    display,
+                    value,
+                    numeric_value,
+                    unit,
+                    reference_range,
+                    abnormal,
+                    timestamp: timestamp.clone(),
+                    category: "laboratory".to_owned(),
+                });
+            }
+            if let Some(comps) = components {
+                for comp in comps {
+                    if doc.observations.len() >= MAX_MED_ITEMS {
+                        break;
+                    }
+                    let c_coding = comp
+                        .get("code")
+                        .and_then(|c| c.get("coding"))
+                        .and_then(JsonValue::as_array)
+                        .and_then(|a| a.first());
+                    let c_code = c_coding
+                        .and_then(|c| c.get("code"))
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("COMP")
+                        .to_owned();
+                    let c_display = c_coding
+                        .and_then(|c| c.get("display"))
+                        .and_then(JsonValue::as_str)
+                        .or_else(|| {
+                            comp.get("code")
+                                .and_then(|c| c.get("text"))
+                                .and_then(JsonValue::as_str)
+                        })
+                        .unwrap_or(&c_code)
+                        .to_owned();
+                    let (c_val, c_num, c_unit) =
+                        if let Some(vq) = comp.get("valueQuantity").and_then(JsonValue::as_object) {
+                            let num = vq.get("value").and_then(JsonValue::as_f64);
+                            let s = num.map_or_else(String::new, |n| format!("{n}"));
+                            let u = vq
+                                .get("unit")
+                                .or_else(|| vq.get("code"))
+                                .and_then(JsonValue::as_str)
+                                .unwrap_or("")
+                                .to_owned();
+                            (s, num, u)
+                        } else if let Some(vs) = comp.get("valueString").and_then(JsonValue::as_str)
+                        {
+                            (vs.to_owned(), vs.parse::<f64>().ok(), String::new())
+                        } else {
+                            continue;
+                        };
+                    let c_rr = comp
+                        .get("referenceRange")
+                        .and_then(JsonValue::as_array)
+                        .and_then(|arr| arr.first())
+                        .and_then(|rr| rr.get("text"))
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let c_interp = comp
+                        .get("interpretation")
+                        .and_then(JsonValue::as_array)
+                        .and_then(|a| a.first())
+                        .and_then(|i| i.get("coding"))
+                        .and_then(JsonValue::as_array)
+                        .and_then(|c| c.first())
+                        .and_then(|c| c.get("code"))
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("");
+                    doc.observations.push(MedObservation {
+                        code: c_code,
+                        display: c_display,
+                        value: c_val,
+                        numeric_value: c_num,
+                        unit: c_unit,
+                        reference_range: c_rr,
+                        abnormal: is_abnormal_flag(c_interp),
+                        timestamp: timestamp.clone(),
+                        category: "vital-signs".to_owned(),
+                    });
+                }
+            }
         }
         "Condition" | "DiagnosticReport" | "MedicationRequest" => {
             if let Some(code_obj) = val.get("code") {
@@ -1094,6 +1184,7 @@ fn ingest_fhir_value(val: &JsonValue, doc: &mut MedDoc) {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "parses C-CDA XML patientRole, observations, reference ranges, and narrative notes")]
 fn parse_cda(text: &str) -> Result<MedDoc> {
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(true);
@@ -1101,6 +1192,9 @@ fn parse_cda(text: &str) -> Result<MedDoc> {
     let mut pat = MedPatient::default();
     let mut in_patient = false;
     let mut in_obs = false;
+    let mut in_ref_range = false;
+    let mut ref_low: Option<String> = None;
+    let mut ref_high: Option<String> = None;
     let mut cur_obs = MedObservation::default();
     let mut cur_tag = String::new();
     let mut saw_cda = false;
@@ -1117,19 +1211,44 @@ fn parse_cda(text: &str) -> Result<MedDoc> {
                     in_patient = true;
                 } else if name == "observation" {
                     in_obs = true;
+                    in_ref_range = false;
+                    ref_low = None;
+                    ref_high = None;
                     cur_obs = MedObservation {
                         category: "clinical".to_owned(),
                         ..Default::default()
                     };
+                } else if in_obs && (name == "referenceRange" || name == "observationRange") {
+                    in_ref_range = true;
                 }
-                apply_cda_attrs(&e, &name, in_patient, in_obs, &mut pat, &mut cur_obs);
+                apply_cda_attrs(
+                    &e,
+                    &name,
+                    in_patient,
+                    in_obs,
+                    in_ref_range,
+                    &mut pat,
+                    &mut cur_obs,
+                    &mut ref_low,
+                    &mut ref_high,
+                );
             }
             Ok(Event::Empty(e)) => {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
                 if name == "ClinicalDocument" {
                     saw_cda = true;
                 }
-                apply_cda_attrs(&e, &name, in_patient, in_obs, &mut pat, &mut cur_obs);
+                apply_cda_attrs(
+                    &e,
+                    &name,
+                    in_patient,
+                    in_obs,
+                    in_ref_range,
+                    &mut pat,
+                    &mut cur_obs,
+                    &mut ref_low,
+                    &mut ref_high,
+                );
             }
             Ok(Event::Text(t)) => {
                 let content = t.unescape().unwrap_or_default().trim().to_owned();
@@ -1152,6 +1271,10 @@ fn parse_cda(text: &str) -> Result<MedDoc> {
                         }
                         _ => {}
                     }
+                } else if in_obs && in_ref_range && cur_tag == "text" {
+                    if cur_obs.reference_range.is_empty() {
+                        cur_obs.reference_range = content;
+                    }
                 } else if cur_tag == "title" && !doc.metadata.contains_key("cda.title") {
                     doc.metadata.insert("cda.title".to_owned(), content);
                 } else if cur_tag == "paragraph" || cur_tag == "note" {
@@ -1166,8 +1289,19 @@ fn parse_cda(text: &str) -> Result<MedDoc> {
                         doc.patients.push(pat.clone());
                         pat = MedPatient::default();
                     }
+                } else if name == "referenceRange" || name == "observationRange" {
+                    if cur_obs.reference_range.is_empty() {
+                        match (&ref_low, &ref_high) {
+                            (Some(lo), Some(hi)) => cur_obs.reference_range = format!("{lo}-{hi}"),
+                            (Some(lo), None) => cur_obs.reference_range = format!(">={lo}"),
+                            (None, Some(hi)) => cur_obs.reference_range = format!("<={hi}"),
+                            (None, None) => {}
+                        }
+                    }
+                    in_ref_range = false;
                 } else if name == "observation" {
                     in_obs = false;
+                    in_ref_range = false;
                     if !cur_obs.code.is_empty() || !cur_obs.value.is_empty() {
                         doc.observations.push(cur_obs.clone());
                     }
@@ -1187,13 +1321,17 @@ fn parse_cda(text: &str) -> Result<MedDoc> {
     Ok(doc)
 }
 
+#[expect(clippy::too_many_arguments, reason = "maps C-CDA XML element attributes into patient, observation, and referenceRange state")]
 fn apply_cda_attrs(
     e: &quick_xml::events::BytesStart<'_>,
     name: &str,
     in_patient: bool,
     in_obs: bool,
+    in_ref_range: bool,
     pat: &mut MedPatient,
     obs: &mut MedObservation,
+    ref_low: &mut Option<String>,
+    ref_high: &mut Option<String>,
 ) {
     let mut attrs: BTreeMap<String, String> = BTreeMap::new();
     for a in e.attributes().flatten() {
@@ -1228,6 +1366,18 @@ fn apply_cda_attrs(
         }
     }
     if in_obs {
+        if in_ref_range {
+            if name == "low"
+                && let Some(v) = attrs.get("value")
+            {
+                *ref_low = Some(v.clone());
+            } else if name == "high"
+                && let Some(v) = attrs.get("value")
+            {
+                *ref_high = Some(v.clone());
+            }
+            return;
+        }
         match name {
             "code" => {
                 if let Some(c) = attrs.get("code") {
@@ -1430,6 +1580,10 @@ fn parse_edf(bytes: &[u8]) -> Result<MedDoc> {
     Ok(doc)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "parses NIfTI-1 348-byte LE/BE header, scl_slope/scl_inter, and strided middle axial slice across 6 datatypes"
+)]
 fn parse_nifti(bytes: &[u8]) -> Result<MedDoc> {
     if bytes.len() < 348 {
         return Err(Error::codec("nifti", "truncated NIfTI-1 header (< 348 bytes)"));
@@ -1480,6 +1634,14 @@ fn parse_nifti(bytes: &[u8]) -> Result<MedDoc> {
         }
     }
     let vox_offset = (decode_float32(108).max(348.0)) as usize;
+    let raw_slope = f64::from(decode_float32(112));
+    let raw_inter = f64::from(decode_float32(116));
+    let scl_slope = if raw_slope.is_finite() && raw_slope != 0.0 {
+        raw_slope
+    } else {
+        1.0
+    };
+    let scl_inter = if raw_inter.is_finite() { raw_inter } else { 0.0 };
     let descrip = ascii_trim(&bytes[148..228]);
 
     let mut doc = MedDoc::new("NIfTI-1");
@@ -1490,6 +1652,12 @@ fn parse_nifti(bytes: &[u8]) -> Result<MedDoc> {
         .insert("nifti.datatype".to_owned(), datatype.to_string());
     doc.metadata
         .insert("nifti.bitpix".to_owned(), bitpix.to_string());
+    if (scl_slope - 1.0).abs() > f64::EPSILON || scl_inter.abs() > f64::EPSILON {
+        doc.metadata
+            .insert("nifti.scl_slope".to_owned(), format!("{scl_slope}"));
+        doc.metadata
+            .insert("nifti.scl_inter".to_owned(), format!("{scl_inter}"));
+    }
     if !descrip.is_empty() {
         doc.metadata
             .insert("nifti.descrip".to_owned(), descrip.clone());
@@ -1497,40 +1665,119 @@ fn parse_nifti(bytes: &[u8]) -> Result<MedDoc> {
     }
 
     if dims.len() >= 2 && vox_offset < bytes.len() {
-        let cols = (dims[0] as usize).clamp(1, MAX_PIXEL_SIDE);
-        let rows = (dims[1] as usize).clamp(1, MAX_PIXEL_SIDE);
-        let slice_pixels = rows * cols;
+        let src_cols = (dims[0] as usize).max(1);
+        let src_rows = (dims[1] as usize).max(1);
+        let slices = dims.get(2).copied().unwrap_or(1).max(1) as usize;
+        let dst_cols = src_cols.clamp(1, MAX_PIXEL_SIDE);
+        let dst_rows = src_rows.clamp(1, MAX_PIXEL_SIDE);
+        let bpe: usize = match datatype {
+            4 | 512 => 2,
+            8 | 16 => 4,
+            64 => 8,
+            _ => 1,
+        };
         let data = &bytes[vox_offset..];
-        let mut pixels = Vec::with_capacity(slice_pixels);
-        match datatype {
-            4 => {
-                for ch in data.chunks_exact(2).take(slice_pixels) {
-                    let v = if be {
-                        i16::from_be_bytes([ch[0], ch[1]])
-                    } else {
-                        i16::from_le_bytes([ch[0], ch[1]])
-                    };
-                    pixels.push(f64::from(v));
-                }
+        let slice_voxels = src_rows.saturating_mul(src_cols);
+        let slice_bytes = slice_voxels.saturating_mul(bpe);
+        let mid_z = if slices > 1 && slice_bytes > 0 {
+            let avail_slices = data.len() / slice_bytes;
+            if avail_slices > 1 {
+                (slices / 2).min(avail_slices - 1)
+            } else {
+                0
             }
-            16 => {
-                for ch in data.chunks_exact(4).take(slice_pixels) {
-                    let v = if be {
-                        f32::from_be_bytes([ch[0], ch[1], ch[2], ch[3]])
-                    } else {
-                        f32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]])
-                    };
-                    pixels.push(if v.is_finite() { f64::from(v) } else { 0.0 });
-                }
-            }
-            _ => {
-                for &b in data.iter().take(slice_pixels) {
-                    pixels.push(f64::from(b));
-                }
+        } else {
+            0
+        };
+        let slice_base = mid_z.saturating_mul(slice_voxels);
+        let mut pixels = Vec::with_capacity(dst_rows * dst_cols);
+        for r in 0..dst_rows {
+            let sr = (r * src_rows) / dst_rows;
+            for c in 0..dst_cols {
+                let sc = (c * src_cols) / dst_cols;
+                let vox_idx = slice_base
+                    .saturating_add(sr.saturating_mul(src_cols))
+                    .saturating_add(sc);
+                let off = vox_idx.saturating_mul(bpe);
+                let raw = match datatype {
+                    4 => {
+                        if off + 2 <= data.len() {
+                            let arr = [data[off], data[off + 1]];
+                            f64::from(if be {
+                                i16::from_be_bytes(arr)
+                            } else {
+                                i16::from_le_bytes(arr)
+                            })
+                        } else {
+                            0.0
+                        }
+                    }
+                    512 => {
+                        if off + 2 <= data.len() {
+                            let arr = [data[off], data[off + 1]];
+                            f64::from(if be {
+                                u16::from_be_bytes(arr)
+                            } else {
+                                u16::from_le_bytes(arr)
+                            })
+                        } else {
+                            0.0
+                        }
+                    }
+                    8 => {
+                        if off + 4 <= data.len() {
+                            let arr = [data[off], data[off + 1], data[off + 2], data[off + 3]];
+                            f64::from(if be {
+                                i32::from_be_bytes(arr)
+                            } else {
+                                i32::from_le_bytes(arr)
+                            })
+                        } else {
+                            0.0
+                        }
+                    }
+                    16 => {
+                        if off + 4 <= data.len() {
+                            let arr = [data[off], data[off + 1], data[off + 2], data[off + 3]];
+                            let v = if be {
+                                f32::from_be_bytes(arr)
+                            } else {
+                                f32::from_le_bytes(arr)
+                            };
+                            if v.is_finite() { f64::from(v) } else { 0.0 }
+                        } else {
+                            0.0
+                        }
+                    }
+                    64 => {
+                        if off + 8 <= data.len() {
+                            let arr = [
+                                data[off],
+                                data[off + 1],
+                                data[off + 2],
+                                data[off + 3],
+                                data[off + 4],
+                                data[off + 5],
+                                data[off + 6],
+                                data[off + 7],
+                            ];
+                            let v = if be {
+                                f64::from_be_bytes(arr)
+                            } else {
+                                f64::from_le_bytes(arr)
+                            };
+                            if v.is_finite() { v } else { 0.0 }
+                        } else {
+                            0.0
+                        }
+                    }
+                    _ => data.get(off).copied().map_or(0.0, f64::from),
+                };
+                pixels.push(raw * scl_slope + scl_inter);
             }
         }
-        doc.pixel_rows = rows;
-        doc.pixel_cols = cols;
+        doc.pixel_rows = dst_rows;
+        doc.pixel_cols = dst_cols;
         doc.pixel_values = pixels;
     }
 
@@ -1802,18 +2049,27 @@ fn apply_deidentify_hipaa(doc: &mut MedDoc) -> usize {
         count += 1;
     }
 
-    // Clear EDF/NIfTI patient/recording headers and HIPAA-shift EDF start date to 01.01.85
-    for key in ["edf.patient", "edf.recording", "nifti.descrip", "edf.start"] {
+    // Clear EDF/NIfTI/DICOM patient/recording/date headers and HIPAA-shift EDF start date to 01.01.85
+    for key in [
+        "edf.patient",
+        "edf.recording",
+        "nifti.descrip",
+        "edf.start",
+        "dicom.study_date",
+    ] {
         if let Some(v) = doc.metadata.get_mut(key)
             && !v.is_empty()
             && v != "X X X X"
             && v != "ANONYMIZED"
             && v != "01.01.85 00.00.00"
+            && v != "19000101"
         {
             if key == "edf.patient" {
                 "X X X X".clone_into(v);
             } else if key == "edf.start" {
                 "01.01.85 00.00.00".clone_into(v);
+            } else if key == "dicom.study_date" {
+                "19000101".clone_into(v);
             } else {
                 "ANONYMIZED".clone_into(v);
             }
@@ -1920,6 +2176,7 @@ fn apply_trim_signal(doc: &mut MedDoc, start_secs: f64, end_secs: Option<f64>) -
     doc.duration_secs
 }
 
+#[expect(clippy::too_many_lines, reason = "converts standard US clinical units and reference ranges to SI/UCUM equivalents")]
 fn apply_normalize_units(doc: &mut MedDoc) -> usize {
     let mut converted = 0usize;
     for obs in &mut doc.observations {
@@ -1974,10 +2231,52 @@ fn apply_normalize_units(doc: &mut MedDoc) -> usize {
                 "mmol/L".clone_into(&mut obs.unit);
                 obs.reference_range = convert_ref_range(&obs.reference_range, to_mmol);
                 converted += 1;
-            } else if ul == "g/dl" {
+            } else if ul == "mg/dl" && (cl.contains("crea") || cl.contains("2160-0")) {
+                let to_umol = |x: f64| round2(x * 88.4);
+                let umol = to_umol(val);
+                obs.numeric_value = Some(umol);
+                obs.value = format!("{umol}");
+                "umol/L".clone_into(&mut obs.unit);
+                obs.reference_range = convert_ref_range(&obs.reference_range, to_umol);
+                converted += 1;
+            } else if ul == "mg/dl"
+                && (cl.contains("bun") || cl.contains("urea") || cl.contains("3094-0"))
+            {
+                let to_mmol = |x: f64| round2(x * 0.357);
+                let mmol = to_mmol(val);
+                obs.numeric_value = Some(mmol);
+                obs.value = format!("{mmol}");
+                "mmol/L".clone_into(&mut obs.unit);
+                obs.reference_range = convert_ref_range(&obs.reference_range, to_mmol);
+                converted += 1;
+            } else if ul == "mg/dl" && (cl.contains("calc") || cl.contains("17861-6")) {
+                let to_mmol = |x: f64| round2(x * 0.2495);
+                let mmol = to_mmol(val);
+                obs.numeric_value = Some(mmol);
+                obs.value = format!("{mmol}");
+                "mmol/L".clone_into(&mut obs.unit);
+                obs.reference_range = convert_ref_range(&obs.reference_range, to_mmol);
+                converted += 1;
+            } else if ul == "mg/dl" && (cl.contains("trig") || cl.contains("2571-8")) {
+                let to_mmol = |x: f64| round2(x * 0.011_29);
+                let mmol = to_mmol(val);
+                obs.numeric_value = Some(mmol);
+                obs.value = format!("{mmol}");
+                "mmol/L".clone_into(&mut obs.unit);
+                obs.reference_range = convert_ref_range(&obs.reference_range, to_mmol);
+                converted += 1;
+            } else if ul == "mg/dl" && (cl.contains("bili") || cl.contains("1975-2")) {
+                let to_umol = |x: f64| round2(x * 17.1);
+                let umol = to_umol(val);
+                obs.numeric_value = Some(umol);
+                obs.value = format!("{umol}");
+                "umol/L".clone_into(&mut obs.unit);
+                obs.reference_range = convert_ref_range(&obs.reference_range, to_umol);
+                converted += 1;
+            } else if ul == "g/dl" && obs.unit != "g/dL" {
                 "g/dL".clone_into(&mut obs.unit);
                 converted += 1;
-            } else if ul == "mmol/l" {
+            } else if ul == "mmol/l" && obs.unit != "mmol/L" {
                 "mmol/L".clone_into(&mut obs.unit);
                 converted += 1;
             } else if ul == "bpm" {
@@ -1989,65 +2288,102 @@ fn apply_normalize_units(doc: &mut MedDoc) -> usize {
     converted
 }
 
-fn convert_ref_range<F: Fn(f64) -> f64>(range: &str, f: F) -> String {
+#[derive(Debug, Clone, Copy)]
+enum ParsedRange {
+    Ge(f64),
+    Le(f64),
+    Gt(f64),
+    Lt(f64),
+    Between(f64, f64),
+}
+
+fn parse_numeric_range(range: &str) -> Option<ParsedRange> {
     let t = range.trim();
     if t.is_empty() {
-        return String::new();
+        return None;
     }
-    if let Some(rest) = t.strip_prefix(">=")
-        && let Ok(v) = rest.trim().parse::<f64>()
+    if let Some(rest) = t.strip_prefix(">=") {
+        return rest.trim().parse::<f64>().ok().map(ParsedRange::Ge);
+    }
+    if let Some(rest) = t.strip_prefix("<=") {
+        return rest.trim().parse::<f64>().ok().map(ParsedRange::Le);
+    }
+    if let Some(rest) = t.strip_prefix('>') {
+        return rest.trim().parse::<f64>().ok().map(ParsedRange::Gt);
+    }
+    if let Some(rest) = t.strip_prefix('<') {
+        return rest.trim().parse::<f64>().ok().map(ParsedRange::Lt);
+    }
+    // Support "..", " to ", en-dash, and "-" while allowing negative lower/upper bounds
+    for sep in ["..", " to ", " TO ", "\u{2013}"] {
+        if let Some((a, b)) = t.split_once(sep)
+            && let (Ok(lo), Ok(hi)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>())
+        {
+            return Some(ParsedRange::Between(lo.min(hi), lo.max(hi)));
+        }
+    }
+    // Find a '-' separator that is not a leading unary sign or part of scientific notation
+    for (idx, ch) in t.char_indices() {
+        if ch == '-' && idx > 0 {
+            let prev = t[..idx].trim_end();
+            if prev.is_empty() || prev.ends_with('e') || prev.ends_with('E') {
+                continue;
+            }
+            let right = t[idx + 1..].trim();
+            if let (Ok(lo), Ok(hi)) = (prev.parse::<f64>(), right.parse::<f64>()) {
+                return Some(ParsedRange::Between(lo.min(hi), lo.max(hi)));
+            }
+        }
+    }
+    None
+}
+
+fn convert_ref_range<F: Fn(f64) -> f64>(range: &str, f: F) -> String {
+    match parse_numeric_range(range) {
+        Some(ParsedRange::Ge(v)) => format!(">={}", f(v)),
+        Some(ParsedRange::Le(v)) => format!("<={}", f(v)),
+        Some(ParsedRange::Gt(v)) => format!(">{}", f(v)),
+        Some(ParsedRange::Lt(v)) => format!("<{}", f(v)),
+        Some(ParsedRange::Between(lo, hi)) => {
+            let a = f(lo);
+            let b = f(hi);
+            format!("{}-{}", a.min(b), a.max(b))
+        }
+        None => range.trim().to_owned(),
+    }
+}
+
+fn abnormal_flag_code(obs: &MedObservation) -> &'static str {
+    if !obs.abnormal {
+        return "N";
+    }
+    if let (Some(val), Some(parsed)) = (obs.numeric_value, parse_numeric_range(&obs.reference_range))
     {
-        return format!(">={}", f(v));
+        let is_low = match parsed {
+            ParsedRange::Gt(lo) => val <= lo,
+            ParsedRange::Ge(lo) | ParsedRange::Between(lo, _) => val < lo,
+            ParsedRange::Le(_) | ParsedRange::Lt(_) => false,
+        };
+        if is_low {
+            return "L";
+        }
     }
-    if let Some(rest) = t.strip_prefix("<=")
-        && let Ok(v) = rest.trim().parse::<f64>()
-    {
-        return format!("<={}", f(v));
-    }
-    if let Some(rest) = t.strip_prefix('>')
-        && let Ok(v) = rest.trim().parse::<f64>()
-    {
-        return format!(">{}", f(v));
-    }
-    if let Some(rest) = t.strip_prefix('<')
-        && let Ok(v) = rest.trim().parse::<f64>()
-    {
-        return format!("<{}", f(v));
-    }
-    if let Some((a, b)) = t.split_once('-')
-        && let (Ok(lo), Ok(hi)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>())
-    {
-        return format!("{}-{}", f(lo), f(hi));
-    }
-    t.to_owned()
+    "H"
 }
 
 fn apply_flag_abnormal(doc: &mut MedDoc) -> usize {
     let mut flagged = 0usize;
     for obs in &mut doc.observations {
-        if let Some(val) = obs.numeric_value
-            && !obs.reference_range.trim().is_empty()
+        if let (Some(val), Some(parsed)) =
+            (obs.numeric_value, parse_numeric_range(&obs.reference_range))
         {
-            let r = obs.reference_range.trim();
-            let out_of_range = if let Some(rest) = r.strip_prefix(">=") {
-                rest.trim().parse::<f64>().ok().map(|lo| val < lo)
-            } else if let Some(rest) = r.strip_prefix("<=") {
-                rest.trim().parse::<f64>().ok().map(|hi| val > hi)
-            } else if let Some(rest) = r.strip_prefix('>') {
-                rest.trim().parse::<f64>().ok().map(|lo| val <= lo)
-            } else if let Some(rest) = r.strip_prefix('<') {
-                rest.trim().parse::<f64>().ok().map(|hi| val >= hi)
-            } else if let Some((a, b)) = r.split_once('-') {
-                match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
-                    (Ok(lo), Ok(hi)) => Some(val < lo || val > hi),
-                    _ => None,
-                }
-            } else {
-                None
+            obs.abnormal = match parsed {
+                ParsedRange::Ge(lo) => val < lo,
+                ParsedRange::Le(hi) => val > hi,
+                ParsedRange::Gt(lo) => val <= lo,
+                ParsedRange::Lt(hi) => val >= hi,
+                ParsedRange::Between(lo, hi) => val < lo || val > hi,
             };
-            if let Some(is_abn) = out_of_range {
-                obs.abnormal = is_abn;
-            }
         }
         if obs.abnormal {
             flagged += 1;
@@ -2173,6 +2509,14 @@ pub(crate) fn build_med_info(doc: &MedDoc) -> MedInfo {
     }
     if doc.physician.as_ref().is_some_and(|s| !s.is_empty()) && phi_findings.len() < 16 {
         phi_findings.push("record: physician_name".to_owned());
+    }
+    if doc
+        .metadata
+        .get("dicom.study_date")
+        .is_some_and(|s| !s.is_empty() && s != "19000101")
+        && phi_findings.len() < 16
+    {
+        phi_findings.push("record: study_date".to_owned());
     }
     for (idx, note) in doc.notes.iter().enumerate() {
         for hit in find_phi_in_text(note) {
@@ -2301,6 +2645,9 @@ fn encode_med(doc: &MedDoc, target: Format) -> Result<Vec<u8>> {
 
 fn write_dicom_str(out: &mut Vec<u8>, group: u16, elem: u16, vr: [u8; 2], val: &str) {
     let mut b = val.as_bytes().to_vec();
+    if b.len() > 65_534 {
+        b.truncate(65_534);
+    }
     if b.len() % 2 != 0 {
         b.push(if vr == *b"UI" { 0 } else { b' ' });
     }
@@ -2319,7 +2666,7 @@ fn write_dicom_u16(out: &mut Vec<u8>, group: u16, elem: u16, val: u16) {
     out.extend_from_slice(&val.to_le_bytes());
 }
 
-#[expect(clippy::too_many_lines, reason = "writes DICOM Part-10 preamble, explicit VR tags, window/level, and PixelData")]
+#[expect(clippy::too_many_lines, reason = "writes DICOM Part-10 preamble, explicit VR tags, window/level, and 8/16-bit PixelData")]
 fn encode_dicom(doc: &MedDoc) -> Vec<u8> {
     let mut out = vec![0u8; 128];
     out.extend_from_slice(b"DICM");
@@ -2327,6 +2674,9 @@ fn encode_dicom(doc: &MedDoc) -> Vec<u8> {
     // File Meta Transfer Syntax UID = Explicit VR Little Endian
     write_dicom_str(&mut out, 0x0002, 0x0010, *b"UI", "1.2.840.10008.1.2.1");
 
+    if let Some(date) = doc.metadata.get("dicom.study_date") {
+        write_dicom_str(&mut out, 0x0008, 0x0020, *b"DA", date);
+    }
     if let Some(acc) = &doc.accession {
         write_dicom_str(&mut out, 0x0008, 0x0050, *b"SH", acc);
     }
@@ -2392,18 +2742,56 @@ fn encode_dicom(doc: &MedDoc) -> Vec<u8> {
             .join("\\");
         write_dicom_str(&mut out, 0x0028, 0x0030, *b"DS", &sp);
     }
-    write_dicom_u16(&mut out, 0x0028, 0x0100, 8); // BitsAllocated
+
+    let meta_intercept = doc
+        .metadata
+        .get("dicom.rescale_intercept")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite());
+    let meta_slope = doc
+        .metadata
+        .get("dicom.rescale_slope")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v != 0.0);
+    let mut p_min = f64::INFINITY;
+    let mut p_max = f64::NEG_INFINITY;
+    for &v in &doc.pixel_values {
+        if v.is_finite() {
+            p_min = p_min.min(v);
+            p_max = p_max.max(v);
+        }
+    }
+    let needs_u16 = !doc.pixel_values.is_empty()
+        && (meta_intercept.is_some() || meta_slope.is_some() || p_min < 0.0 || p_max > 255.0);
+
+    let (out_intercept, out_slope) = if needs_u16 {
+        let intercept = meta_intercept.unwrap_or_else(|| if p_min < 0.0 { p_min.floor() } else { 0.0 });
+        let span = (p_max - intercept).max(1.0);
+        let slope = meta_slope.unwrap_or_else(|| if span > 65_535.0 { span / 65_535.0 } else { 1.0 });
+        (Some(intercept), Some(slope))
+    } else {
+        (None, None)
+    };
+
+    if needs_u16 {
+        write_dicom_u16(&mut out, 0x0028, 0x0100, 16); // BitsAllocated
+        write_dicom_u16(&mut out, 0x0028, 0x0101, 16); // BitsStored
+        write_dicom_u16(&mut out, 0x0028, 0x0102, 15); // HighBit
+        write_dicom_u16(&mut out, 0x0028, 0x0103, 0); // PixelRepresentation = unsigned
+    } else {
+        write_dicom_u16(&mut out, 0x0028, 0x0100, 8); // BitsAllocated
+    }
     if let Some(wc) = doc.window_center {
         write_dicom_str(&mut out, 0x0028, 0x1050, *b"DS", &format!("{wc:.1}"));
     }
     if let Some(ww) = doc.window_width {
         write_dicom_str(&mut out, 0x0028, 0x1051, *b"DS", &format!("{ww:.1}"));
     }
-    if let Some(ri) = doc.metadata.get("dicom.rescale_intercept") {
-        write_dicom_str(&mut out, 0x0028, 0x1052, *b"DS", ri);
+    if let Some(intercept) = out_intercept {
+        write_dicom_str(&mut out, 0x0028, 0x1052, *b"DS", &format!("{intercept}"));
     }
-    if let Some(rs) = doc.metadata.get("dicom.rescale_slope") {
-        write_dicom_str(&mut out, 0x0028, 0x1053, *b"DS", rs);
+    if let Some(slope) = out_slope {
+        write_dicom_str(&mut out, 0x0028, 0x1053, *b"DS", &format!("{slope}"));
     }
 
     // Preserve private tag placeholders if not stripped
@@ -2411,33 +2799,49 @@ fn encode_dicom(doc: &MedDoc) -> Vec<u8> {
         write_dicom_str(&mut out, g, e, *b"LO", "PRIVATE");
     }
 
-    // PixelData (7FE0,0010) OB 8-bit grayscale
+    // PixelData (7FE0,0010): 16-bit OW when rescaled/HU, else 8-bit OB grayscale
     let total = rows * cols;
-    let mut pix = Vec::with_capacity(total);
-    if doc.pixel_values.is_empty() {
-        for r in 0..rows {
-            for c in 0..cols {
-                let dx = (c as f64) - (cols as f64) / 2.0;
-                let dy = (r as f64) - (rows as f64) / 2.0;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let v = (220.0 - dist * 18.0).clamp(12.0, 245.0) as u8;
-                pix.push(v);
+    if needs_u16 {
+        let intercept = out_intercept.unwrap_or(0.0);
+        let slope = out_slope.unwrap_or(1.0);
+        let mut pix = Vec::with_capacity(total * 2);
+        for i in 0..total {
+            let v = doc.pixel_values.get(i).copied().unwrap_or(intercept);
+            let raw = ((v - intercept) / slope).round().clamp(0.0, 65_535.0) as u16;
+            pix.extend_from_slice(&raw.to_le_bytes());
+        }
+        out.extend_from_slice(&0x7FE0u16.to_le_bytes());
+        out.extend_from_slice(&0x0010u16.to_le_bytes());
+        out.extend_from_slice(b"OW\0\0");
+        out.extend_from_slice(&(pix.len() as u32).to_le_bytes());
+        out.extend_from_slice(&pix);
+    } else {
+        let mut pix = Vec::with_capacity(total);
+        if doc.pixel_values.is_empty() {
+            for r in 0..rows {
+                for c in 0..cols {
+                    let dx = (c as f64) - (cols as f64) / 2.0;
+                    let dy = (r as f64) - (rows as f64) / 2.0;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let v = (220.0 - dist * 18.0).clamp(12.0, 245.0) as u8;
+                    pix.push(v);
+                }
+            }
+        } else {
+            for i in 0..total {
+                let v = doc.pixel_values.get(i).copied().unwrap_or(0.0);
+                pix.push(v.clamp(0.0, 255.0) as u8);
             }
         }
-    } else {
-        for i in 0..total {
-            let v = doc.pixel_values.get(i).copied().unwrap_or(0.0);
-            pix.push(v.clamp(0.0, 255.0) as u8);
+        if pix.len() % 2 != 0 {
+            pix.push(0);
         }
+        out.extend_from_slice(&0x7FE0u16.to_le_bytes());
+        out.extend_from_slice(&0x0010u16.to_le_bytes());
+        out.extend_from_slice(b"OB\0\0");
+        out.extend_from_slice(&(pix.len() as u32).to_le_bytes());
+        out.extend_from_slice(&pix);
     }
-    if pix.len() % 2 != 0 {
-        pix.push(0);
-    }
-    out.extend_from_slice(&0x7FE0u16.to_le_bytes());
-    out.extend_from_slice(&0x0010u16.to_le_bytes());
-    out.extend_from_slice(b"OB\0\0");
-    out.extend_from_slice(&(pix.len() as u32).to_le_bytes());
-    out.extend_from_slice(&pix);
     out
 }
 
@@ -2472,7 +2876,7 @@ fn encode_hl7(doc: &MedDoc) -> Vec<u8> {
     }
     for (idx, obs) in doc.observations.iter().enumerate() {
         let vt = if obs.numeric_value.is_some() { "NM" } else { "ST" };
-        let flag = if obs.abnormal { "H" } else { "N" };
+        let flag = abnormal_flag_code(obs);
         let _ = write!(
             out,
             "OBX|{}|{vt}|{}^{}||{}|{}|{}|{flag}|||F|||{}\r",
@@ -2502,9 +2906,13 @@ fn build_fhir_resources(doc: &MedDoc) -> Vec<JsonValue> {
         let mut pat = json!({
             "resourceType": "Patient",
             "id": pid,
-            "gender": p.sex,
-            "birthDate": p.birth_date,
         });
+        if !p.sex.is_empty() {
+            pat["gender"] = json!(p.sex);
+        }
+        if !p.birth_date.is_empty() && !is_anonymized_token(&p.birth_date) {
+            pat["birthDate"] = json!(p.birth_date);
+        }
         if !p.name.is_empty() {
             pat["name"] = json!([{ "text": p.name }]);
         }
@@ -2538,21 +2946,40 @@ fn build_fhir_resources(doc: &MedDoc) -> Vec<JsonValue> {
             obs["referenceRange"] = json!([{ "text": o.reference_range }]);
         }
         if o.abnormal {
-            obs["interpretation"] = json!([{ "coding": [{ "code": "H", "display": "High" }] }]);
+            let code = abnormal_flag_code(o);
+            let disp = if code == "L" { "Low" } else { "High" };
+            obs["interpretation"] = json!([{ "coding": [{ "code": code, "display": disp }] }]);
         }
         if !o.timestamp.is_empty() {
             obs["effectiveDateTime"] = json!(o.timestamp);
         }
+        if idx == 0 && !doc.notes.is_empty() {
+            obs["note"] = json!(
+                doc.notes
+                    .iter()
+                    .map(|n| json!({ "text": n }))
+                    .collect::<Vec<_>>()
+            );
+        }
         resources.push(obs);
     }
     if resources.is_empty() {
-        resources.push(json!({
+        let mut summary = json!({
             "resourceType": "Observation",
             "id": "obs-summary",
             "status": "final",
             "code": { "coding": [{ "code": "SUMMARY", "display": doc.med_kind }] },
             "valueString": format!("{} channels, {} dims", doc.channels.len(), doc.volume_dims.len())
-        }));
+        });
+        if !doc.notes.is_empty() {
+            summary["note"] = json!(
+                doc.notes
+                    .iter()
+                    .map(|n| json!({ "text": n }))
+                    .collect::<Vec<_>>()
+            );
+        }
+        resources.push(summary);
     }
     resources
 }
@@ -2639,8 +3066,26 @@ fn encode_cda(doc: &MedDoc) -> Vec<u8> {
             xml_escape(&o.value),
             xml_escape(&o.unit)
         );
+        if !o.timestamp.is_empty() {
+            let _ = writeln!(
+                out,
+                "      <effectiveTime value=\"{}\"/>",
+                xml_escape(&o.timestamp)
+            );
+        }
+        if !o.reference_range.is_empty() {
+            let _ = writeln!(
+                out,
+                "      <referenceRange><observationRange><text>{}</text></observationRange></referenceRange>",
+                xml_escape(&o.reference_range)
+            );
+        }
         if o.abnormal {
-            out.push_str("      <interpretationCode code=\"H\"/>\n");
+            let _ = writeln!(
+                out,
+                "      <interpretationCode code=\"{}\"/>",
+                abnormal_flag_code(o)
+            );
         }
         out.push_str("    </observation></entry>\n");
     }
@@ -2789,12 +3234,7 @@ fn encode_nifti(doc: &MedDoc) -> Vec<u8> {
     } else {
         16
     };
-    let slices = doc
-        .volume_dims
-        .get(2)
-        .copied()
-        .unwrap_or(1)
-        .clamp(1, 64) as i16;
+    let slices: i16 = 1;
     hdr[40..42].copy_from_slice(&3i16.to_le_bytes()); // ndim = 3
     hdr[42..44].copy_from_slice(&cols.to_le_bytes());
     hdr[44..46].copy_from_slice(&rows.to_le_bytes());
@@ -2877,7 +3317,7 @@ fn encode_astm(doc: &MedDoc) -> Vec<u8> {
     let acc = doc.accession.as_deref().unwrap_or("");
     let _ = write!(out, "O|1|{acc}||^^^PANEL|R\r");
     for (idx, o) in doc.observations.iter().enumerate() {
-        let flag = if o.abnormal { "H" } else { "N" };
+        let flag = abnormal_flag_code(o);
         let _ = write!(
             out,
             "R|{}|^^^{}|{}|{}|{}|{flag}||F||||{}\r",

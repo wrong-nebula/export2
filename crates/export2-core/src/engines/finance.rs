@@ -1289,12 +1289,14 @@ fn mask_identifier(s: &str) -> String {
     if t.is_empty() || is_masked_value(t) {
         return t.to_owned();
     }
-    if t.len() <= 4 {
+    let char_count = t.chars().count();
+    if char_count <= 4 {
         return "****".to_owned();
     }
-    let last4 = &t[t.len() - 4..];
+    let last4: String = t.chars().skip(char_count - 4).collect();
     if looks_like_iban(t) {
-        format!("{}****{last4}", &t[..4])
+        let first4: String = t.chars().take(4).collect();
+        format!("{first4}****{last4}")
     } else {
         format!("****{last4}")
     }
@@ -2061,7 +2063,8 @@ fn encode_nacha(doc: &FinanceDoc) -> Vec<u8> {
             total_credit_cents = total_credit_cents.saturating_add(cents);
         }
         let rt = pad_right_trunc(t.routing.as_deref().unwrap_or("****00000"), 9);
-        if let Ok(rt8) = rt[..8].trim().parse::<u64>() {
+        let rt_prefix: String = rt.chars().take(8).collect();
+        if let Ok(rt8) = rt_prefix.trim().parse::<u64>() {
             entry_hash = entry_hash.wrapping_add(rt8) % 10_000_000_000;
         }
         let acct = pad_right_trunc(&t.account, 17);

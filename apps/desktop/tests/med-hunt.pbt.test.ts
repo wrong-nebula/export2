@@ -335,3 +335,85 @@ propTest(
     expect(txt).toContain("3.88-5.49");
   }),
 );
+
+// 13. FHIR Observation.component + C-CDA ref-range/timestamp round-trip + L/H low/high flags
+propTest(
+  "FHIR BP components preserve reference ranges, notes, and L/H flags through C-CDA and HL7",
+  { maxRuns: 6 },
+  property(gen.constantFrom(50, 55, 58), (diastolicLow) => {
+    const bp = JSON.stringify({
+      resourceType: "Bundle",
+      type: "collection",
+      entry: [
+        {
+          resource: {
+            resourceType: "Observation",
+            code: { coding: [{ code: "85354-9", display: "Blood pressure" }] },
+            effectiveDateTime: "2026-04-01T08:00:00Z",
+            note: [{ text: "Manual cuff" }],
+            component: [
+              {
+                code: { coding: [{ code: "8480-6", display: "Systolic BP" }] },
+                valueQuantity: { value: 148, unit: "mm[Hg]" },
+                referenceRange: [{ text: "90-120" }],
+              },
+              {
+                code: { coding: [{ code: "8462-4", display: "Diastolic BP" }] },
+                valueQuantity: { value: diastolicLow, unit: "mm[Hg]" },
+                referenceRange: [{ text: "60-80" }],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const cda = callWasm<{ outputBase64: string; after: { med?: MedInfo | null } }>("export2_process", {
+      bytesBase64: Buffer.from(bp, "utf8").toString("base64"),
+      fileName: "bp.fhir.json",
+      ops: [{ op: "med-flag-abnormal" }],
+      targetFormat: "cda",
+    });
+    expect(cda.after.med!.observation_count).toBe(2);
+    expect(cda.after.med!.abnormal_count).toBe(2);
+    const hl7 = callWasm<{ outputBase64: string }>("export2_process", {
+      bytesBase64: cda.outputBase64,
+      fileName: "bp.cda",
+      ops: [],
+      targetFormat: "hl7",
+    });
+    const hl7Txt = Buffer.from(hl7.outputBase64, "base64").toString("utf8");
+    expect(hl7Txt).toContain("|90-120|H|");
+    expect(hl7Txt).toContain("|60-80|L|");
+    expect(hl7Txt).toContain("Manual cuff");
+  }),
+);
+
+// 14. Expanded SI/UCUM lab normalization + negative-bound range flagging + idempotency
+propTest(
+  "med-normalize-units converts Creatinine/BUN/Bilirubin idempotently and flags negative-bound ranges",
+  { maxRuns: 6 },
+  property(gen.constantFrom(-6.0, -4.5, 4.5), (baseExcess) => {
+    const hl7 = [
+      "MSH|^~\\&|LAB|HOSP|||20260401||ORU^R01|1|P|2.5.1",
+      "OBX|1|NM|2160-0^Creatinine||1.8|mg/dL|0.6-1.2|N|||F",
+      "OBX|2|NM|3094-0^BUN||18|mg/dL|7-20|N|||F",
+      `OBX|3|NM|BE^Base Excess||${baseExcess}|mmol/L|-2.0-2.0|N|||F`,
+    ].join("\r");
+    const p1 = callWasm<{ outputBase64: string; after: { med?: MedInfo | null } }>("export2_process", {
+      bytesBase64: Buffer.from(hl7, "utf8").toString("base64"),
+      fileName: "chem.hl7",
+      ops: [{ op: "med-normalize-units" }, { op: "med-flag-abnormal" }],
+      targetFormat: "fhirjson",
+    });
+    expect(p1.after.med!.abnormal_count).toBe(2);
+    const p1Txt = Buffer.from(p1.outputBase64, "base64").toString("utf8");
+    expect(p1Txt).toContain("umol/L");
+    const p2 = callWasm<{ appliedOps: string[] }>("export2_process", {
+      bytesBase64: p1.outputBase64,
+      fileName: "chem.fhir.json",
+      ops: [{ op: "med-normalize-units" }],
+      targetFormat: "fhirjson",
+    });
+    expect(p2.appliedOps.some((s) => s.includes("0 observations normalized"))).toBe(true);
+  }),
+);

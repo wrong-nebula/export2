@@ -43,6 +43,9 @@ export function AuditView({
   const [maxCadEntities, setMaxCadEntities] = useState<string>("");
   const [maxCadWidthMm, setMaxCadWidthMm] = useState<string>("");
   const [minCadFeatureMm, setMinCadFeatureMm] = useState<string>("");
+  const [forbidHipaaPhi, setForbidHipaaPhi] = useState<boolean>(true);
+  const [forbidMedAbnormal, setForbidMedAbnormal] = useState<boolean>(false);
+  const [forbidDicomPrivate, setForbidDicomPrivate] = useState<boolean>(true);
 
   const [busy, setBusy] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -78,6 +81,9 @@ export function AuditView({
       max_cad_entities: Number(maxCadEntities) > 0 ? Number(maxCadEntities) : null,
       max_cad_width_mm: Number(maxCadWidthMm) > 0 ? Number(maxCadWidthMm) : null,
       min_cad_feature_mm: Number(minCadFeatureMm) > 0 ? Number(minCadFeatureMm) : null,
+      forbid_hipaa_phi: forbidHipaaPhi,
+      forbid_med_abnormal: forbidMedAbnormal,
+      forbid_dicom_private_tags: forbidDicomPrivate,
     }),
     [
       maxKb,
@@ -102,6 +108,9 @@ export function AuditView({
       maxCadEntities,
       maxCadWidthMm,
       minCadFeatureMm,
+      forbidHipaaPhi,
+      forbidMedAbnormal,
+      forbidDicomPrivate,
     ],
   );
 
@@ -422,6 +431,30 @@ export function AuditView({
               onChange={(e) => setForbidWaterHetatm(e.target.checked)}
             />
             Forbid PDB solvent water (HOH) / HETATM
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidHipaaPhi}
+              onChange={(e) => setForbidHipaaPhi(e.target.checked)}
+            />
+            Forbid HIPAA PHI (HL7 / FHIR / DICOM / EDF)
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidDicomPrivate}
+              onChange={(e) => setForbidDicomPrivate(e.target.checked)}
+            />
+            Forbid DICOM private tags
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidMedAbnormal}
+              onChange={(e) => setForbidMedAbnormal(e.target.checked)}
+            />
+            Forbid abnormal clinical lab results
           </label>
         </div>
       </div>

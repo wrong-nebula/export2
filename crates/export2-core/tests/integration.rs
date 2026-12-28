@@ -6385,3 +6385,199 @@ fn wave24_polish_hounsfield_rescale_dynamic_edf_ref_range_flag_abnormal_and_resa
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MedFlagAbnormal)));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MedResampleSignal { target_hz } if (*target_hz - 128.0).abs() < 0.01)));
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "verifies second-pass Wave 24 polish fixes across DICOM 16-bit HU, NIfTI 3D middle slice, FHIR components, C-CDA round-trip, and SI lab units")]
+fn wave24_polish_pass2_dicom_hu_roundtrip_nifti_midslice_fhir_components_cda_and_si_units() {
+    use std::path::Path;
+
+    // 1. Lossless 16-bit signed CT DICOM HU round-trip + StudyDate HIPAA redaction
+    let mut dcm = vec![0u8; 128];
+    dcm.extend_from_slice(b"DICM");
+    let mut push_dcm = |g: u16, e: u16, vr: &[u8; 2], v: &[u8]| {
+        dcm.extend_from_slice(&g.to_le_bytes());
+        dcm.extend_from_slice(&e.to_le_bytes());
+        dcm.extend_from_slice(vr);
+        let pad = v.len() % 2;
+        dcm.extend_from_slice(&((v.len() + pad) as u16).to_le_bytes());
+        dcm.extend_from_slice(v);
+        if pad == 1 {
+            dcm.push(b' ');
+        }
+    };
+    push_dcm(0x0008, 0x0020, b"DA", b"20260415");
+    push_dcm(0x0008, 0x0060, b"CS", b"CT");
+    push_dcm(0x0010, 0x0010, b"PN", b"DOE^CASEY");
+    push_dcm(0x0028, 0x0010, b"US", &8u16.to_le_bytes());
+    push_dcm(0x0028, 0x0011, b"US", &8u16.to_le_bytes());
+    push_dcm(0x0028, 0x0100, b"US", &16u16.to_le_bytes());
+    push_dcm(0x0028, 0x0103, b"US", &1u16.to_le_bytes()); // signed i16 HU directly
+    push_dcm(0x0028, 0x1050, b"DS", b"40");
+    push_dcm(0x0028, 0x1051, b"DS", b"400");
+    dcm.extend_from_slice(&0x7FE0u16.to_le_bytes());
+    dcm.extend_from_slice(&0x0010u16.to_le_bytes());
+    dcm.extend_from_slice(b"OW\0\0");
+    dcm.extend_from_slice(&((8 * 8 * 2) as u32).to_le_bytes());
+    for i in 0..(8 * 8usize) {
+        let hu: i16 = if i < 20 { -1000 } else if i < 44 { 40 } else { 1000 };
+        dcm.extend_from_slice(&hu.to_le_bytes());
+    }
+
+    let before_insp = inspect_bytes(&dcm, Some(Path::new("signed_ct.dcm"))).expect("inspect signed CT");
+    assert!(
+        before_insp
+            .med
+            .as_ref()
+            .expect("med")
+            .phi_findings
+            .iter()
+            .any(|f| f.contains("study_date"))
+    );
+
+    let rt = process_bytes(
+        &dcm,
+        Some(Path::new("signed_ct.dcm")),
+        &[Operation::MedDeidentifyHipaa],
+        Some(Format::Dicom),
+        None,
+    )
+    .expect("deidentify signed CT -> DICOM");
+    assert_eq!(rt.after.med.as_ref().expect("rt med").phi_findings.len(), 0);
+    assert!(!String::from_utf8_lossy(&rt.bytes).contains("20260415"));
+    // Verify 16-bit OW PixelData preserved Hounsfield range via DICOM -> NIfTI float32 slice
+    let nii = process_bytes(&rt.bytes, Some(Path::new("clean.dcm")), &[], Some(Format::Nifti), None)
+        .expect("clean DICOM -> NIfTI");
+    let vox0 = f32::from_le_bytes([nii.bytes[352], nii.bytes[353], nii.bytes[354], nii.bytes[355]]);
+    let vox_last_off = 352 + 63 * 4;
+    let vox_last = f32::from_le_bytes([
+        nii.bytes[vox_last_off],
+        nii.bytes[vox_last_off + 1],
+        nii.bytes[vox_last_off + 2],
+        nii.bytes[vox_last_off + 3],
+    ]);
+    assert!((vox0 + 1000.0).abs() < 2.0, "expected -1000 HU preserved, got {vox0}");
+    assert!((vox_last - 1000.0).abs() < 2.0, "expected +1000 HU preserved, got {vox_last}");
+
+    // 2. 128x128x6 NIfTI-1 strided middle-slice extraction with scl_slope=2.0, scl_inter=-100.0
+    let mut nii3d = vec![0u8; 352];
+    nii3d[0..4].copy_from_slice(&348i32.to_le_bytes());
+    nii3d[40..42].copy_from_slice(&3i16.to_le_bytes());
+    nii3d[42..44].copy_from_slice(&128i16.to_le_bytes());
+    nii3d[44..46].copy_from_slice(&128i16.to_le_bytes());
+    nii3d[46..48].copy_from_slice(&6i16.to_le_bytes());
+    nii3d[70..72].copy_from_slice(&4i16.to_le_bytes()); // INT16
+    nii3d[72..74].copy_from_slice(&16i16.to_le_bytes());
+    nii3d[108..112].copy_from_slice(&352.0f32.to_le_bytes());
+    nii3d[112..116].copy_from_slice(&2.0f32.to_le_bytes()); // scl_slope
+    nii3d[116..120].copy_from_slice(&(-100.0f32).to_le_bytes()); // scl_inter
+    nii3d[344..348].copy_from_slice(b"n+1\0");
+    for z in 0..6usize {
+        let raw_val: i16 = if z == 3 { 300 } else { 0 };
+        for _ in 0..(128 * 128) {
+            nii3d.extend_from_slice(&raw_val.to_le_bytes());
+        }
+    }
+    let nii_out = process_bytes(&nii3d, Some(Path::new("brain.nii")), &[], Some(Format::Nifti), None)
+        .expect("re-encode 128x128x6 NIfTI");
+    // Encoded NIfTI header must report slices = 1 to match its 2D preview payload
+    let enc_slices = i16::from_le_bytes([nii_out.bytes[46], nii_out.bytes[47]]);
+    assert_eq!(enc_slices, 1);
+    let mid_vox = f32::from_le_bytes([
+        nii_out.bytes[352],
+        nii_out.bytes[353],
+        nii_out.bytes[354],
+        nii_out.bytes[355],
+    ]);
+    assert!((mid_vox - 500.0).abs() < 1.0, "expected middle slice 300*2-100 = 500.0, got {mid_vox}");
+
+    // 3. FHIR Blood Pressure Observation.component + C-CDA ref-range/timestamp round-trip + L/H flags
+    let bp_fhir = br#"{
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [{
+            "resource": {
+                "resourceType": "Observation",
+                "code": { "coding": [{ "code": "85354-9", "display": "Blood pressure" }] },
+                "effectiveDateTime": "2026-03-10T09:15:00Z",
+                "note": [{ "text": "Seated left arm measurement" }],
+                "component": [
+                    {
+                        "code": { "coding": [{ "code": "8480-6", "display": "Systolic BP" }] },
+                        "valueQuantity": { "value": 152, "unit": "mm[Hg]" },
+                        "referenceRange": [{ "text": "90-120" }]
+                    },
+                    {
+                        "code": { "coding": [{ "code": "8462-4", "display": "Diastolic BP" }] },
+                        "valueQuantity": { "value": 54, "unit": "mm[Hg]" },
+                        "referenceRange": [{ "text": "60-80" }]
+                    }
+                ]
+            }
+        }]
+    }"#;
+    let bp_cda = process_bytes(
+        bp_fhir,
+        Some(Path::new("bp.fhir.json")),
+        &[Operation::MedFlagAbnormal],
+        Some(Format::Cda),
+        None,
+    )
+    .expect("BP FHIR -> C-CDA");
+    let cda_str = String::from_utf8_lossy(&bp_cda.bytes);
+    assert!(cda_str.contains("8480-6"));
+    assert!(cda_str.contains("8462-4"));
+    assert!(cda_str.contains("<referenceRange>"));
+    assert!(cda_str.contains("90-120"));
+    assert!(cda_str.contains("2026-03-10T09:15:00Z"));
+    assert!(cda_str.contains("code=\"H\""));
+    assert!(cda_str.contains("code=\"L\""));
+
+    let bp_hl7 = process_bytes(&bp_cda.bytes, Some(Path::new("bp.cda")), &[], Some(Format::Hl7), None)
+        .expect("BP C-CDA -> HL7");
+    let hl7_str = String::from_utf8_lossy(&bp_hl7.bytes);
+    assert!(hl7_str.contains("|90-120|H|"));
+    assert!(hl7_str.contains("|60-80|L|"));
+    assert!(hl7_str.contains("Seated left arm measurement"));
+
+    // 4. Expanded SI/UCUM lab conversions (Creatinine, BUN, Calcium, Bilirubin) + negative-bound range + idempotency
+    let chem_hl7 = concat!(
+        "MSH|^~\\&|LAB|HOSP|||20260310||ORU^R01|1|P|2.5.1\r",
+        "OBX|1|NM|2160-0^Creatinine||1.5|mg/dL|0.6-1.2|N|||F\r",
+        "OBX|2|NM|3094-0^BUN||20|mg/dL|7-20|N|||F\r",
+        "OBX|3|NM|17861-6^Calcium||9.5|mg/dL|8.5-10.2|N|||F\r",
+        "OBX|4|NM|1975-2^Bilirubin||2.0|mg/dL|0.1-1.2|N|||F\r",
+        "OBX|5|NM|BE^Base Excess||-6.5|mmol/L|-2.0-2.0|N|||F\r"
+    )
+    .as_bytes();
+    let pass1 = process_bytes(
+        chem_hl7,
+        Some(Path::new("chem.hl7")),
+        &[Operation::MedNormalizeUnits, Operation::MedFlagAbnormal],
+        Some(Format::FhirJson),
+        None,
+    )
+    .expect("normalize chem panel");
+    let p1_txt = String::from_utf8_lossy(&pass1.bytes);
+    assert!(p1_txt.contains("umol/L"));
+    assert!(p1_txt.contains("mmol/L"));
+    // Creatinine (1.5 > 1.2), Bilirubin (2.0 > 1.2), and Base Excess (-6.5 < -2.0) must be flagged abnormal!
+    assert_eq!(pass1.after.med.as_ref().expect("p1 med").abnormal_count, 3);
+
+    // Second pass of MedNormalizeUnits must be idempotent (0 observations normalized)
+    let pass2 = process_bytes(
+        &pass1.bytes,
+        Some(Path::new("chem.fhir.json")),
+        &[Operation::MedNormalizeUnits],
+        Some(Format::FhirJson),
+        None,
+    )
+    .expect("idempotent normalize pass 2");
+    assert!(
+        pass2
+            .applied_ops
+            .iter()
+            .any(|s| s.contains("0 observations normalized")),
+        "expected idempotent 0 normalized, got {:?}",
+        pass2.applied_ops
+    );
+}
