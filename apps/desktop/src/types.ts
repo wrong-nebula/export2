@@ -749,6 +749,8 @@ export interface MlInfo {
   ml_kind: string;
   model_name?: string | null;
   architecture?: string | null;
+  context_length?: number | null;
+  layer_count?: number | null;
   license?: string | null;
   chat_schema?: string | null;
   tensor_count: number;
@@ -1183,6 +1185,8 @@ export type Operation =
   | { op: "ml-edit-metadata"; key: string; value: string }
   | { op: "ml-quantize-estimate"; bits: number }
   | { op: "ml-sort"; by: string; descending: boolean }
+  | { op: "ml-sanitize-nan" }
+  | { op: "ml-truncate-tokens"; max_tokens: number }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1440,6 +1444,7 @@ export interface AssetPolicy {
   forbid_acad_broken_citations?: boolean;
   forbid_ml_pii?: boolean;
   forbid_ml_nan?: boolean;
+  forbid_ml_pickle?: boolean;
   max_ml_vram_mb?: number | null;
 }
 

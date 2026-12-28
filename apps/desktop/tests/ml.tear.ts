@@ -101,7 +101,7 @@ class MlHost {
     };
   }
 
-  renderDiagram(): { hasChart: boolean; hasAudit: boolean } {
+  renderDiagram(): { hasChart: boolean; hasAudit: boolean; hasVram: boolean } {
     const res = callWasm<{ outputBase64: string }>("export2_process", {
       bytesBase64: this.bytesBase64,
       fileName: `model.${this.format}`,
@@ -112,6 +112,27 @@ class MlHost {
     return {
       hasChart: svg.includes('id="ml-chart"'),
       hasAudit: svg.includes('id="ml-audit-panel"'),
+      hasVram: svg.includes('id="ml-vram-breakdown"'),
+    };
+  }
+
+  sanitizeNanAndTruncate(): { nanCount: number; totalTokens: number } {
+    const w = callWasm<{ after: { ml?: MlInfo | null } }>("export2_process", {
+      bytesBase64: this.bytesBase64,
+      fileName: `model.${this.format}`,
+      ops: [{ op: "ml-sanitize-nan" }],
+      targetFormat: "safetensors",
+    });
+    const sft = getSampleAssets().find((s) => s.id === "sample-chatjsonl")!;
+    const d = callWasm<{ after: { ml?: MlInfo | null } }>("export2_process", {
+      bytesBase64: sft.bytesBase64,
+      fileName: sft.name,
+      ops: [{ op: "ml-redact-pii" }, { op: "ml-truncate-tokens", max_tokens: 12 }],
+      targetFormat: "chatjsonl",
+    });
+    return {
+      nanCount: w.after.ml?.nan_inf_count ?? 0,
+      totalTokens: d.after.ml?.total_tokens ?? 0,
     };
   }
 
@@ -150,6 +171,7 @@ type Act =
   | { op: "quantize"; bits: number }
   | { op: "cleanChat"; schema: string }
   | { op: "diagram" }
+  | { op: "sanitizeTruncate" }
   | { op: "merge" }
   | { op: "explode" };
 
@@ -167,6 +189,8 @@ const sut = host({
         return app.cleanChatDataset(a.schema);
       case "diagram":
         return app.renderDiagram();
+      case "sanitizeTruncate":
+        return app.sanitizeNanAndTruncate();
       case "merge":
         return app.mergeArtifacts();
       case "explode":
@@ -196,6 +220,7 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
       choice<Act>({ op: "cleanChat", schema: "alpaca" }, 1),
       choice<Act>({ op: "cleanChat", schema: "dpo" }, 1),
       choice<Act>({ op: "diagram" }, 1),
+      choice<Act>({ op: "sanitizeTruncate" }, 1),
       choice<Act>({ op: "merge" }, 1),
       choice<Act>({ op: "explode" }, 1),
     ];
@@ -223,9 +248,14 @@ export default test<Act, Record<string, never>, { sut: typeof sut }>({
       assert(r.piiCount === 0, "ml-zero-pii", `got ${r.piiCount}`);
       assert(!r.leaksEmail, "ml-no-pii-leak", "PII leaked after ml-redact-pii");
     } else if (sent.action.op === "diagram") {
-      const r = reply as { hasChart: boolean; hasAudit: boolean };
+      const r = reply as { hasChart: boolean; hasAudit: boolean; hasVram: boolean };
       assert(r.hasChart, "ml-svg-chart", "missing #ml-chart");
       assert(r.hasAudit, "ml-svg-audit", "missing #ml-audit-panel");
+      assert(r.hasVram, "ml-svg-vram", "missing #ml-vram-breakdown");
+    } else if (sent.action.op === "sanitizeTruncate") {
+      const r = reply as { nanCount: number; totalTokens: number };
+      assert(r.nanCount === 0, "ml-nan-sanitized", `got ${r.nanCount}`);
+      assert(r.totalTokens <= 36, "ml-tokens-capped", `got ${r.totalTokens}`);
     } else if (sent.action.op === "merge") {
       const r = reply as { inputCount: number; byteSize: number; hasPreview: boolean };
       assert(r.inputCount === 2, "ml-merge-count", `got ${r.inputCount}`);

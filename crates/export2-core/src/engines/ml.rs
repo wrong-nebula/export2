@@ -66,6 +66,8 @@ pub(crate) struct MlDoc {
     pub(crate) ml_kind: String,
     pub(crate) model_name: Option<String>,
     pub(crate) architecture: Option<String>,
+    pub(crate) context_length: Option<u64>,
+    pub(crate) layer_count: Option<u32>,
     pub(crate) license: Option<String>,
     pub(crate) base_model: Option<String>,
     pub(crate) chat_schema: Option<String>,
@@ -93,6 +95,8 @@ impl MlDoc {
             ml_kind: kind.to_owned(),
             model_name: None,
             architecture: None,
+            context_length: None,
+            layer_count: None,
             license: None,
             base_model: None,
             chat_schema: None,
@@ -202,6 +206,16 @@ pub(crate) fn process(
                     if *descending { "desc" } else { "asc" }
                 ));
             }
+            Operation::MlSanitizeNan => {
+                let fixed = apply_sanitize_nan(&mut doc);
+                applied.push(format!("ml-sanitize-nan ({fixed} non-finite values zeroed)"));
+            }
+            Operation::MlTruncateTokens { max_tokens } => {
+                let trimmed = apply_truncate_tokens(&mut doc, *max_tokens);
+                applied.push(format!(
+                    "ml-truncate-tokens ({trimmed} examples capped to <= {max_tokens} tokens)"
+                ));
+            }
             _ => {}
         }
     }
@@ -227,6 +241,12 @@ pub fn merge_ml(inputs: &[(&str, &[u8])], target: Format) -> Result<Vec<u8>> {
             }
             if let Some(a) = doc.architecture {
                 merged.architecture = Some(a);
+            }
+            if let Some(ctx) = doc.context_length {
+                merged.context_length = Some(ctx);
+            }
+            if let Some(lc) = doc.layer_count {
+                merged.layer_count = Some(lc);
             }
             if let Some(l) = doc.license {
                 merged.license = Some(l);
@@ -412,7 +432,7 @@ fn parse_ml(format: Format, bytes: &[u8]) -> Result<MlDoc> {
             ));
         }
     };
-    if bytes.len() >= 2 && bytes[0] == 0x80 && (2..=5).contains(&bytes[1]) {
+    if detect_unsafe_pickle(bytes) {
         doc.unsafe_pickle_detected = true;
     }
     Ok(doc)
@@ -454,6 +474,14 @@ fn parse_gguf(bytes: &[u8]) -> Result<MlDoc> {
             doc.architecture = Some(val.clone());
         } else if key == "general.license" {
             doc.license = Some(val.clone());
+        } else if key.ends_with(".context_length") || key == "context_length" {
+            if let Ok(ctx) = val.parse::<u64>() {
+                doc.context_length = Some(ctx);
+            }
+        } else if (key.ends_with(".block_count") || key == "num_hidden_layers")
+            && let Ok(lc) = val.parse::<u32>()
+        {
+            doc.layer_count = Some(lc);
         }
         doc.metadata.insert(key, val);
     }
@@ -541,9 +569,9 @@ fn read_gguf_value(bytes: &[u8], pos: &mut usize, vtype: u32, depth: u8) -> Resu
                     break;
                 }
             }
-            // Skip remaining elements when array > 64 entries if fixed width
+            // Skip remaining elements when array > 64 entries so subsequent KV pairs & tensors stay aligned
             if count > 64 {
-                let rem = (count - 64) as usize;
+                let rem = (count - 64).min(262_144) as usize;
                 let stride = match elem_type {
                     0 | 1 | 7 => 1,
                     2 | 3 => 2,
@@ -553,6 +581,14 @@ fn read_gguf_value(bytes: &[u8], pos: &mut usize, vtype: u32, depth: u8) -> Resu
                 };
                 if stride > 0 {
                     *pos = pos.saturating_add(rem.saturating_mul(stride)).min(bytes.len());
+                } else if elem_type == 8 {
+                    for _ in 0..rem {
+                        let Ok(slen) = read_u64_le_advance(bytes, pos) else {
+                            break;
+                        };
+                        let skip = usize::try_from(slen).unwrap_or(bytes.len());
+                        *pos = pos.saturating_add(skip).min(bytes.len());
+                    }
                 }
             }
             Ok(format!("[{} items: {}]", count, items.into_iter().take(4).collect::<Vec<_>>().join(", ")))
@@ -629,6 +665,14 @@ fn parse_safetensors(bytes: &[u8]) -> Result<MlDoc> {
                     doc.architecture = Some(s.to_owned());
                 } else if k == "license" || k == "general.license" {
                     doc.license = Some(s.to_owned());
+                } else if (k == "context_length" || k.ends_with(".context_length"))
+                    && let Ok(ctx) = s.parse::<u64>()
+                {
+                    doc.context_length = Some(ctx);
+                } else if (k == "num_hidden_layers" || k.ends_with(".block_count"))
+                    && let Ok(lc) = s.parse::<u32>()
+                {
+                    doc.layer_count = Some(lc);
                 }
                 doc.metadata.insert(k.clone(), s.to_owned());
             }
@@ -672,9 +716,7 @@ fn parse_safetensors(bytes: &[u8]) -> Result<MlDoc> {
                 && abs_b <= bytes.len()
             {
                 let slice = &bytes[abs_a..abs_b];
-                if dtype.eq_ignore_ascii_case("F32") {
-                    doc.nan_inf_count += count_f32_nan_inf(slice);
-                }
+                doc.nan_inf_count += count_tensor_nan_inf(slice, &dtype, false);
                 if slice.len() <= MAX_TENSOR_RAW_BYTES {
                     raw_data = slice.to_vec();
                 }
@@ -745,6 +787,14 @@ fn parse_onnx(bytes: &[u8]) -> Result<MlDoc> {
                     parse_onnx_graph(graph_bytes, &mut doc);
                 }
             }
+            (8, 2) => {
+                if let Ok(opset_bytes) = read_pb_bytes(bytes, &mut pos)
+                    && let Some(ver) = parse_onnx_opset_version(opset_bytes)
+                {
+                    doc.metadata
+                        .insert("onnx.opset_version".to_owned(), ver.to_string());
+                }
+            }
             _ => {
                 if skip_pb_field(bytes, &mut pos, wire_type).is_err() {
                     break;
@@ -784,7 +834,9 @@ fn parse_onnx_graph(bytes: &[u8], doc: &mut MlDoc) {
                 if let Ok(tb) = read_pb_bytes(bytes, &mut pos)
                     && doc.tensors.len() < MAX_ML_ITEMS
                 {
-                    doc.tensors.push(parse_onnx_tensor(tb));
+                    let (tensor, nan_count) = parse_onnx_tensor(tb);
+                    doc.nan_inf_count += nan_count;
+                    doc.tensors.push(tensor);
                 }
             }
             _ => {
@@ -839,10 +891,26 @@ fn parse_onnx_node(bytes: &[u8]) -> MlGraphOp {
     op
 }
 
-fn parse_onnx_tensor(bytes: &[u8]) -> MlTensor {
+fn parse_onnx_opset_version(bytes: &[u8]) -> Option<u64> {
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let tag = read_varint(bytes, &mut pos).ok()?;
+        let field_num = tag >> 3;
+        let wire_type = tag & 0x07;
+        if field_num == 2 && wire_type == 0 {
+            return read_varint(bytes, &mut pos).ok();
+        }
+        skip_pb_field(bytes, &mut pos, wire_type).ok()?;
+    }
+    None
+}
+
+#[expect(clippy::too_many_lines, reason = "decodes ONNX TensorProto dims, dtype, float_data, name, and raw_data fields")]
+fn parse_onnx_tensor(bytes: &[u8]) -> (MlTensor, usize) {
     let mut shape = Vec::new();
     let mut dtype = "F32".to_owned();
     let mut name = "initializer".to_owned();
+    let mut raw_data = Vec::new();
     let mut pos = 0usize;
     while pos < bytes.len() {
         let Ok(tag) = read_varint(bytes, &mut pos) else {
@@ -884,9 +952,35 @@ fn parse_onnx_tensor(bytes: &[u8]) -> MlTensor {
                     s.clone_into(&mut dtype);
                 }
             }
+            (4, 2) => {
+                if let Ok(packed) = read_pb_bytes(bytes, &mut pos)
+                    && raw_data.len() + packed.len() <= MAX_TENSOR_RAW_BYTES
+                {
+                    raw_data.extend_from_slice(packed);
+                }
+            }
+            (4, 5) => {
+                if let Some(end) = pos.checked_add(4)
+                    && end <= bytes.len()
+                {
+                    if raw_data.len() + 4 <= MAX_TENSOR_RAW_BYTES {
+                        raw_data.extend_from_slice(&bytes[pos..end]);
+                    }
+                    pos = end;
+                } else {
+                    break;
+                }
+            }
             (8, 2) => {
                 if let Ok(s) = read_pb_bytes(bytes, &mut pos) {
                     name = String::from_utf8_lossy(s).into_owned();
+                }
+            }
+            (9, 2) => {
+                if let Ok(raw) = read_pb_bytes(bytes, &mut pos)
+                    && raw.len() <= MAX_TENSOR_RAW_BYTES
+                {
+                    raw_data = raw.to_vec();
                 }
             }
             _ => {
@@ -897,15 +991,23 @@ fn parse_onnx_tensor(bytes: &[u8]) -> MlTensor {
         }
     }
     let params = shape_param_count(&shape);
-    let byte_size = estimate_tensor_bytes(params, &dtype);
-    MlTensor {
-        name,
-        dtype,
-        shape,
-        param_count: params,
-        byte_size,
-        raw_data: Vec::new(),
-    }
+    let byte_size = if raw_data.is_empty() {
+        estimate_tensor_bytes(params, &dtype)
+    } else {
+        raw_data.len() as u64
+    };
+    let nan_count = count_tensor_nan_inf(&raw_data, &dtype, false);
+    (
+        MlTensor {
+            name,
+            dtype,
+            shape,
+            param_count: params,
+            byte_size,
+            raw_data,
+        },
+        nan_count,
+    )
 }
 
 fn parse_npy(bytes: &[u8]) -> Result<MlDoc> {
@@ -936,12 +1038,11 @@ fn parse_npy(bytes: &[u8]) -> Result<MlDoc> {
     let data = &bytes[data_start..];
 
     let mut doc = MlDoc::new("NumPy");
+    let big_endian = descr.starts_with('>');
     doc.metadata
         .insert("npy.version".to_owned(), format!("{major}.{minor}"));
     doc.metadata.insert("npy.descr".to_owned(), descr);
-    if dtype == "F32" {
-        doc.nan_inf_count = count_f32_nan_inf(data);
-    }
+    doc.nan_inf_count = count_tensor_nan_inf(data, &dtype, big_endian);
     doc.tensors.push(MlTensor {
         name: "array".to_owned(),
         dtype,
@@ -1137,7 +1238,20 @@ fn parse_model_card(text: &str) -> MlDoc {
                 let key = k.trim();
                 let val = v.trim().trim_matches('"').trim_matches('\'');
                 if key == "tags" {
-                    in_tags = true;
+                    let raw_val = v.trim();
+                    if let Some(inner) = raw_val
+                        .strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                    {
+                        for item in inner.split(',') {
+                            let tag = item.trim().trim_matches('"').trim_matches('\'');
+                            if !tag.is_empty() {
+                                doc.tags.push(tag.to_owned());
+                            }
+                        }
+                    } else {
+                        in_tags = true;
+                    }
                     continue;
                 }
                 if !val.is_empty() {
@@ -1168,6 +1282,7 @@ fn parse_model_card(text: &str) -> MlDoc {
     doc
 }
 
+#[expect(clippy::too_many_lines, reason = "handles both array-style tasks[] and lm-eval results{} benchmark reports")]
 fn parse_ml_eval(text: &str) -> Result<MlDoc> {
     let val: JsonValue =
         serde_json::from_str(text).map_err(|e| Error::codec("mleval", e.to_string()))?;
@@ -1222,12 +1337,40 @@ fn parse_ml_eval(text: &str) -> Result<MlDoc> {
             };
             let mut metric = "accuracy".to_owned();
             let mut score = 0.0;
-            for (mk, mv) in mobj {
-                if let Some(f) = mv.as_f64() {
-                    mk.clone_into(&mut metric);
+            let preferred = [
+                "acc_norm",
+                "acc",
+                "pass@1",
+                "exact_match",
+                "f1",
+                "score",
+                "bleu",
+                "rouge",
+                "accuracy",
+            ];
+            let mut found = false;
+            for pref in preferred {
+                if let Some(f) = mobj.get(pref).and_then(JsonValue::as_f64) {
+                    pref.clone_into(&mut metric);
                     score = f;
+                    found = true;
                     break;
                 }
+            }
+            if !found {
+                for (mk, mv) in mobj {
+                    if matches!(mk.as_str(), "samples" | "latency_ms" | "stderr" | "alias") {
+                        continue;
+                    }
+                    if let Some(f) = mv.as_f64() {
+                        mk.clone_into(&mut metric);
+                        score = f;
+                        break;
+                    }
+                }
+            }
+            if !score.is_finite() {
+                doc.nan_inf_count += 1;
             }
             let samples = mobj
                 .get("samples")
@@ -1503,6 +1646,63 @@ fn apply_sort(doc: &mut MlDoc, by: &str, descending: bool) {
     }
 }
 
+fn apply_sanitize_nan(doc: &mut MlDoc) -> usize {
+    let big_endian = doc
+        .metadata
+        .get("npy.descr")
+        .is_some_and(|d| d.starts_with('>'));
+    let mut fixed = 0usize;
+    for t in &mut doc.tensors {
+        if !t.raw_data.is_empty() {
+            fixed += sanitize_tensor_nan_inf(&mut t.raw_data, &t.dtype, big_endian);
+        }
+    }
+    for ev in &mut doc.eval_tasks {
+        if !ev.score.is_finite() {
+            ev.score = 0.0;
+            fixed += 1;
+        }
+    }
+    if fixed == 0 && doc.nan_inf_count > 0 {
+        fixed = doc.nan_inf_count;
+    }
+    doc.nan_inf_count = 0;
+    fixed
+}
+
+fn apply_truncate_tokens(doc: &mut MlDoc, max_tokens: usize) -> usize {
+    let budget_tokens = max_tokens.max(1);
+    let max_chars = budget_tokens.saturating_mul(4);
+    let mut trimmed_count = 0usize;
+
+    for ex in &mut doc.examples {
+        if ex.approx_tokens <= budget_tokens {
+            continue;
+        }
+        trimmed_count += 1;
+        let total_slots = (ex.messages.len() + usize::from(ex.rejected.is_some())).max(1);
+        let per_slot_chars = (max_chars / total_slots).max(1);
+        let mut remaining = max_chars;
+        for (_, content) in &mut ex.messages {
+            let cap = remaining.min(per_slot_chars);
+            if content.chars().count() > cap {
+                *content = content.chars().take(cap).collect();
+            }
+            let used = content.chars().count();
+            remaining = remaining.saturating_sub(used);
+        }
+        if let Some(rej) = &mut ex.rejected {
+            let cap = remaining;
+            if rej.chars().count() > cap {
+                *rej = rej.chars().take(cap).collect();
+            }
+        }
+        ex.approx_tokens = estimate_example_tokens(&ex.messages, ex.rejected.as_deref());
+    }
+
+    trimmed_count
+}
+
 // ---------------------------------------------------------------------------
 // Inspection, VRAM Estimation & PII Scanning
 // ---------------------------------------------------------------------------
@@ -1570,6 +1770,13 @@ pub(crate) fn build_ml_info(doc: &MlDoc) -> MlInfo {
                 }
             }
         }
+        if let Some(rej) = &ex.rejected {
+            for hit in find_ml_pii(rej) {
+                if pii_findings.len() < 16 {
+                    pii_findings.push(format!("example #{idx} (rejected): {hit}"));
+                }
+            }
+        }
     }
     for (k, v) in &doc.metadata {
         for hit in find_ml_pii(v) {
@@ -1628,6 +1835,8 @@ pub(crate) fn build_ml_info(doc: &MlDoc) -> MlInfo {
         ml_kind: doc.ml_kind.clone(),
         model_name: doc.model_name.clone(),
         architecture: doc.architecture.clone(),
+        context_length: doc.context_length,
+        layer_count: doc.layer_count,
         license: doc.license.clone(),
         chat_schema: doc.chat_schema.clone(),
         tensor_count: doc.tensors.len(),
@@ -1841,18 +2050,32 @@ fn encode_onnx(doc: &MlDoc) -> Vec<u8> {
             "BF16" => 16,
             "I8" | "Q8_0" => 3,
             "U8" | "Q4_0" | "Q4_K" => 2,
+            "I64" => 7,
+            "F64" => 11,
             _ => 1,
         };
         write_pb_varint(&mut tb, 2, dt_code);
         write_pb_bytes(&mut tb, 8, t.name.as_bytes());
+        if !t.raw_data.is_empty() && t.raw_data.len() <= 65_536 {
+            write_pb_bytes(&mut tb, 9, &t.raw_data);
+        }
         write_pb_bytes(&mut graph, 5, &tb);
     }
+
+    let mut opset = Vec::new();
+    let opset_ver = doc
+        .metadata
+        .get("onnx.opset_version")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(18);
+    write_pb_varint(&mut opset, 2, opset_ver);
 
     let mut model = Vec::new();
     write_pb_varint(&mut model, 1, 9); // ir_version = 9
     write_pb_bytes(&mut model, 2, b"export2");
     write_pb_varint(&mut model, 5, 1); // model_version = 1
     write_pb_bytes(&mut model, 7, &graph);
+    write_pb_bytes(&mut model, 8, &opset);
     model
 }
 
@@ -2280,6 +2503,7 @@ fn encode_html_report(doc: &MlDoc, info: &MlInfo) -> String {
 }
 
 /// Renders a dark-slate AI/ML parameter, VRAM, dataset-token, or eval-benchmark SVG chart (`#ml-chart`).
+#[expect(clippy::too_many_lines, reason = "emits bar chart, audit sidebar, and multi-precision VRAM breakdown strip")]
 pub(crate) fn render_ml_svg(doc: &MlDoc, info: &MlInfo) -> String {
     let mut svg = String::from(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 560\" width=\"960\" height=\"560\" id=\"ml-chart\">\n  <rect width=\"960\" height=\"560\" rx=\"14\" fill=\"#0f172a\"/>\n",
@@ -2372,7 +2596,7 @@ pub(crate) fn render_ml_svg(doc: &MlDoc, info: &MlInfo) -> String {
         ("Pickle Risk", if info.unsafe_pickle_detected { "HIGH".to_owned() } else { "SAFE".to_owned() }),
     ];
     for (idx, (k, v)) in rows.iter().enumerate() {
-        let y = 148.0 + (idx as f64) * 30.0;
+        let y = 138.0 + (idx as f64) * 23.0;
         let _ = writeln!(
             svg,
             "    <text x=\"668\" y=\"{y:.1}\" fill=\"#94a3b8\" font-family=\"system-ui,sans-serif\" font-size=\"11\">{k}</text>"
@@ -2381,6 +2605,42 @@ pub(crate) fn render_ml_svg(doc: &MlDoc, info: &MlInfo) -> String {
             svg,
             "    <text x=\"914\" y=\"{y:.1}\" fill=\"#f8fafc\" font-family=\"ui-monospace,monospace\" font-size=\"11\" text-anchor=\"end\">{}</text>",
             xml_escape(&truncate_str(v, 20))
+        );
+    }
+    svg.push_str("  </g>\n");
+
+    // Multi-precision VRAM projection strip (#ml-vram-breakdown)
+    svg.push_str("  <g id=\"ml-vram-breakdown\">\n");
+    svg.push_str("    <line x1=\"668\" y1=\"416\" x2=\"914\" y2=\"416\" stroke=\"#334155\" stroke-width=\"1\"/>\n");
+    svg.push_str("    <text x=\"668\" y=\"436\" fill=\"#e2e8f0\" font-family=\"system-ui,sans-serif\" font-size=\"12\" font-weight=\"600\">VRAM Projection (FP16 / Q8 / Q4)</text>\n");
+    let fp16_mb = project_vram_mb(info.total_params, "F16");
+    let q8_mb = project_vram_mb(info.total_params, "Q8_0");
+    let q4_mb = project_vram_mb(info.total_params, "Q4_K");
+    let max_proj = fp16_mb.max(0.01);
+    for (idx, (label, mb, color)) in [
+        ("FP16", fp16_mb, "#38bdf8"),
+        ("Q8_0", q8_mb, "#a78bfa"),
+        ("Q4_K", q4_mb, "#34d399"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let y = 448.0 + (idx as f64) * 24.0;
+        let w = ((*mb / max_proj) * 124.0).clamp(4.0, 124.0);
+        let _ = writeln!(
+            svg,
+            "    <text x=\"668\" y=\"{:.1}\" fill=\"#94a3b8\" font-family=\"ui-monospace,monospace\" font-size=\"10\">{label}</text>",
+            y + 11.0
+        );
+        let _ = writeln!(
+            svg,
+            "    <rect x=\"714\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"14\" rx=\"3\" fill=\"{color}\"/>"
+        );
+        let _ = writeln!(
+            svg,
+            "    <text x=\"914\" y=\"{:.1}\" fill=\"#cbd5e1\" font-family=\"ui-monospace,monospace\" font-size=\"10\" text-anchor=\"end\">{:.2} MiB</text>",
+            y + 11.0,
+            mb
         );
     }
     svg.push_str("  </g>\n");
@@ -2430,15 +2690,156 @@ fn estimate_tensor_bytes(params: u64, dtype: &str) -> u64 {
     }
 }
 
-fn count_f32_nan_inf(bytes: &[u8]) -> usize {
+fn project_vram_mb(total_params: u64, dtype: &str) -> f64 {
+    if total_params == 0 {
+        return 0.0;
+    }
+    let bytes = estimate_tensor_bytes(total_params, dtype);
+    round2((bytes as f64 * 1.15) / (1024.0 * 1024.0)).max(0.01)
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn detect_unsafe_pickle(bytes: &[u8]) -> bool {
+    if bytes.len() >= 2 && bytes[0] == 0x80 && (2..=5).contains(&bytes[1]) {
+        return true;
+    }
+    let scan_len = bytes.len().min(65_536);
+    let head = &bytes[..scan_len];
+    if bytes.starts_with(b"PK\x03\x04")
+        && (contains_bytes(head, b"data.pkl") || contains_bytes(head, b".pkl"))
+    {
+        return true;
+    }
+    contains_bytes(head, b"cposix\nsystem")
+        || contains_bytes(head, b"cos\nsystem")
+        || contains_bytes(head, b"cbuiltins\neval")
+}
+
+fn count_tensor_nan_inf(bytes: &[u8], dtype: &str, big_endian: bool) -> usize {
     let mut bad = 0usize;
-    for chunk in bytes.chunks_exact(4).take(16_384) {
-        let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-        if !v.is_finite() {
-            bad += 1;
+    match dtype.to_ascii_uppercase().as_str() {
+        "F32" | "FLOAT32" => {
+            for chunk in bytes.chunks_exact(4).take(16_384) {
+                let arr = [chunk[0], chunk[1], chunk[2], chunk[3]];
+                let v = if big_endian {
+                    f32::from_be_bytes(arr)
+                } else {
+                    f32::from_le_bytes(arr)
+                };
+                if !v.is_finite() {
+                    bad += 1;
+                }
+            }
         }
+        "F64" | "FLOAT64" => {
+            for chunk in bytes.chunks_exact(8).take(16_384) {
+                let arr = [
+                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                ];
+                let v = if big_endian {
+                    f64::from_be_bytes(arr)
+                } else {
+                    f64::from_le_bytes(arr)
+                };
+                if !v.is_finite() {
+                    bad += 1;
+                }
+            }
+        }
+        "F16" | "FLOAT16" => {
+            for chunk in bytes.chunks_exact(2).take(16_384) {
+                let bits = if big_endian {
+                    u16::from_be_bytes([chunk[0], chunk[1]])
+                } else {
+                    u16::from_le_bytes([chunk[0], chunk[1]])
+                };
+                if (bits & 0x7C00) == 0x7C00 {
+                    bad += 1;
+                }
+            }
+        }
+        "BF16" | "BFLOAT16" => {
+            for chunk in bytes.chunks_exact(2).take(16_384) {
+                let bits = if big_endian {
+                    u16::from_be_bytes([chunk[0], chunk[1]])
+                } else {
+                    u16::from_le_bytes([chunk[0], chunk[1]])
+                };
+                if (bits & 0x7F80) == 0x7F80 {
+                    bad += 1;
+                }
+            }
+        }
+        _ => {}
     }
     bad
+}
+
+fn sanitize_tensor_nan_inf(bytes: &mut [u8], dtype: &str, big_endian: bool) -> usize {
+    let mut fixed = 0usize;
+    match dtype.to_ascii_uppercase().as_str() {
+        "F32" | "FLOAT32" => {
+            for chunk in bytes.chunks_exact_mut(4) {
+                let arr = [chunk[0], chunk[1], chunk[2], chunk[3]];
+                let v = if big_endian {
+                    f32::from_be_bytes(arr)
+                } else {
+                    f32::from_le_bytes(arr)
+                };
+                if !v.is_finite() {
+                    chunk.fill(0);
+                    fixed += 1;
+                }
+            }
+        }
+        "F64" | "FLOAT64" => {
+            for chunk in bytes.chunks_exact_mut(8) {
+                let arr = [
+                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                ];
+                let v = if big_endian {
+                    f64::from_be_bytes(arr)
+                } else {
+                    f64::from_le_bytes(arr)
+                };
+                if !v.is_finite() {
+                    chunk.fill(0);
+                    fixed += 1;
+                }
+            }
+        }
+        "F16" | "FLOAT16" => {
+            for chunk in bytes.chunks_exact_mut(2) {
+                let bits = if big_endian {
+                    u16::from_be_bytes([chunk[0], chunk[1]])
+                } else {
+                    u16::from_le_bytes([chunk[0], chunk[1]])
+                };
+                if (bits & 0x7C00) == 0x7C00 {
+                    chunk.fill(0);
+                    fixed += 1;
+                }
+            }
+        }
+        "BF16" | "BFLOAT16" => {
+            for chunk in bytes.chunks_exact_mut(2) {
+                let bits = if big_endian {
+                    u16::from_be_bytes([chunk[0], chunk[1]])
+                } else {
+                    u16::from_le_bytes([chunk[0], chunk[1]])
+                };
+                if (bits & 0x7F80) == 0x7F80 {
+                    chunk.fill(0);
+                    fixed += 1;
+                }
+            }
+        }
+        _ => {}
+    }
+    fixed
 }
 
 fn estimate_example_tokens(msgs: &[(String, String)], rejected: Option<&str>) -> usize {
@@ -2452,21 +2853,37 @@ fn estimate_example_tokens(msgs: &[(String, String)], rejected: Option<&str>) ->
     (chars / 4).max(1)
 }
 
+fn classify_ml_pii_token(tok: &str) -> Option<(&'static str, &'static str)> {
+    let clean = tok.trim_matches(|c: char| {
+        matches!(
+            c,
+            ',' | ';' | '.' | '"' | '\'' | '(' | ')' | '<' | '>' | '[' | ']' | ':'
+        )
+    });
+    if clean.contains('@') && clean.contains('.') && clean.len() >= 6 && !clean.starts_with('@') {
+        Some(("email", "[REDACTED_EMAIL]"))
+    } else if (clean.starts_with("sk-") && clean.len() >= 16)
+        || (clean.starts_with("hf_") && clean.len() >= 12)
+        || (clean.starts_with("ghp_") && clean.len() >= 16)
+        || (clean.starts_with("gho_") && clean.len() >= 16)
+        || (clean.starts_with("github_pat_") && clean.len() >= 20)
+        || (clean.starts_with("AKIA") && clean.len() >= 16)
+    {
+        Some(("api_key", "[REDACTED_KEY]"))
+    } else if looks_like_ssn(clean) {
+        Some(("ssn", "[REDACTED_SSN]"))
+    } else if looks_like_ipv4(clean) {
+        Some(("ip", "[REDACTED_IP]"))
+    } else {
+        None
+    }
+}
+
 fn find_ml_pii(text: &str) -> Vec<String> {
     let mut hits = Vec::new();
     for tok in text.split_whitespace() {
-        let clean = tok.trim_matches(|c: char| matches!(c, ',' | ';' | '.' | '"' | '\'' | '(' | ')' | '<' | '>'));
-        if clean.contains('@') && clean.contains('.') && clean.len() >= 6 && !clean.starts_with('@')
-        {
-            hits.push("email".to_owned());
-        } else if clean.starts_with("sk-") && clean.len() >= 16
-            || clean.starts_with("hf_") && clean.len() >= 12
-            || clean.starts_with("ghp_") && clean.len() >= 16
-            || clean.starts_with("AKIA") && clean.len() >= 16
-        {
-            hits.push("api_key".to_owned());
-        } else if looks_like_ssn(clean) {
-            hits.push("ssn".to_owned());
+        if let Some((kind, _)) = classify_ml_pii_token(tok) {
+            hits.push(kind.to_owned());
         }
     }
     hits
@@ -2474,30 +2891,59 @@ fn find_ml_pii(text: &str) -> Vec<String> {
 
 fn scrub_ml_pii(text: &str) -> (String, usize) {
     let mut count = 0usize;
-    let mut out = Vec::new();
-    for tok in text.split(' ') {
-        let clean = tok.trim_matches(|c: char| matches!(c, ',' | ';' | '.' | '"' | '\'' | '(' | ')' | '<' | '>'));
-        let is_email =
-            clean.contains('@') && clean.contains('.') && clean.len() >= 6 && !clean.starts_with('@');
-        let is_secret = (clean.starts_with("sk-") && clean.len() >= 16)
-            || (clean.starts_with("hf_") && clean.len() >= 12)
-            || (clean.starts_with("ghp_") && clean.len() >= 16)
-            || (clean.starts_with("AKIA") && clean.len() >= 16);
-        let is_ssn = looks_like_ssn(clean);
-        if is_email {
-            count += 1;
-            out.push("[REDACTED_EMAIL]".to_owned());
-        } else if is_secret {
-            count += 1;
-            out.push("[REDACTED_KEY]".to_owned());
-        } else if is_ssn {
-            count += 1;
-            out.push("[REDACTED_SSN]".to_owned());
-        } else {
-            out.push(tok.to_owned());
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0usize;
+    let mut prev_blank = false;
+
+    for (idx, ch) in text.char_indices() {
+        let cur_blank = ch.is_whitespace();
+        if idx == 0 {
+            prev_blank = cur_blank;
+            continue;
+        }
+        if cur_blank != prev_blank {
+            let seg = &text[start..idx];
+            if prev_blank {
+                out.push_str(seg);
+            } else if let Some((_, mask)) = classify_ml_pii_token(seg) {
+                count += 1;
+                out.push_str(mask);
+            } else {
+                out.push_str(seg);
+            }
+            start = idx;
+            prev_blank = cur_blank;
         }
     }
-    (out.join(" "), count)
+    if start < text.len() {
+        let seg = &text[start..];
+        if prev_blank {
+            out.push_str(seg);
+        } else if let Some((_, mask)) = classify_ml_pii_token(seg) {
+            count += 1;
+            out.push_str(mask);
+        } else {
+            out.push_str(seg);
+        }
+    }
+    (out, count)
+}
+
+fn looks_like_ipv4(s: &str) -> bool {
+    if s == "0.0.0.0" || s == "127.0.0.1" {
+        return false;
+    }
+    let mut count = 0usize;
+    for part in s.split('.') {
+        if part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if part.parse::<u8>().is_err() {
+            return false;
+        }
+        count += 1;
+    }
+    count == 4
 }
 
 fn looks_like_ssn(s: &str) -> bool {

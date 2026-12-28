@@ -2463,6 +2463,12 @@ export function buildCliCommand(
           parts.push(`--sort ${shellQuote(op.by)}`);
           if (op.descending) parts.push("--desc");
           break;
+        case "ml-sanitize-nan":
+          parts.push("--sanitize-nan");
+          break;
+        case "ml-truncate-tokens":
+          parts.push(`--truncate-tokens ${op.max_tokens}`);
+          break;
       }
       continue;
     }
@@ -3437,6 +3443,8 @@ export function buildYamlRecipe(
       } else if (op.op === "ml-sort") {
         lines.push(`        by: ${JSON.stringify(op.by)}`);
         lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "ml-truncate-tokens") {
+        lines.push(`        max_tokens: ${op.max_tokens}`);
       }
     }
   }

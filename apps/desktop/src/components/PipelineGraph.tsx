@@ -458,6 +458,10 @@ function summarizeOp(op: Operation): string {
       return `quantize ${op.bits}-bit est.`;
     case "ml-sort":
       return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "ml-sanitize-nan":
+      return "sanitize NaN/Inf weights";
+    case "ml-truncate-tokens":
+      return `cap <= ${op.max_tokens} tokens`;
     case "optimize":
       return "compact output";
   }

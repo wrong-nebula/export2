@@ -1081,6 +1081,19 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     } else if lower.contains("quantize 16bit") || lower.contains("quantize 16-bit") || lower.contains("fp16 estimate") {
         ops.push(Operation::MlQuantizeEstimate { bits: 16 });
     }
+    if lower.contains("sanitize nan")
+        || lower.contains("fix nan")
+        || lower.contains("remove nan")
+        || lower.contains("clean nan")
+    {
+        ops.push(Operation::MlSanitizeNan);
+    }
+    if lower.contains("truncate tokens") || lower.contains("cap tokens") || lower.contains("max context") {
+        let max_tokens = extract_number_with_suffix(&lower, "tok")
+            .or_else(|| extract_number_with_suffix(&lower, "tokens"))
+            .map_or(2048, |n| (n as usize).max(16));
+        ops.push(Operation::MlTruncateTokens { max_tokens });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),

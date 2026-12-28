@@ -1330,6 +1330,8 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::MlEditMetadata { .. }
             | Operation::MlQuantizeEstimate { .. }
             | Operation::MlSort { .. }
+            | Operation::MlSanitizeNan
+            | Operation::MlTruncateTokens { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }
