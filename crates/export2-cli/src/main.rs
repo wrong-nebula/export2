@@ -16,7 +16,7 @@ use export2_core::{
     compile_natural_language_recipe, contact_sheet, create_zip_bundle, diff_files, explode_bytes,
     inspect_file, merge_academic, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
     merge_devops, merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations,
-    merge_logs, merge_med, merge_ml, merge_music, merge_network,
+    merge_logs, merge_med, merge_ml, merge_music, merge_network, merge_game,
     merge_security, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
@@ -258,6 +258,15 @@ enum Command {
         /// Flag DICOM imaging files containing odd-group vendor private tags (auto-fixable via `--fix`).
         #[arg(long)]
         forbid_dicom_private_tags: bool,
+        /// Flag Tiled `.tmx`, `LDtk`, or `Aseprite` game assets containing hidden layers (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_game_hidden_layers: bool,
+        /// Flag game assets with broken Yarn jumps, out-of-bounds atlas regions, or non-portable MTL texture paths.
+        #[arg(long)]
+        forbid_game_missing_refs: bool,
+        /// Maximum allowed animation/mocap frames in `BVH` or `Aseprite` assets (auto-fixable via `--fix`).
+        #[arg(long)]
+        max_game_frames: Option<usize>,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -753,6 +762,77 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Game dev, voxels, mocap, tilemaps, sprites, fonts, atlases, PBR materials & dialogue (`vox`, `bvh`, `tmx`, `ldtk`, `aseprite`, `fnt`, `atlas`, `mtl`, `yarn`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Game(Box<GameArgs>),
+
+    /// Merge multiple game assets (atlases, PBR materials, dialogue scripts, tilemaps, or voxels) into one deduplicated output.
+    GameMerge {
+        /// Ordered input game asset files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.atlas`, `.mtl`, `.yarn`, `.tmx`, `.ldtk`, `.vox`, `.json`, `.csv`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to game pipeline switches")]
+struct GameArgs {
+    /// Input `MagicaVoxel` `.vox`, BVH `.bvh`, Tiled `.tmx`, `LDtk` `.ldtk`, Aseprite `.aseprite`, `BMFont` `.fnt`, `.atlas`, `.mtl`, or `.yarn` file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit output format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Strip hidden/invisible tile or sprite layers.
+    #[arg(long)]
+    strip_hidden_layers: bool,
+    /// Scale voxel coordinates or BVH bone offsets by factor (e.g. `0.5`).
+    #[arg(long)]
+    scale_voxels: Option<f64>,
+    /// Trim BVH mocap or Aseprite frames starting from frame index.
+    #[arg(long)]
+    start_frame: Option<usize>,
+    /// Trim BVH mocap or Aseprite frames up to exclusive end frame index.
+    #[arg(long)]
+    end_frame: Option<usize>,
+    /// Resample BVH mocap or Aseprite animations to target FPS (`1..=240`).
+    #[arg(long)]
+    resample_fps: Option<f64>,
+    /// Prune empty tile layers, zero-size regions, zero kerning pairs, or unreachable Yarn nodes.
+    #[arg(long)]
+    prune_unused: bool,
+    /// Quantize `MagicaVoxel` or Aseprite color palette down to N colors (`2..=256`).
+    #[arg(long)]
+    quantize_palette: Option<usize>,
+    /// Filter regions, glyphs, entities, materials, or Yarn nodes by substring.
+    #[arg(long)]
+    query: Option<String>,
+    /// Minimum pixel width/height threshold when filtering regions/glyphs.
+    #[arg(long)]
+    min_size: Option<u32>,
+    /// Normalize MTL PBR scalar ranges and Windows texture paths.
+    #[arg(long)]
+    normalize_pbr: bool,
+    /// Strip Yarn `//` and MTL `#` comments.
+    #[arg(long)]
+    strip_comments: bool,
+    /// Sort game regions, materials, layers, or dialogue nodes (`name`, `size`, `id`).
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending.
+    #[arg(long)]
+    desc: bool,
+    /// Emit structured JSON summary.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -2254,6 +2334,9 @@ fn main() -> Result<()> {
             forbid_hipaa_phi,
             forbid_med_abnormal,
             forbid_dicom_private_tags,
+            forbid_game_hidden_layers,
+            forbid_game_missing_refs,
+            max_game_frames,
             fix,
             json,
         } => cmd_check(
@@ -2324,6 +2407,9 @@ fn main() -> Result<()> {
                 forbid_hipaa_phi,
                 forbid_med_abnormal,
                 forbid_dicom_private_tags,
+                forbid_game_hidden_layers,
+                forbid_game_missing_refs,
+                max_game_frames,
             },
             fix,
             json,
@@ -2597,6 +2683,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_med_merge(&inputs, &output, format),
+        Command::Game(args) => cmd_game(&args),
+        Command::GameMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_game_merge(&inputs, &output, format),
     }
 }
 
@@ -4305,6 +4397,120 @@ fn cmd_med(args: &MedArgs) -> Result<()> {
     } else {
         println!(
             "Export² med: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_game_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("asset.atlas")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::Atlas);
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_game(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(output, &merged)?;
+    println!(
+        "Export² game-merge: {} input(s) -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_game(args: &GameArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    if args.strip_hidden_layers {
+        ops.push(Operation::GameStripHiddenLayers);
+    }
+    if let Some(factor) = args.scale_voxels {
+        ops.push(Operation::GameScaleVoxels { factor });
+    }
+    if args.start_frame.is_some() || args.end_frame.is_some() {
+        ops.push(Operation::GameTrimMocap {
+            start_frame: args.start_frame.unwrap_or(0),
+            end_frame: args.end_frame,
+        });
+    }
+    if let Some(target_fps) = args.resample_fps {
+        ops.push(Operation::GameResampleMocap { target_fps });
+    }
+    if args.prune_unused {
+        ops.push(Operation::GamePruneUnused);
+    }
+    if let Some(max_colors) = args.quantize_palette {
+        ops.push(Operation::GameQuantizePalette { max_colors });
+    }
+    if args.query.is_some() || args.min_size.is_some() {
+        ops.push(Operation::GameFilterRegions {
+            query: args.query.clone(),
+            min_size: args.min_size,
+        });
+    }
+    if args.normalize_pbr {
+        ops.push(Operation::GameNormalizePbr);
+    }
+    if args.strip_comments {
+        ops.push(Operation::GameStripComments);
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::GameSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "game_after": res.after.game,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² game: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),

@@ -575,6 +575,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         academic: None,
         ml: None,
         med: None,
+        game: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1343,6 +1344,16 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::MedSort { .. }
             | Operation::MedFlagAbnormal
             | Operation::MedResampleSignal { .. }
+            | Operation::GameStripHiddenLayers
+            | Operation::GameScaleVoxels { .. }
+            | Operation::GameTrimMocap { .. }
+            | Operation::GameResampleMocap { .. }
+            | Operation::GamePruneUnused
+            | Operation::GameQuantizePalette { .. }
+            | Operation::GameFilterRegions { .. }
+            | Operation::GameNormalizePbr
+            | Operation::GameStripComments
+            | Operation::GameSort { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

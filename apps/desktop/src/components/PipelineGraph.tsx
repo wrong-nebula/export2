@@ -482,6 +482,26 @@ function summarizeOp(op: Operation): string {
       return "flag out-of-range labs";
     case "med-resample-signal":
       return `resample ${op.target_hz} Hz`;
+    case "game-strip-hidden-layers":
+      return "strip hidden tile/sprite layers";
+    case "game-scale-voxels":
+      return `scale voxels ${op.factor}x`;
+    case "game-trim-mocap":
+      return `frames ${op.start_frame}..${op.end_frame ?? "end"}`;
+    case "game-resample-mocap":
+      return `resample ${op.target_fps} fps`;
+    case "game-prune-unused":
+      return "prune unused nodes/regions";
+    case "game-quantize-palette":
+      return `quantize <= ${op.max_colors} colors`;
+    case "game-filter-regions":
+      return op.query ? `filter "${op.query}"` : `min size ${op.min_size ?? 0}px`;
+    case "game-normalize-pbr":
+      return "normalize MTL PBR & paths";
+    case "game-strip-comments":
+      return "strip Yarn/MTL comments";
+    case "game-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
     case "optimize":
       return "compact output";
   }

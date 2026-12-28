@@ -197,6 +197,15 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Nifti
         | Format::Wfdb
         | Format::Astm => crate::engines::med::explode_med(format, bytes, &stem)?,
+        Format::Vox
+        | Format::Bvh
+        | Format::Tmx
+        | Format::Ldtk
+        | Format::Aseprite
+        | Format::Bmfont
+        | Format::Atlas
+        | Format::Mtl
+        | Format::Yarn => crate::engines::game::explode_game(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

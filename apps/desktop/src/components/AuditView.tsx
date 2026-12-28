@@ -46,6 +46,8 @@ export function AuditView({
   const [forbidHipaaPhi, setForbidHipaaPhi] = useState<boolean>(true);
   const [forbidMedAbnormal, setForbidMedAbnormal] = useState<boolean>(false);
   const [forbidDicomPrivate, setForbidDicomPrivate] = useState<boolean>(true);
+  const [forbidGameHidden, setForbidGameHidden] = useState<boolean>(true);
+  const [forbidGameMissingRefs, setForbidGameMissingRefs] = useState<boolean>(true);
 
   const [busy, setBusy] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -84,6 +86,8 @@ export function AuditView({
       forbid_hipaa_phi: forbidHipaaPhi,
       forbid_med_abnormal: forbidMedAbnormal,
       forbid_dicom_private_tags: forbidDicomPrivate,
+      forbid_game_hidden_layers: forbidGameHidden,
+      forbid_game_missing_refs: forbidGameMissingRefs,
     }),
     [
       maxKb,
@@ -111,6 +115,8 @@ export function AuditView({
       forbidHipaaPhi,
       forbidMedAbnormal,
       forbidDicomPrivate,
+      forbidGameHidden,
+      forbidGameMissingRefs,
     ],
   );
 
@@ -455,6 +461,22 @@ export function AuditView({
               onChange={(e) => setForbidMedAbnormal(e.target.checked)}
             />
             Forbid abnormal clinical lab results
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidGameHidden}
+              onChange={(e) => setForbidGameHidden(e.target.checked)}
+            />
+            Forbid hidden game layers (TMX / LDtk / Aseprite)
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidGameMissingRefs}
+              onChange={(e) => setForbidGameMissingRefs(e.target.checked)}
+            />
+            Forbid broken game refs (Yarn / Atlas / MTL)
           </label>
         </div>
       </div>

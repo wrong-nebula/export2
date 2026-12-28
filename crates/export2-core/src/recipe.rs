@@ -619,6 +619,31 @@ fn validate_ops(ops: &[Operation]) -> Result<()> {
                     ),
                 });
             }
+            Operation::GameScaleVoxels { factor }
+                if !factor.is_finite() || !(0.125..=4.0).contains(factor) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "game-scale-voxels factor must be in 0.125..=4.0, got {factor}"
+                    ),
+                });
+            }
+            Operation::GameResampleMocap { target_fps }
+                if !target_fps.is_finite() || !(1.0..=240.0).contains(target_fps) =>
+            {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "game-resample-mocap target_fps must be in 1.0..=240.0, got {target_fps}"
+                    ),
+                });
+            }
+            Operation::GameQuantizePalette { max_colors } if !(2..=256).contains(max_colors) => {
+                return Err(Error::InvalidRecipe {
+                    detail: format!(
+                        "game-quantize-palette max_colors must be in 2..=256, got {max_colors}"
+                    ),
+                });
+            }
             Operation::MusicTempo { bpm, scale } => {
                 if let Some(b) = bpm
                     && (!b.is_finite() || !(20.0..=360.0).contains(b))
@@ -2703,6 +2728,59 @@ pub enum Operation {
         #[serde(default = "default_med_resample_hz")]
         target_hz: f64,
     },
+    /// Strip hidden/invisible tile or sprite layers in Tiled `.tmx`, `LDtk`, and `Aseprite` assets.
+    GameStripHiddenLayers,
+    /// Scale `MagicaVoxel` `.vox` coordinates or `BVH` bone offsets by `factor` (`0.125..=4.0`).
+    GameScaleVoxels {
+        /// Uniform scale factor (defaults to `0.5`).
+        #[serde(default = "default_game_scale_factor")]
+        factor: f64,
+    },
+    /// Trim `BVH` mocap or `Aseprite` sprite animation frames to `[start_frame, end_frame]`.
+    GameTrimMocap {
+        /// Inclusive start frame index (0-based).
+        #[serde(default)]
+        start_frame: usize,
+        /// Exclusive end frame index (optional).
+        #[serde(default)]
+        end_frame: Option<usize>,
+    },
+    /// Linearly resample `BVH` mocap pose channels or `Aseprite` frame durations to `target_fps`.
+    GameResampleMocap {
+        /// Target playback frame rate in fps (`1.0..=240.0`, defaults to `30.0`).
+        #[serde(default = "default_game_target_fps")]
+        target_fps: f64,
+    },
+    /// Prune empty tile layers, zero-size atlas regions, zero kerning pairs, or unreachable Yarn dialogue nodes.
+    GamePruneUnused,
+    /// Quantize `MagicaVoxel` or `Aseprite` color palettes down to `max_colors` (`2..=256`).
+    GameQuantizePalette {
+        /// Maximum palette entries to retain (defaults to `16`).
+        #[serde(default = "default_game_max_colors")]
+        max_colors: usize,
+    },
+    /// Filter atlas regions, glyphs, entities, materials, or Yarn dialogue nodes by substring `query` or `min_size`.
+    GameFilterRegions {
+        /// Case-insensitive name/kind/tag filter.
+        #[serde(default)]
+        query: Option<String>,
+        /// Minimum pixel width/height threshold for regions or glyphs.
+        #[serde(default)]
+        min_size: Option<u32>,
+    },
+    /// Clamp `MTL` PBR scalars (`Kd`, `Ks`, `Pr`, `Pm`, `d`, `Ns`) and normalize Windows texture map paths (`\\` -> `/`).
+    GameNormalizePbr,
+    /// Strip comments from `Yarn` (`//`) and `MTL` (`#`) files.
+    GameStripComments,
+    /// Deterministically sort game regions, materials, dialogue nodes, or layers by `"name"`, `"size"`, or `"id"`.
+    GameSort {
+        /// Sort key (`"name"`, `"size"`, or `"id"`).
+        #[serde(default = "default_game_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2777,6 +2855,22 @@ fn default_med_sort_by() -> String {
 
 const fn default_med_resample_hz() -> f64 {
     250.0
+}
+
+const fn default_game_scale_factor() -> f64 {
+    0.5
+}
+
+const fn default_game_target_fps() -> f64 {
+    30.0
+}
+
+const fn default_game_max_colors() -> usize {
+    16
+}
+
+fn default_game_sort_by() -> String {
+    "name".to_owned()
 }
 
 const fn default_fin_tax_pct() -> f64 {
@@ -3349,6 +3443,16 @@ impl Operation {
             Self::MedSort { .. } => "med-sort",
             Self::MedFlagAbnormal => "med-flag-abnormal",
             Self::MedResampleSignal { .. } => "med-resample-signal",
+            Self::GameStripHiddenLayers => "game-strip-hidden-layers",
+            Self::GameScaleVoxels { .. } => "game-scale-voxels",
+            Self::GameTrimMocap { .. } => "game-trim-mocap",
+            Self::GameResampleMocap { .. } => "game-resample-mocap",
+            Self::GamePruneUnused => "game-prune-unused",
+            Self::GameQuantizePalette { .. } => "game-quantize-palette",
+            Self::GameFilterRegions { .. } => "game-filter-regions",
+            Self::GameNormalizePbr => "game-normalize-pbr",
+            Self::GameStripComments => "game-strip-comments",
+            Self::GameSort { .. } => "game-sort",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

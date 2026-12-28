@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Game Dev & Voxels"
     | "Healthcare & Medical"
     | "AI, ML & Datasets"
     | "Cloud, DevOps & Schemas"
@@ -51,6 +52,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Game Dev, Voxels, Mocap & Level Pipelines (9)
+  { format: "vox", ext: ".vox", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "MagicaVoxel binary 3D voxel model (VOX v150 SIZE/XYZI/RGBA): voxel scaling, palette quantization & isometric SVG/PNG preview", sampleId: "sample-vox" },
+  { format: "bvh", ext: ".bvh", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "BioVision Hierarchy skeletal mocap (ROOT/JOINT/MOTION): frame trimming, linear FPS resampling & 2D skeleton rig preview", sampleId: "sample-bvh" },
+  { format: "tmx", ext: ".tmx", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "Tiled Editor XML tilemap: strip hidden layers, prune empty layers & color-coded tilemap + spawn entity preview <-> LDtk/CSV/SVG", sampleId: "sample-tmx" },
+  { format: "ldtk", ext: ".ldtk", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "LDtk level JSON: IntGrid layers, entity instances, hidden-layer cleanup & level preview <-> TMX/JSON/SVG", sampleId: "sample-ldtk" },
+  { format: "aseprite", ext: ".aseprite", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "Aseprite binary sprite animation (0xA5E0): layer visibility audit, frame trim/FPS retiming, palette quantize & sprite sheet preview", sampleId: "sample-aseprite" },
+  { format: "bmfont", ext: ".fnt", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "AngelCode BMFont bitmap font atlas: glyph packing bounds audit, zero-kerning pruning & atlas layout preview <-> Atlas/CSV/SVG", sampleId: "sample-bmfont" },
+  { format: "atlas", ext: ".atlas", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "Spine / libGDX sprite texture atlas: UV out-of-bounds audit, region filtering/sorting & packed UV overlay <-> BMFont/JSON/SVG", sampleId: "sample-atlas" },
+  { format: "mtl", ext: ".mtl", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "Wavefront PBR material library (Kd/Ks/Pr/Pm/map_*): clamp PBR scalars, fix Windows backslash paths & material swatch cards", sampleId: "sample-mtl" },
+  { format: "yarn", ext: ".yarn", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "Yarn Spinner interactive dialogue: broken <<jump>> ref audit, unreachable orphan pruning & node flow graph SVG/PNG", sampleId: "sample-yarn" },
+
   // Healthcare, Clinical & Medical Imaging (9)
   { format: "dicom", ext: ".dcm", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "DICOM Part-10 medical imaging: tag audit, private-tag stripping, HIPAA Safe Harbor de-ID & windowed axial slice preview <-> NIfTI/FHIR/SVG", sampleId: "sample-dcm" },
   { format: "hl7", ext: ".hl7", category: "Healthcare & Medical", io: "Read / Write", engine: "export2-wasm", summary: "HL7 v2.x clinical messages (MSH/PID/OBX/NTE): HIPAA de-identification, abnormal lab filtering & SI unit normalization <-> FHIR/C-CDA/ASTM", sampleId: "sample-hl7" },
@@ -380,6 +392,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Game Dev & Voxels",
   "Healthcare & Medical",
   "AI, ML & Datasets",
   "Academic & Knowledge Graphs",

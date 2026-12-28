@@ -23,6 +23,7 @@ import {
   wasmAcadMerge,
   wasmMlMerge,
   wasmMedMerge,
+  wasmGameMerge,
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
@@ -107,7 +108,7 @@ export interface PickedFolderResult {
 }
 
 const SUPPORTED_EXT_RX =
-  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|xcstrings|strings|arb|po|pot|xliff|xlf|properties|ini|cfg|env|ics|vcf|vcard|geojson|geojsonl|geojsons|kml|kmz|gpx|topojson|wkt|ewkt|polyline|shp|fasta|fa|fna|faa|fastq|fq|gb|gbk|genbank|gff|gff3|gtf|bed|gvcf|pdb|ent|cif|mmcif|sdf|mol|gbr|gerber|gtl|gbl|gts|gbs|gto|gbo|gko|gm1|drl|xln|exc|excellon|kicad_pcb|step|stp|igs|iges|dst|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|hpg|plt|nc|ngc|tap|cnc|usdz|fbx|mjcf|scad|ttf|otf|woff|dcm|dicom|hl7|fhir|cda|edf|nii|hea|astm)$/i;
+  /\.(png|jpe?g|webp|avif|jxl|dng|cr2|nef|arw|gif|apng|bmp|qoi|ppm|pam|hdr|exr|pcx|fits?|fts|ff|pgm|pbm|xbm|xpm|sgi|ras|cur|heic|heif|jp2|dds|ktx2|tiff?|tga|ico|icns|psd|svg|ai|dxf|pdf|md|markdown|docx|pptx|epub|rtf|csv|tsv|xlsx|jsonl|ndjson|ya?ml|toml|sql|xcstrings|strings|arb|po|pot|xliff|xlf|properties|ini|cfg|env|ics|vcf|vcard|geojson|geojsonl|geojsons|kml|kmz|gpx|topojson|wkt|ewkt|polyline|shp|fasta|fa|fna|faa|fastq|fq|gb|gbk|genbank|gff|gff3|gtf|bed|gvcf|pdb|ent|cif|mmcif|sdf|mol|gbr|gerber|gtl|gbl|gts|gbs|gto|gbo|gko|gm1|drl|xln|exc|excellon|kicad_pcb|step|stp|igs|iges|dst|eps|ps|tsx|vue|svelte|xml|swift|css|html?|txt|ans|tres|plist|glsl|ase|gpl|aco|cube|json|lottie|wav|aiff?|aif|au|snd|caf|flac|mid|midi|m4a|mp3|ogg|opus|mp4|mov|mkv|webm|avi|m4v|3gp|flv|ts|m2ts|ogv|y4m|mjpeg|mjpg|m3u8|srt|vtt|ass|ssa|sbv|sub|lrc|ttml|scc|glb|gltf|obj|stl|ply|off|xyz|pcd|dae|x3d|wrl|gcode|hpgl|hpg|plt|nc|ngc|tap|cnc|usdz|fbx|mjcf|scad|ttf|otf|woff|dcm|dicom|hl7|fhir|cda|edf|nii|hea|astm|vox|bvh|tmx|ldtk|aseprite|fnt|atlas|mtl|yarn)$/i;
 
 const FORMAT_MIME: Record<Format, string> = {
   png: "image/png",
@@ -377,6 +378,15 @@ const FORMAT_MIME: Record<Format, string> = {
   nifti: "application/octet-stream",
   wfdb: "text/plain",
   astm: "text/plain",
+  vox: "application/octet-stream",
+  bvh: "text/plain",
+  tmx: "application/xml",
+  ldtk: "application/json",
+  aseprite: "application/octet-stream",
+  bmfont: "text/plain",
+  atlas: "text/plain",
+  mtl: "text/plain",
+  yarn: "text/plain",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1824,6 +1834,36 @@ export async function combineMergeMed(params: {
   };
 }
 
+export async function combineMergeGame(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  layerCount: number;
+  regionCount: number;
+  materialCount: number;
+  nodeCount: number;
+}> {
+  const res = await wasmGameMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    layerCount: res.layerCount,
+    regionCount: res.regionCount,
+    materialCount: res.materialCount,
+    nodeCount: res.nodeCount,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -2086,6 +2126,26 @@ export function buildCliCommand(
     !hasAcadOp &&
     !hasMlOp &&
     ops.some((o) => o.op.startsWith("med-"));
+  const hasGameOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    !hasLogOp &&
+    !hasSecOp &&
+    !hasNetOp &&
+    !hasDevopsOp &&
+    !hasFinOp &&
+    !hasAcadOp &&
+    !hasMlOp &&
+    !hasMedOp &&
+    ops.some((o) => o.op.startsWith("game-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -2105,6 +2165,7 @@ export function buildCliCommand(
     !hasAcadOp &&
     !hasMlOp &&
     !hasMedOp &&
+    !hasGameOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -2149,9 +2210,11 @@ export function buildCliCommand(
                                     ? "ml"
                                     : hasMedOp
                                       ? "med"
-                                      : hasPhotoOp
-                                        ? "photo"
-                                        : "convert";
+                                      : hasGameOp
+                                        ? "game"
+                                        : hasPhotoOp
+                                          ? "photo"
+                                          : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -2572,6 +2635,44 @@ export function buildCliCommand(
           break;
         case "med-resample-signal":
           parts.push(`--resample-hz ${op.target_hz}`);
+          break;
+      }
+      continue;
+    }
+    if (hasGameOp) {
+      switch (op.op) {
+        case "game-strip-hidden-layers":
+          parts.push("--strip-hidden-layers");
+          break;
+        case "game-scale-voxels":
+          parts.push(`--scale-voxels ${op.factor}`);
+          break;
+        case "game-trim-mocap":
+          parts.push(`--start-frame ${op.start_frame}`);
+          if (op.end_frame != null) parts.push(`--end-frame ${op.end_frame}`);
+          break;
+        case "game-resample-mocap":
+          parts.push(`--resample-fps ${op.target_fps}`);
+          break;
+        case "game-prune-unused":
+          parts.push("--prune-unused");
+          break;
+        case "game-quantize-palette":
+          parts.push(`--quantize-palette ${op.max_colors}`);
+          break;
+        case "game-filter-regions":
+          if (op.query) parts.push(`--query ${shellQuote(op.query)}`);
+          if (op.min_size != null) parts.push(`--min-size ${op.min_size}`);
+          break;
+        case "game-normalize-pbr":
+          parts.push("--normalize-pbr");
+          break;
+        case "game-strip-comments":
+          parts.push("--strip-comments");
+          break;
+        case "game-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
           break;
       }
       continue;
@@ -3569,6 +3670,21 @@ export function buildYamlRecipe(
         lines.push(`        descending: ${op.descending}`);
       } else if (op.op === "med-resample-signal") {
         lines.push(`        target_hz: ${op.target_hz}`);
+      } else if (op.op === "game-scale-voxels") {
+        lines.push(`        factor: ${op.factor}`);
+      } else if (op.op === "game-trim-mocap") {
+        lines.push(`        start_frame: ${op.start_frame}`);
+        if (op.end_frame != null) lines.push(`        end_frame: ${op.end_frame}`);
+      } else if (op.op === "game-resample-mocap") {
+        lines.push(`        target_fps: ${op.target_fps}`);
+      } else if (op.op === "game-quantize-palette") {
+        lines.push(`        max_colors: ${op.max_colors}`);
+      } else if (op.op === "game-filter-regions") {
+        if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
+        if (op.min_size != null) lines.push(`        min_size: ${op.min_size}`);
+      } else if (op.op === "game-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
       }
     }
   }

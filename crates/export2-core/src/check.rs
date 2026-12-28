@@ -217,6 +217,15 @@ pub struct AssetPolicy {
     /// Flag DICOM imaging files containing odd-group vendor private tags (auto-fixable via `--fix`).
     #[serde(default)]
     pub forbid_dicom_private_tags: bool,
+    /// Flag Tiled `.tmx`, `LDtk`, or `Aseprite` game assets containing hidden layers (auto-fixable via `--fix`).
+    #[serde(default)]
+    pub forbid_game_hidden_layers: bool,
+    /// Flag game assets with broken Yarn jumps, out-of-bounds atlas regions, or non-portable MTL texture paths.
+    #[serde(default)]
+    pub forbid_game_missing_refs: bool,
+    /// Maximum allowed animation/mocap frame count in `BVH` or `Aseprite` assets (auto-fixable via `--fix`).
+    #[serde(default)]
+    pub max_game_frames: Option<usize>,
 }
 
 /// A single budget violation detected on an asset.
@@ -454,6 +463,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Log
             | crate::format::MediaKind::Ml
             | crate::format::MediaKind::Med
+            | crate::format::MediaKind::Game
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -479,6 +489,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Log
             | crate::format::MediaKind::Ml
             | crate::format::MediaKind::Med
+            | crate::format::MediaKind::Game
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -1285,6 +1296,46 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if policy.forbid_game_hidden_layers
+        && let Some(game) = &info.game
+        && game.hidden_layer_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "game-hidden-layer".to_owned(),
+            message: format!(
+                "game asset contains {} hidden layer(s)",
+                game.hidden_layer_count
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_game_missing_refs
+        && let Some(game) = &info.game
+        && !game.ref_issues.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "game-missing-ref".to_owned(),
+            message: format!(
+                "game asset has {} reference/bounds issue(s): {}",
+                game.ref_issues.len(),
+                game.ref_issues.first().map_or("", String::as_str)
+            ),
+            fixable: false,
+        });
+    }
+    if let Some(max_f) = policy.max_game_frames
+        && let Some(game) = &info.game
+        && game.frame_count > max_f
+    {
+        out.push(PolicyViolation {
+            code: "game-max-frames".to_owned(),
+            message: format!(
+                "game animation has {} frames exceeding limit {max_f}",
+                game.frame_count
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -1497,6 +1548,17 @@ fn build_fix_ops(
     }
     if has("med-dicom-private-tags") {
         ops.push(Operation::MedStripNotes);
+    }
+    if has("game-hidden-layer") {
+        ops.push(Operation::GameStripHiddenLayers);
+    }
+    if has("game-max-frames")
+        && let Some(max_f) = policy.max_game_frames
+    {
+        ops.push(Operation::GameTrimMocap {
+            start_frame: 0,
+            end_frame: Some(max_f),
+        });
     }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {

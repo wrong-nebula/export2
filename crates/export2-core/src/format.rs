@@ -68,6 +68,8 @@ pub enum MediaKind {
     Ml,
     /// Healthcare, clinical records, biosignal waveforms, and medical imaging (`DICOM`, `HL7 v2`, `FHIR R4 JSON`, `FHIR R4 NDJSON`, `C-CDA`, `EDF/EDF+`, `NIfTI-1`, `WFDB`, `ASTM E1394`).
     Med,
+    /// Game dev, voxels, skeletal mocap, tilemaps, sprites, bitmap fonts, texture atlases, PBR materials, and dialogue scripts (`VOX`, `BVH`, `TMX`, `LDtk`, `Aseprite`, `BMFont`, `Atlas`, `MTL`, `Yarn`).
+    Game,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -628,10 +630,28 @@ pub enum Format {
     Wfdb,
     /// ASTM E1394 / CLSI LIS2-A2 clinical laboratory analyzer message (`.astm`, `.lis`).
     Astm,
+    /// `MagicaVoxel` 3D voxel model (`.vox`).
+    Vox,
+    /// `BioVision` Hierarchy skeletal motion capture (`.bvh`).
+    Bvh,
+    /// Tiled Editor XML tilemap (`.tmx`).
+    Tmx,
+    /// Level Designer Toolkit JSON level (`.ldtk`).
+    Ldtk,
+    /// Aseprite binary sprite animation (`.aseprite`).
+    Aseprite,
+    /// `AngelCode` bitmap font atlas (`.fnt`, `.bmfont`).
+    Bmfont,
+    /// Spine / libGDX sprite texture atlas (`.atlas`).
+    Atlas,
+    /// Wavefront PBR material library (`.mtl`).
+    Mtl,
+    /// Yarn Spinner interactive dialogue script (`.yarn`).
+    Yarn,
 }
 
 impl Format {
-    /// Returns a slice of all 262 core media formats supported by `export2-core`.
+    /// Returns a slice of all 271 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -679,6 +699,8 @@ impl Format {
             Self::ChatJsonl, Self::ModelCard, Self::MlEval, Self::PeftConfig,
             Self::Dicom, Self::Hl7, Self::FhirJson, Self::FhirNdjson, Self::Cda,
             Self::Edf, Self::Nifti, Self::Wfdb, Self::Astm,
+            Self::Vox, Self::Bvh, Self::Tmx, Self::Ldtk, Self::Aseprite,
+            Self::Bmfont, Self::Atlas, Self::Mtl, Self::Yarn,
         ]
     }
 }
@@ -1413,6 +1435,24 @@ const MED_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const GAME_EXPORT_TARGETS: &[Format] = &[
+    Format::Vox,
+    Format::Bvh,
+    Format::Tmx,
+    Format::Ldtk,
+    Format::Aseprite,
+    Format::Bmfont,
+    Format::Atlas,
+    Format::Mtl,
+    Format::Yarn,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1679,6 +1719,15 @@ impl Format {
             Self::Nifti => "nii",
             Self::Wfdb => "hea",
             Self::Astm => "astm",
+            Self::Vox => "vox",
+            Self::Bvh => "bvh",
+            Self::Tmx => "tmx",
+            Self::Ldtk => "ldtk",
+            Self::Aseprite => "aseprite",
+            Self::Bmfont => "fnt",
+            Self::Atlas => "atlas",
+            Self::Mtl => "mtl",
+            Self::Yarn => "yarn",
         }
     }
 
@@ -1939,6 +1988,15 @@ impl Format {
             | Self::Nifti
             | Self::Wfdb
             | Self::Astm => MediaKind::Med,
+            Self::Vox
+            | Self::Bvh
+            | Self::Tmx
+            | Self::Ldtk
+            | Self::Aseprite
+            | Self::Bmfont
+            | Self::Atlas
+            | Self::Mtl
+            | Self::Yarn => MediaKind::Game,
         }
     }
 
@@ -2074,6 +2132,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Med)
     }
 
+    /// Returns `true` when this format is a game dev, voxel, mocap, level, sprite, atlas, material, or dialogue format.
+    #[must_use]
+    pub const fn is_game(self) -> bool {
+        matches!(self.kind(), MediaKind::Game)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -2113,7 +2177,8 @@ impl Format {
             | Self::Pain001
             | Self::Xbrl
             | Self::Graphml
-            | Self::Cda => "application/xml",
+            | Self::Cda
+            | Self::Tmx => "application/xml",
             Self::SwiftUi => "text/x-swift",
             Self::Html => "text/html",
             Self::Psd => "image/vnd.adobe.photoshop",
@@ -2135,7 +2200,8 @@ impl Format {
             | Self::HfTokenizer
             | Self::MlEval
             | Self::PeftConfig
-            | Self::FhirJson => "application/json",
+            | Self::FhirJson
+            | Self::Ldtk => "application/json",
             Self::Css => "text/css",
             Self::DotLottie | Self::Zip => "application/zip",
             Self::Glb => "model/gltf-binary",
@@ -2211,7 +2277,12 @@ impl Format {
             | Self::Turtle
             | Self::Hl7
             | Self::Wfdb
-            | Self::Astm => "text/plain",
+            | Self::Astm
+            | Self::Bvh
+            | Self::Bmfont
+            | Self::Atlas
+            | Self::Mtl
+            | Self::Yarn => "text/plain",
             Self::MusicXml => "application/vnd.recordare.musicxml+xml",
             Self::Mxl => "application/vnd.recordare.musicxml",
             Self::Dxf => "image/vnd.dxf",
@@ -2233,7 +2304,9 @@ impl Format {
             | Self::Npy
             | Self::Dicom
             | Self::Edf
-            | Self::Nifti => "application/octet-stream",
+            | Self::Nifti
+            | Self::Vox
+            | Self::Aseprite => "application/octet-stream",
             Self::Ttf => "font/ttf",
             Self::Otf => "font/otf",
             Self::Woff => "font/woff",
@@ -2624,6 +2697,15 @@ impl Format {
             | Self::Nifti
             | Self::Wfdb
             | Self::Astm => MED_EXPORT_TARGETS,
+            Self::Vox
+            | Self::Bvh
+            | Self::Tmx
+            | Self::Ldtk
+            | Self::Aseprite
+            | Self::Bmfont
+            | Self::Atlas
+            | Self::Mtl
+            | Self::Yarn => GAME_EXPORT_TARGETS,
         }
     }
 
@@ -2846,6 +2928,15 @@ impl Format {
                     "nii" | "nifti" => return Ok(Self::Nifti),
                     "hea" | "wfdb" => return Ok(Self::Wfdb),
                     "astm" | "lis" => return Ok(Self::Astm),
+                    "vox" => return Ok(Self::Vox),
+                    "bvh" => return Ok(Self::Bvh),
+                    "tmx" => return Ok(Self::Tmx),
+                    "ldtk" => return Ok(Self::Ldtk),
+                    "aseprite" => return Ok(Self::Aseprite),
+                    "fnt" | "bmfont" => return Ok(Self::Bmfont),
+                    "atlas" => return Ok(Self::Atlas),
+                    "mtl" => return Ok(Self::Mtl),
+                    "yarn" => return Ok(Self::Yarn),
                     _ => {}
                 }
             }
@@ -3126,6 +3217,12 @@ impl Format {
         }
         if bytes.len() >= 136 && &bytes[128..132] == b"DICM" {
             return Some(Self::Dicom);
+        }
+        if bytes.len() >= 20 && &bytes[0..4] == b"VOX " {
+            return Some(Self::Vox);
+        }
+        if bytes.len() >= 128 && u16::from_le_bytes([bytes[4], bytes[5]]) == 0xA5E0 {
+            return Some(Self::Aseprite);
         }
         if bytes.len() >= 348 && (&bytes[344..348] == b"n+1\0" || &bytes[344..348] == b"ni1\0") {
             let little_sz = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
@@ -3734,6 +3831,11 @@ impl Format {
                 }) {
                     return Some(Self::FhirJson);
                 }
+                if val.get("jsonVersion").is_some()
+                    && val.get("levels").and_then(|l| l.as_array()).is_some()
+                {
+                    return Some(Self::Ldtk);
+                }
                 if val.get("model").and_then(|m| m.get("vocab")).is_some()
                     && (val.get("added_tokens").is_some() || val.get("version").is_some())
                 {
@@ -3800,6 +3902,21 @@ impl Format {
         }
         if trimmed.starts_with("H|\\^&") {
             return Some(Self::Astm);
+        }
+        if (trimmed.starts_with("<?xml") || trimmed.starts_with("<map"))
+            && trimmed.contains("<map ")
+            && trimmed.contains("tilewidth=")
+        {
+            return Some(Self::Tmx);
+        }
+        if trimmed.starts_with("HIERARCHY") && trimmed.contains("ROOT ") {
+            return Some(Self::Bvh);
+        }
+        if trimmed.starts_with("info face=") && trimmed.contains("chars count=") {
+            return Some(Self::Bmfont);
+        }
+        if trimmed.starts_with("title:") && trimmed.contains("---") && trimmed.contains("===") {
+            return Some(Self::Yarn);
         }
         if (trimmed.starts_with("<?xml") || trimmed.starts_with("<kml"))
             && trimmed.contains("<kml")
@@ -4525,6 +4642,15 @@ impl fmt::Display for Format {
             Self::Nifti => "nii",
             Self::Wfdb => "hea",
             Self::Astm => "astm",
+            Self::Vox => "vox",
+            Self::Bvh => "bvh",
+            Self::Tmx => "tmx",
+            Self::Ldtk => "ldtk",
+            Self::Aseprite => "aseprite",
+            Self::Bmfont => "fnt",
+            Self::Atlas => "atlas",
+            Self::Mtl => "mtl",
+            Self::Yarn => "yarn",
         })
     }
 }
@@ -4804,6 +4930,15 @@ impl FromStr for Format {
             "nii" | "nifti" => Ok(Self::Nifti),
             "hea" | "wfdb" => Ok(Self::Wfdb),
             "astm" | "lis" => Ok(Self::Astm),
+            "vox" => Ok(Self::Vox),
+            "bvh" => Ok(Self::Bvh),
+            "tmx" => Ok(Self::Tmx),
+            "ldtk" => Ok(Self::Ldtk),
+            "aseprite" => Ok(Self::Aseprite),
+            "fnt" | "bmfont" => Ok(Self::Bmfont),
+            "atlas" => Ok(Self::Atlas),
+            "mtl" => Ok(Self::Mtl),
+            "yarn" => Ok(Self::Yarn),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

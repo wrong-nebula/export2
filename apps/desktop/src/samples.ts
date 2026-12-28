@@ -3207,6 +3207,255 @@ export function getSampleAssets(): SampleAsset[] {
         ].join("\r") + "\r",
       ),
     },
+    {
+      id: "sample-vox",
+      label: "Voxel Mech (VOX)",
+      name: "mech_cube.vox",
+      kindLabel: "MagicaVoxel VOX · 3D Voxel Model",
+      bytesBase64: buildSampleVoxBase64(),
+    },
+    {
+      id: "sample-bvh",
+      label: "Walk Mocap (BVH)",
+      name: "hero_walk.bvh",
+      kindLabel: "BVH Mocap · Skeletal Animation",
+      bytesBase64: utf8ToBase64(
+        [
+          "HIERARCHY",
+          "ROOT Hips",
+          "{",
+          "  OFFSET 0.00 0.00 0.00",
+          "  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation",
+          "  JOINT Spine",
+          "  {",
+          "    OFFSET 0.00 12.00 0.00",
+          "    CHANNELS 3 Zrotation Xrotation Yrotation",
+          "    JOINT Head",
+          "    {",
+          "      OFFSET 0.00 10.00 0.00",
+          "      CHANNELS 3 Zrotation Xrotation Yrotation",
+          "      End Site",
+          "      {",
+          "        OFFSET 0.00 6.00 0.00",
+          "      }",
+          "    }",
+          "  }",
+          "}",
+          "MOTION",
+          "Frames: 4",
+          "Frame Time: 0.016667",
+          "0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 2.0 0.0",
+          "0.0 1.0 0.5 0.0 2.0 0.0 2.0 1.0 0.0 0.0 4.0 0.0",
+          "0.0 2.0 1.0 0.0 4.0 0.0 3.0 2.0 0.0 0.0 6.0 0.0",
+          "0.0 1.0 1.5 0.0 2.0 0.0 2.0 1.0 0.0 0.0 4.0 0.0",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-tmx",
+      label: "Dungeon Map (TMX)",
+      name: "dungeon_01.tmx",
+      kindLabel: "Tiled TMX · 2D Tilemap",
+      bytesBase64: utf8ToBase64(
+        `<?xml version="1.0" encoding="UTF-8"?>\n` +
+          `<map version="1.10" orientation="orthogonal" width="6" height="4" tilewidth="16" tileheight="16">\n` +
+          `  <layer id="1" name="Ground" width="6" height="4">\n` +
+          `    <data encoding="csv">\n1,1,1,1,1,1,\n1,2,2,2,2,1,\n1,2,3,3,2,1,\n1,1,1,1,1,1\n    </data>\n` +
+          `  </layer>\n` +
+          `  <layer id="2" name="DebugGrid" width="6" height="4" visible="0">\n` +
+          `    <data encoding="csv">\n0,0,0,0,0,0,\n0,4,0,0,4,0,\n0,0,0,0,0,0,\n0,0,0,0,0,0\n    </data>\n` +
+          `  </layer>\n` +
+          `  <objectgroup id="3" name="Entities">\n` +
+          `    <object id="10" name="PlayerSpawn" x="32" y="32" width="16" height="16"/>\n` +
+          `    <object id="11" name="BossChest" x="64" y="32" width="16" height="16"/>\n` +
+          `  </objectgroup>\n` +
+          `</map>\n`,
+      ),
+    },
+    {
+      id: "sample-ldtk",
+      label: "Cavern Level (LDtk)",
+      name: "cavern.ldtk",
+      kindLabel: "LDtk Level · Grid & Entities",
+      bytesBase64: utf8ToBase64(
+        JSON.stringify(
+          {
+            jsonVersion: "1.5.3",
+            defaultGridSize: 16,
+            levels: [
+              {
+                identifier: "Cavern_01",
+                pxWid: 96,
+                pxHei: 64,
+                layerInstances: [
+                  {
+                    __identifier: "Collisions",
+                    __type: "IntGrid",
+                    __cWid: 6,
+                    __cHei: 4,
+                    __opacity: 1,
+                    visible: true,
+                    intGridCsv: [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 2, 2, 0, 1, 1, 1, 1, 1, 1, 1],
+                    entityInstances: [],
+                  },
+                  {
+                    __identifier: "ScratchNotes",
+                    __type: "IntGrid",
+                    __cWid: 6,
+                    __cHei: 4,
+                    __opacity: 0.5,
+                    visible: false,
+                    intGridCsv: [0, 0, 0, 0, 0, 0],
+                    entityInstances: [],
+                  },
+                  {
+                    __identifier: "Entities",
+                    __type: "Entities",
+                    __cWid: 6,
+                    __cHei: 4,
+                    __opacity: 1,
+                    visible: true,
+                    intGridCsv: [],
+                    entityInstances: [
+                      { __identifier: "Hero", px: [16, 32], width: 16, height: 16 },
+                      { __identifier: "Torch", px: [64, 16], width: 16, height: 16 },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    },
+    {
+      id: "sample-aseprite",
+      label: "Hero Sprite (Aseprite)",
+      name: "hero_idle.aseprite",
+      kindLabel: "Aseprite · Animated Pixel Sprite",
+      bytesBase64: buildSampleAsepriteBase64(),
+    },
+    {
+      id: "sample-bmfont",
+      label: "Pixel HUD Font (BMFont)",
+      name: "hud_16.fnt",
+      kindLabel: "BMFont · Bitmap Font Atlas",
+      bytesBase64: utf8ToBase64(
+        [
+          'info face="Export2Pixel" size=16 bold=0 italic=0 unicode=1 padding=0,0,0,0 spacing=1,1',
+          "common lineHeight=20 base=14 scaleW=128 scaleH=128 pages=1 packed=0",
+          'page id=0 file="hud_16_0.png"',
+          "chars count=4",
+          "char id=65 x=2 y=2 width=12 height=16 xoffset=0 yoffset=0 xadvance=13 page=0 chnl=15",
+          "char id=66 x=16 y=2 width=12 height=16 xoffset=0 yoffset=0 xadvance=13 page=0 chnl=15",
+          "char id=67 x=30 y=2 width=12 height=16 xoffset=0 yoffset=0 xadvance=13 page=0 chnl=15",
+          "char id=86 x=44 y=2 width=12 height=16 xoffset=0 yoffset=0 xadvance=12 page=0 chnl=15",
+          "kernings count=2",
+          "kerning first=65 second=86 amount=-1",
+          "kerning first=66 second=67 amount=0",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-atlas",
+      label: "Sprite Sheet (Atlas)",
+      name: "ui_icons.atlas",
+      kindLabel: "Spine / libGDX · Texture Atlas",
+      bytesBase64: utf8ToBase64(
+        [
+          "",
+          "ui_icons.png",
+          "size: 256,256",
+          "format: RGBA8888",
+          "filter: Linear,Linear",
+          "repeat: none",
+          "sword_idle",
+          "  rotate: false",
+          "  xy: 4, 4",
+          "  size: 48, 48",
+          "  orig: 48, 48",
+          "  offset: 0, 0",
+          "  index: -1",
+          "shield_gold",
+          "  rotate: false",
+          "  xy: 60, 4",
+          "  size: 48, 48",
+          "  orig: 48, 48",
+          "  offset: 0, 0",
+          "  index: -1",
+          "potion_red",
+          "  rotate: true",
+          "  xy: 116, 4",
+          "  size: 24, 32",
+          "  orig: 24, 32",
+          "  offset: 0, 0",
+          "  index: -1",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-mtl",
+      label: "PBR Armor Kit (MTL)",
+      name: "armor_pbr.mtl",
+      kindLabel: "Wavefront PBR · Material Library",
+      bytesBase64: utf8ToBase64(
+        [
+          "# Exported from DCC pipeline",
+          "newmtl SteelPlate",
+          "Kd 0.72 0.76 0.82",
+          "Ks 0.90 0.90 0.90",
+          "Ns 250.0",
+          "d 1.0",
+          "Pr 0.25",
+          "Pm 0.92",
+          "map_Kd textures\\steel_albedo.png",
+          "map_Bump textures\\steel_normal.png",
+          "",
+          "newmtl LeatherStrap",
+          "Kd 0.42 0.24 0.14",
+          "Ks 0.15 0.15 0.15",
+          "Ns 32.0",
+          "d 1.0",
+          "Pr 1.35",
+          "Pm 0.0",
+          "map_Kd textures/leather_albedo.png",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-yarn",
+      label: "NPC Quest (Yarn)",
+      name: "blacksmith.yarn",
+      kindLabel: "Yarn Spinner · Dialogue Graph",
+      bytesBase64: utf8ToBase64(
+        [
+          "// Quest intro dialogue",
+          "title: Start",
+          "tags: intro hub",
+          "---",
+          "Blacksmith: Need a sharper blade for the cavern?",
+          "-> Forge Iron Sword",
+          "  <<jump ForgeSword>>",
+          "-> Leave",
+          "  <<jump Farewell>>",
+          "===",
+          "",
+          "title: ForgeSword",
+          "tags: quest",
+          "---",
+          "Blacksmith: Hand over two ingots and stand back.",
+          "===",
+          "",
+          "title: UnusedDebugNode",
+          "tags: debug",
+          "---",
+          "Dev: Placeholder line.",
+          "===",
+        ].join("\n") + "\n",
+      ),
+    },
   ];
   return cachedSamples;
 }
@@ -4038,4 +4287,120 @@ function buildSampleNiftiBase64(): string {
     }
   }
   return bytesToBase64(concatBytes([hdr, data]));
+}
+
+function buildSampleVoxBase64(): string {
+  const te = new TextEncoder();
+  const pushChunk = (id: string, content: Uint8Array, children: Uint8Array): Uint8Array => {
+    const out = new Uint8Array(12 + content.length + children.length);
+    const dv = new DataView(out.buffer);
+    out.set(te.encode(id), 0);
+    dv.setUint32(4, content.length, true);
+    dv.setUint32(8, children.length, true);
+    out.set(content, 12);
+    out.set(children, 12 + content.length);
+    return out;
+  };
+  const size = new Uint8Array(12);
+  const sdv = new DataView(size.buffer);
+  sdv.setUint32(0, 6, true);
+  sdv.setUint32(4, 6, true);
+  sdv.setUint32(8, 6, true);
+
+  const voxels: [number, number, number, number][] = [];
+  for (let x = 0; x < 4; x++) {
+    for (let y = 0; y < 4; y++) {
+      voxels.push([x, y, 0, 1]);
+    }
+  }
+  for (let z = 1; z < 4; z++) {
+    voxels.push([1, 1, z, 2], [2, 1, z, 3], [1, 2, z, 4], [2, 2, z, 5]);
+  }
+  const xyzi = new Uint8Array(4 + voxels.length * 4);
+  new DataView(xyzi.buffer).setUint32(0, voxels.length, true);
+  voxels.forEach(([x, y, z, c], i) => {
+    xyzi[4 + i * 4] = x;
+    xyzi[4 + i * 4 + 1] = y;
+    xyzi[4 + i * 4 + 2] = z;
+    xyzi[4 + i * 4 + 3] = c;
+  });
+
+  const children = concatBytes([
+    pushChunk("SIZE", size, new Uint8Array(0)),
+    pushChunk("XYZI", xyzi, new Uint8Array(0)),
+  ]);
+  const hdr = new Uint8Array(8);
+  hdr.set(te.encode("VOX "), 0);
+  new DataView(hdr.buffer).setUint32(4, 150, true);
+  return bytesToBase64(concatBytes([hdr, pushChunk("MAIN", new Uint8Array(0), children)]));
+}
+
+function buildSampleAsepriteBase64(): string {
+  const te = new TextEncoder();
+  const makeLayerChunk = (name: string, visible: boolean): Uint8Array => {
+    const nb = te.encode(name);
+    const data = new Uint8Array(18 + nb.length);
+    const dv = new DataView(data.buffer);
+    dv.setUint16(0, visible ? 1 : 0, true);
+    data[13] = 255;
+    dv.setUint16(16, nb.length, true);
+    data.set(nb, 18);
+    const chunk = new Uint8Array(6 + data.length);
+    const cdv = new DataView(chunk.buffer);
+    cdv.setUint32(0, chunk.length, true);
+    cdv.setUint16(4, 0x2004, true);
+    chunk.set(data, 6);
+    return chunk;
+  };
+  const palData = new Uint8Array(20 + 4 * 6);
+  const pdv = new DataView(palData.buffer);
+  pdv.setUint32(0, 4, true);
+  pdv.setUint32(4, 0, true);
+  pdv.setUint32(8, 3, true);
+  const cols = [
+    [15, 23, 42, 255],
+    [56, 189, 248, 255],
+    [52, 211, 153, 255],
+    [251, 191, 36, 255],
+  ];
+  cols.forEach((c, idx) => {
+    const off = 20 + idx * 6;
+    palData[off + 2] = c[0];
+    palData[off + 3] = c[1];
+    palData[off + 4] = c[2];
+    palData[off + 5] = c[3];
+  });
+  const palChunk = new Uint8Array(6 + palData.length);
+  new DataView(palChunk.buffer).setUint32(0, palChunk.length, true);
+  new DataView(palChunk.buffer).setUint16(4, 0x2019, true);
+  palChunk.set(palData, 6);
+
+  const chunksF0 = concatBytes([
+    makeLayerChunk("Body", true),
+    makeLayerChunk("GuideRef", false),
+    palChunk,
+  ]);
+  const makeFrame = (durMs: number, chunks: Uint8Array, nChunks: number): Uint8Array => {
+    const f = new Uint8Array(16 + chunks.length);
+    const dv = new DataView(f.buffer);
+    dv.setUint32(0, f.length, true);
+    dv.setUint16(4, 0xf1fa, true);
+    dv.setUint16(6, nChunks, true);
+    dv.setUint16(8, durMs, true);
+    dv.setUint32(12, nChunks, true);
+    f.set(chunks, 16);
+    return f;
+  };
+  const f0 = makeFrame(100, chunksF0, 3);
+  const f1 = makeFrame(100, new Uint8Array(0), 0);
+  const hdr = new Uint8Array(128);
+  const hdv = new DataView(hdr.buffer);
+  hdv.setUint32(0, 128 + f0.length + f1.length, true);
+  hdv.setUint16(4, 0xa5e0, true);
+  hdv.setUint16(6, 2, true);
+  hdv.setUint16(8, 32, true);
+  hdv.setUint16(10, 32, true);
+  hdv.setUint16(12, 32, true);
+  hdv.setUint16(18, 100, true);
+  return bytesToBase64(concatBytes([hdr, f0, f1]));
 }

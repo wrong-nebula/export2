@@ -20,8 +20,8 @@ use walkdir::WalkDir;
 
 use crate::engines::{
     academic, archive, audio, bio, cad, codegen, data, devops, document, finance, font,
-    formats_ext, geo, glb, localization, logs, lottie, med, mesh_pro, ml, music, network, palette,
-    photo, psd, raster, security, subtitle, svg, video, web,
+    formats_ext, game, geo, glb, localization, logs, lottie, med, mesh_pro, ml, music, network,
+    palette, photo, psd, raster, security, subtitle, svg, video, web,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -326,6 +326,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Nifti
         | Format::Wfdb
         | Format::Astm => med::inspect(format, bytes),
+        Format::Vox
+        | Format::Bvh
+        | Format::Tmx
+        | Format::Ldtk
+        | Format::Aseprite
+        | Format::Bmfont
+        | Format::Atlas
+        | Format::Mtl
+        | Format::Yarn => game::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -894,6 +903,15 @@ pub fn process_bytes_with_options(
         | Format::Nifti
         | Format::Wfdb
         | Format::Astm => med::process(source_format, bytes, ops, output_format)?,
+        Format::Vox
+        | Format::Bvh
+        | Format::Tmx
+        | Format::Ldtk
+        | Format::Aseprite
+        | Format::Bmfont
+        | Format::Atlas
+        | Format::Mtl
+        | Format::Yarn => game::process(source_format, bytes, ops, output_format)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Academic & Knowledge" | "AI & ML" | "Healthcare & Medical" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Academic & Knowledge" | "AI & ML" | "Healthcare & Medical" | "Game Dev" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1823,6 +1823,76 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "med-resample-signal", target_hz: 250 }),
   },
   {
+    key: "game-strip-hidden-layers",
+    label: "Strip Hidden Game Layers",
+    desc: "Remove hidden/invisible tile or sprite layers from Tiled TMX, LDtk, and Aseprite files",
+    group: "Game Dev",
+    create: () => ({ op: "game-strip-hidden-layers" }),
+  },
+  {
+    key: "game-scale-voxels",
+    label: "Scale Voxels / Skeleton",
+    desc: "Uniformly scale MagicaVoxel .vox coordinates or BVH bone offsets (0.125x..4x)",
+    group: "Game Dev",
+    create: () => ({ op: "game-scale-voxels", factor: 0.5 }),
+  },
+  {
+    key: "game-trim-mocap",
+    label: "Trim Mocap / Sprite Frames",
+    desc: "Slice BVH skeletal animation or Aseprite frame timelines to [start, end]",
+    group: "Game Dev",
+    create: () => ({ op: "game-trim-mocap", start_frame: 0, end_frame: 30 }),
+  },
+  {
+    key: "game-resample-mocap",
+    label: "Resample Mocap FPS",
+    desc: "Linearly interpolate BVH pose channels or retime Aseprite frames to target FPS",
+    group: "Game Dev",
+    create: () => ({ op: "game-resample-mocap", target_fps: 30 }),
+  },
+  {
+    key: "game-prune-unused",
+    label: "Prune Unused Game Entries",
+    desc: "Drop empty tile layers, zero-size atlas regions, zero kerning pairs, or unreachable Yarn nodes",
+    group: "Game Dev",
+    create: () => ({ op: "game-prune-unused" }),
+  },
+  {
+    key: "game-quantize-palette",
+    label: "Quantize Game Palette",
+    desc: "Reduce MagicaVoxel or Aseprite palettes to N colors and remap indices",
+    group: "Game Dev",
+    create: () => ({ op: "game-quantize-palette", max_colors: 16 }),
+  },
+  {
+    key: "game-filter-regions",
+    label: "Filter Atlas / Entities / Nodes",
+    desc: "Keep matching atlas sprites, BMFont glyphs, level entities, MTL materials, or Yarn nodes",
+    group: "Game Dev",
+    create: () => ({ op: "game-filter-regions", query: "", min_size: null }),
+  },
+  {
+    key: "game-normalize-pbr",
+    label: "Normalize PBR Materials (MTL)",
+    desc: "Clamp Kd/Ks/Pr/Pm/d/Ns scalars and normalize Windows backslash texture paths",
+    group: "Game Dev",
+    create: () => ({ op: "game-normalize-pbr" }),
+  },
+  {
+    key: "game-strip-comments",
+    label: "Strip Game Comments",
+    desc: "Remove Yarn // and Wavefront MTL # comments for cleaner production builds",
+    group: "Game Dev",
+    create: () => ({ op: "game-strip-comments" }),
+  },
+  {
+    key: "game-sort",
+    label: "Sort Game Assets",
+    desc: "Deterministically sort atlas regions, materials, layers, or Yarn nodes by name, size, or id",
+    group: "Game Dev",
+    create: () => ({ op: "game-sort", by: "name", descending: false }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -2191,6 +2261,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   academic: ["acad-dedupe", "acad-normalize", "acad-strip-drafts", "acad-redact-authors"],
   ml: ["ml-redact-pii", "ml-dedupe", "ml-convert-chat-schema", "ml-quantize-estimate"],
   med: ["med-deidentify-hipaa", "med-normalize-units", "med-filter-observations", "med-strip-notes"],
+  game: ["game-strip-hidden-layers", "game-scale-voxels", "game-prune-unused", "game-normalize-pbr"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -3554,6 +3625,7 @@ export function App() {
       academic: ["svg", "bib", "csljson", "ttl", "graphml"],
       ml: ["svg", "safetensors", "gguf", "chatjsonl", "modelcard"],
       med: ["svg", "fhirjson", "hl7", "cda", "dicom"],
+      game: ["svg", "tmx", "ldtk", "atlas", "mtl"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -5630,6 +5702,81 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.game && (
+                      <div className="dock-row">
+                        <span className="dock-label">
+                          Game Dev ({selected.inspection.game.game_kind}
+                          {selected.inspection.game.dimensions.length > 0
+                            ? ` · ${selected.inspection.game.dimensions.join("x")}`
+                            : ""}
+                          {selected.inspection.game.voxel_count > 0
+                            ? ` · ${selected.inspection.game.voxel_count} vox`
+                            : ""}
+                          {selected.inspection.game.bone_count > 0
+                            ? ` · ${selected.inspection.game.bone_count} bones`
+                            : ""}
+                          {selected.inspection.game.frame_count > 0
+                            ? ` · ${selected.inspection.game.frame_count}f`
+                            : ""}
+                          {selected.inspection.game.fps != null
+                            ? ` @ ${selected.inspection.game.fps.toFixed(0)}fps`
+                            : ""}
+                          {selected.inspection.game.layer_count > 0
+                            ? ` · ${selected.inspection.game.layer_count} layers`
+                            : ""}
+                          {selected.inspection.game.hidden_layer_count > 0
+                            ? ` (${selected.inspection.game.hidden_layer_count} hidden)`
+                            : ""}
+                          {selected.inspection.game.region_count > 0
+                            ? ` · ${selected.inspection.game.region_count} regions`
+                            : ""}
+                          {selected.inspection.game.material_count > 0
+                            ? ` · ${selected.inspection.game.material_count} mats`
+                            : ""}
+                          {selected.inspection.game.node_count > 0
+                            ? ` · ${selected.inspection.game.node_count} nodes`
+                            : ""}
+                          {selected.inspection.game.ref_issues.length > 0
+                            ? ` · ${selected.inspection.game.ref_issues.length} ref warn`
+                            : " · Ship Ready"}
+                          )
+                        </span>
+                        <div className="pill-list">
+                          {selected.inspection.game.hidden_layer_count > 0 && (
+                            <Pill onClick={() => addOp({ op: "game-strip-hidden-layers" })}>
+                              + Strip Hidden Layers
+                            </Pill>
+                          )}
+                          {selected.inspection.game.voxel_count > 0 && (
+                            <>
+                              <Pill onClick={() => addOp({ op: "game-scale-voxels", factor: 0.5 })}>
+                                + Scale 0.5x
+                              </Pill>
+                              <Pill onClick={() => addOp({ op: "game-quantize-palette", max_colors: 16 })}>
+                                + Quantize 16c
+                              </Pill>
+                            </>
+                          )}
+                          {selected.inspection.game.frame_count > 0 && (
+                            <Pill onClick={() => addOp({ op: "game-resample-mocap", target_fps: 30 })}>
+                              + Resample 30fps
+                            </Pill>
+                          )}
+                          {selected.inspection.game.material_count > 0 && (
+                            <Pill onClick={() => addOp({ op: "game-normalize-pbr" })}>
+                              + Normalize PBR
+                            </Pill>
+                          )}
+                          <Pill onClick={() => addOp({ op: "game-prune-unused" })}>
+                            + Prune Unused
+                          </Pill>
+                          <Pill onClick={() => addOp({ op: "game-sort", by: "name", descending: false })}>
+                            + Sort
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -5707,7 +5854,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Scientific & Bio", "CAD & CAM", "AI & ML", "Healthcare & Medical", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Scientific & Bio", "CAD & CAM", "AI & ML", "Healthcare & Medical", "Game Dev", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -11205,6 +11352,144 @@ function OperationEditor({
                 onChange({ ...op, target_hz: Math.max(1, Number(e.target.value) || 250) })
               }
             />
+          </label>
+        </div>
+      )}
+
+      {op.op === "game-scale-voxels" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Scale Factor</span>
+            <Input
+              type="number"
+              min={0.125}
+              max={4}
+              step={0.125}
+              numeric
+              value={op.factor}
+              onChange={(e) =>
+                onChange({ ...op, factor: Math.max(0.125, Number(e.target.value) || 0.5) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "game-trim-mocap" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Start Frame</span>
+            <Input
+              type="number"
+              min={0}
+              numeric
+              value={op.start_frame}
+              onChange={(e) =>
+                onChange({ ...op, start_frame: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>End Frame</span>
+            <Input
+              type="number"
+              min={0}
+              numeric
+              value={op.end_frame ?? ""}
+              placeholder="end"
+              onChange={(e) =>
+                onChange({ ...op, end_frame: e.target.value ? Number(e.target.value) : null })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "game-resample-mocap" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Target FPS</span>
+            <Input
+              type="number"
+              min={1}
+              max={240}
+              numeric
+              value={op.target_fps}
+              onChange={(e) =>
+                onChange({ ...op, target_fps: Math.max(1, Number(e.target.value) || 30) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "game-quantize-palette" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Max Colors</span>
+            <Input
+              type="number"
+              min={2}
+              max={256}
+              numeric
+              value={op.max_colors}
+              onChange={(e) =>
+                onChange({ ...op, max_colors: Math.max(2, Number(e.target.value) || 16) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "game-filter-regions" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Query</span>
+            <Input
+              type="text"
+              value={op.query ?? ""}
+              placeholder="sprite / node"
+              onChange={(e) => onChange({ ...op, query: e.target.value || null })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Min Size (px)</span>
+            <Input
+              type="number"
+              min={0}
+              numeric
+              value={op.min_size ?? ""}
+              placeholder="any"
+              onChange={(e) =>
+                onChange({ ...op, min_size: e.target.value ? Number(e.target.value) : null })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "game-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort By</span>
+            <Select
+              ariaLabel="Game sort key"
+              value={op.by}
+              onChange={(v) => onChange({ ...op, by: v })}
+              options={[
+                { value: "name", label: "Name" },
+                { value: "size", label: "Size" },
+                { value: "id", label: "ID" },
+              ]}
+            />
+          </label>
+          <label className="op-check-label" style={{ alignSelf: "flex-end", paddingBottom: 6 }}>
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
           </label>
         </div>
       )}

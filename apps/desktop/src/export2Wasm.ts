@@ -58,6 +58,7 @@ interface Export2WasmExports extends WebAssembly.Exports {
   export2_acad_merge(ptr: number, len: number): void;
   export2_ml_merge(ptr: number, len: number): void;
   export2_med_merge(ptr: number, len: number): void;
+  export2_game_merge(ptr: number, len: number): void;
 }
 
 type JsonFnName =
@@ -88,7 +89,8 @@ type JsonFnName =
   | "export2_fin_merge"
   | "export2_acad_merge"
   | "export2_ml_merge"
-  | "export2_med_merge";
+  | "export2_med_merge"
+  | "export2_game_merge";
 
 interface WorkerResponse {
   id: number;
@@ -850,4 +852,23 @@ export function wasmMedMerge(params: {
   targetFormat?: Format;
 }): Promise<WasmMedMergeResult> {
   return callWasmJson<WasmMedMergeResult>("export2_med_merge", params);
+}
+
+export interface WasmGameMergeResult {
+  format: Format;
+  outputBase64: string;
+  previewPngBase64: string | null;
+  byteSize: number;
+  inputCount: number;
+  layerCount: number;
+  regionCount: number;
+  materialCount: number;
+  nodeCount: number;
+}
+
+export function wasmGameMerge(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<WasmGameMergeResult> {
+  return callWasmJson<WasmGameMergeResult>("export2_game_merge", params);
 }

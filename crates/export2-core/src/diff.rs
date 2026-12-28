@@ -272,6 +272,27 @@ pub struct MedDiff {
     pub removed_codes: Vec<String>,
 }
 
+/// Structural diff between two game dev, voxel, mocap, level, atlas, material, or dialogue files.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameDiff {
+    /// Change in layer count (`after - before`).
+    pub layers_delta: i64,
+    /// Change in frame count (`after - before`).
+    pub frames_delta: i64,
+    /// Change in voxel count (`after - before`).
+    pub voxels_delta: i64,
+    /// Change in region/glyph/entity count (`after - before`).
+    pub regions_delta: i64,
+    /// Change in broken-reference issue count (`after - before`).
+    pub issues_delta: i64,
+    /// Named items present in `after` but not `before` (up to 16).
+    #[serde(default)]
+    pub added_items: Vec<String>,
+    /// Named items present in `before` but not `after` (up to 16).
+    #[serde(default)]
+    pub removed_items: Vec<String>,
+}
+
 /// Structural and perceptual pixel diff between two assets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetDiff {
@@ -333,6 +354,9 @@ pub struct AssetDiff {
     /// Structural clinical, biosignal, and HIPAA PHI diff when comparing two medical files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub med_diff: Option<MedDiff>,
+    /// Structural game dev diff when comparing two voxel, mocap, level, atlas, material, or dialogue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_diff: Option<GameDiff>,
 }
 
 /// Output of [`diff_bytes`], containing the structured report and an optional PNG heatmap.
@@ -474,6 +498,12 @@ pub fn diff_bytes(
         None
     };
 
+    let game_diff = if before.format.is_game() && after.format.is_game() {
+        crate::engines::game::diff_game(before.format, before_bytes, after.format, after_bytes)
+    } else {
+        None
+    };
+
     let (changed_pixel_pct, rmse, max_channel_delta, heatmap_png) = match (before_img, after_img) {
         (Some(img_a), Some(img_b)) => compute_pixel_diff(&img_a, &img_b),
         _ => (0.0, 0.0, 0, None),
@@ -505,6 +535,7 @@ pub fn diff_bytes(
             academic_diff,
             ml_diff,
             med_diff,
+            game_diff,
         },
         heatmap_png,
     })
