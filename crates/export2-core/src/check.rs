@@ -181,6 +181,9 @@ pub struct AssetPolicy {
     /// Flag duplicate financial transactions sharing `FITID` or `(date, amount, payee)`.
     #[serde(default)]
     pub forbid_fin_duplicates: bool,
+    /// Flag invalid ISO 13616 IBAN MOD-97 or US ABA 9-digit routing check digits in financial files.
+    #[serde(default)]
+    pub forbid_fin_invalid_ids: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -1084,6 +1087,20 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                 fin.duplicate_count
             ),
             fixable: true,
+        });
+    }
+    if policy.forbid_fin_invalid_ids
+        && let Some(fin) = &info.finance
+        && !fin.validation_warnings.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "fin-invalid-id".to_owned(),
+            message: format!(
+                "financial file has {} invalid IBAN/ABA checksum(s): {}",
+                fin.validation_warnings.len(),
+                fin.validation_warnings.first().map_or("", String::as_str)
+            ),
+            fixable: false,
         });
     }
     out

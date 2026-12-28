@@ -5290,3 +5290,71 @@ fn wave21_finance_accounting_and_banking() {
     assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::FinCategorize)));
     assert!(compiled.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::FinDedupe)));
 }
+
+#[test]
+fn wave21_polish_mod97_aba_nacha_hash_trial_balance_and_tax_split() {
+    use export2_core::{AssetPolicy, check_bytes, diff_bytes};
+    use std::path::Path;
+
+    // 1. Valid vs invalid ISO 13616 IBAN MOD-97 & US ABA routing checksum detection + forbid_fin_invalid_ids
+    let bad_mt940 = b":20:BAD1\n:25:DE00370400440532013000\n:60F:C260101EUR500,00\n:61:260105C100,00NTRFR1\n:86:Client/Pay\n:62F:C260131EUR600,00\n";
+    let bad_insp = inspect_bytes(bad_mt940, Some(Path::new("bad.mt940"))).expect("inspect bad mt940");
+    let bad_fin = bad_insp.finance.as_ref().expect("finance info");
+    assert_eq!(bad_fin.validation_warnings.len(), 1);
+    assert!(bad_fin.validation_warnings[0].contains("MOD-97"));
+
+    let bad_policy = AssetPolicy {
+        forbid_fin_invalid_ids: true,
+        ..AssetPolicy::default()
+    };
+    let bad_chk = check_bytes("bad.mt940", bad_mt940, &bad_policy, false).expect("check bad iban");
+    assert_eq!(bad_chk.violations.len(), 1);
+    assert_eq!(bad_chk.violations[0].code, "fin-invalid-id");
+
+    // 2. NACHA Entry Hash exact computation (sum of 8-digit receiving DFI routing numbers mod 10^10)
+    let ach_in = b"101 021000021 1234567892601151200A094101EXAMPLE BANK           ACME CORP                      \n5200ACME CORP                           1234567890PPDPAYROLL   260115260115   1021000020000001\n622021000021123456789012     0000100000ID1            ALICE                   0021000020000001\n622021000021987654321098     0000200000ID2            BOB                     0021000020000002\n820000000200042000040000000000000000003000001234567890                         021000020000001\n9000001000001000000020004200004000000000000000000300000                                       \n";
+    let ach_out = process_bytes(ach_in, Some(Path::new("pay.ach")), &[], Some(Format::Nacha), None)
+        .expect("roundtrip ach");
+    let ach_txt = String::from_utf8_lossy(&ach_out.bytes);
+    // 02100002 + 02100002 = 0004200004
+    assert!(ach_txt.contains("82000000020004200004"));
+    assert!(ach_txt.contains("9000001000001000000020004200004"));
+
+    // 3. fin-split-tax preserves exact net_cashflow & fin-trial-balance rolls up categories + #fin-balance-curve SVG
+    let ledger = b"2026-01-05 * Stripe Payout  ; Revenue\n    Assets:Checking    1200.00 USD\n    Income:Revenue    -1200.00 USD\n\n2026-01-08 * AWS Cloud  ; Compute\n    Assets:Checking    -240.00 USD\n    Expenses:Cloud      240.00 USD\n\n2026-01-12 * GitHub Actions  ; CI\n    Assets:Checking     -60.00 USD\n    Expenses:Cloud       60.00 USD\n";
+    let before_info = inspect_bytes(ledger, Some(Path::new("books.ledger"))).expect("inspect ledger");
+    let before_net = before_info.finance.as_ref().unwrap().net_cashflow;
+
+    let taxed = process_bytes(
+        ledger,
+        Some(Path::new("books.ledger")),
+        &[Operation::FinSplitTax {
+            rate_pct: 20.0,
+            tax_account: "Expenses:VAT".to_owned(),
+        }],
+        Some(Format::Beancount),
+        None,
+    )
+    .expect("split tax");
+    let taxed_info = taxed.after.finance.as_ref().unwrap();
+    assert_eq!(taxed_info.transaction_count, 6);
+    assert!((taxed_info.net_cashflow - before_net).abs() < 0.005);
+
+    let tb = process_bytes(
+        ledger,
+        Some(Path::new("books.ledger")),
+        &[Operation::FinTrialBalance],
+        Some(Format::Svg),
+        None,
+    )
+    .expect("trial balance svg");
+    let tb_svg = String::from_utf8_lossy(&tb.bytes);
+    assert!(tb_svg.contains("id=\"fin-balance-curve\""));
+    assert!(tb_svg.contains("id=\"fin-chart\""));
+
+    // 4. FinanceDiff category_deltas reports exact per-category delta after tax split
+    let diff = diff_bytes(ledger, Some(Path::new("b.ledger")), &taxed.bytes, Some(Path::new("a.beancount")))
+        .expect("diff taxed");
+    let fd = diff.diff.finance_diff.as_ref().expect("finance_diff");
+    assert!(fd.category_deltas.iter().any(|(c, _)| c == "Expenses:VAT"));
+}

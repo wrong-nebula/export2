@@ -1308,6 +1308,8 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::FinFilter { .. }
             | Operation::FinDedupe
             | Operation::FinSort { .. }
+            | Operation::FinTrialBalance
+            | Operation::FinSplitTax { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

@@ -581,6 +581,10 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("forbid_fin_duplicates")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        forbid_fin_invalid_ids: args
+            .get("forbid_fin_invalid_ids")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -2812,6 +2816,23 @@ fn tool_fin_convert(args: &Value) -> Result<Value, String> {
             descending: args.get("descending").and_then(Value::as_bool).unwrap_or(false),
         });
     }
+    if args
+        .get("trial_balance")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        ops.push(Operation::FinTrialBalance);
+    }
+    if let Some(rate_pct) = args.get("split_tax").and_then(Value::as_f64) {
+        ops.push(Operation::FinSplitTax {
+            rate_pct,
+            tax_account: args
+                .get("tax_account")
+                .and_then(Value::as_str)
+                .unwrap_or("Expenses:Taxes")
+                .to_owned(),
+        });
+    }
     let res = process_file_with_options_and_progress(
         &input,
         &output,
@@ -3067,6 +3088,8 @@ fn tool_list_formats() -> Value {
             "fin-filter",
             "fin-dedupe",
             "fin-sort",
+            "fin-trial-balance",
+            "fin-split-tax",
             "optimize",
             "exec",
     ];
@@ -3886,7 +3909,10 @@ fn tool_definitions() -> Value {
                     "direction": { "type": "string", "description": "Direction filter: credit or debit." },
                     "dedupe": { "type": "boolean", "description": "Deduplicate repeated transactions sharing FITID or (date, amount, payee)." },
                     "sort": { "type": "string", "description": "Sort key: date, amount, payee, or category." },
-                    "descending": { "type": "boolean" }
+                    "descending": { "type": "boolean" },
+                    "trial_balance": { "type": "boolean", "description": "Aggregate transactions by category into a reconciled trial balance rollup." },
+                    "split_tax": { "type": "number", "description": "Split gross transactions into net + tax entries at this percentage rate (e.g. 20.0)." },
+                    "tax_account": { "type": "string", "description": "Destination tax category/account (default Expenses:Taxes)." }
                 },
                 "required": ["input", "output"]
             }

@@ -1008,6 +1008,15 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("dedupe transactions") || lower.contains("dedupe bank") || lower.contains("dedupe statement") {
         ops.push(Operation::FinDedupe);
     }
+    if lower.contains("trial balance") || lower.contains("cashflow rollup") {
+        ops.push(Operation::FinTrialBalance);
+    }
+    if lower.contains("split vat") || lower.contains("split tax") {
+        ops.push(Operation::FinSplitTax {
+            rate_pct: 20.0,
+            tax_account: "Expenses:Taxes".to_owned(),
+        });
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),

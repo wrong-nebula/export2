@@ -571,6 +571,8 @@ fn apply_3d_op(
         | Operation::FinFilter { .. }
         | Operation::FinDedupe
         | Operation::FinSort { .. }
+        | Operation::FinTrialBalance
+        | Operation::FinSplitTax { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

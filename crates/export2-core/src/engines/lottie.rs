@@ -408,6 +408,8 @@ pub(crate) fn process(
             | Operation::FinFilter { .. }
             | Operation::FinDedupe
             | Operation::FinSort { .. }
+            | Operation::FinTrialBalance
+            | Operation::FinSplitTax { .. }
             | Operation::Exec { .. } => {}
         }
     }

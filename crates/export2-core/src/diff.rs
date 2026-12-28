@@ -169,10 +169,19 @@ pub struct FinanceDiff {
     pub txn_count_after: usize,
     /// Change in net cashflow (`after - before`).
     pub net_cashflow_delta: f64,
+    /// Change in total inflows (`after - before`).
+    #[serde(default)]
+    pub inflow_delta: f64,
+    /// Change in total outflows (`after - before`).
+    #[serde(default)]
+    pub outflow_delta: f64,
     /// Change in unmasked PII findings (`after - before`).
     pub pii_delta: i64,
     /// Change in unbalanced entries/mismatches (`after - before`).
     pub unbalanced_delta: i64,
+    /// Top per-category cashflow deltas (`(category, after - before)` sorted by absolute change, up to 12).
+    #[serde(default)]
+    pub category_deltas: Vec<(String, f64)>,
     /// Transactions present in `after` but not `before` (up to 16).
     #[serde(default)]
     pub added_txns: Vec<String>,

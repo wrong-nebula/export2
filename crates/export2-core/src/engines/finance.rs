@@ -148,6 +148,19 @@ pub(crate) fn process(
                     if *descending { "desc" } else { "asc" }
                 ));
             }
+            Operation::FinTrialBalance => {
+                let cats = apply_trial_balance(&mut doc);
+                applied.push(format!("fin-trial-balance ({cats} category rollup entries)"));
+            }
+            Operation::FinSplitTax {
+                rate_pct,
+                tax_account,
+            } => {
+                let split = apply_split_tax(&mut doc, *rate_pct, tax_account);
+                applied.push(format!(
+                    "fin-split-tax ({split} tax entries @ {rate_pct:.2}% -> {tax_account})"
+                ));
+            }
             _ => {}
         }
     }
@@ -218,12 +231,34 @@ pub(crate) fn diff_finance(
         .map(|t| format!("{}|{}|{:.2}", t.date, t.payee, t.amount))
         .collect();
 
+    let cats_a: BTreeMap<String, f64> = info_a.categories.iter().cloned().collect();
+    let cats_b: BTreeMap<String, f64> = info_b.categories.iter().cloned().collect();
+    let all_cats: BTreeSet<String> = cats_a.keys().chain(cats_b.keys()).cloned().collect();
+    let mut category_deltas: Vec<(String, f64)> = all_cats
+        .into_iter()
+        .filter_map(|c| {
+            let da = cats_a.get(&c).copied().unwrap_or(0.0);
+            let db = cats_b.get(&c).copied().unwrap_or(0.0);
+            let delta = round2(db - da);
+            if delta.abs() > 0.005 {
+                Some((c, delta))
+            } else {
+                None
+            }
+        })
+        .collect();
+    category_deltas.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+    category_deltas.truncate(12);
+
     Some(FinanceDiff {
         txn_count_before: info_a.transaction_count,
         txn_count_after: info_b.transaction_count,
         net_cashflow_delta: round2(info_b.net_cashflow - info_a.net_cashflow),
+        inflow_delta: round2(info_b.total_inflow - info_a.total_inflow),
+        outflow_delta: round2(info_b.total_outflow - info_a.total_outflow),
         pii_delta: (info_b.pii_findings.len() as i64) - (info_a.pii_findings.len() as i64),
         unbalanced_delta: (info_b.unbalanced_count as i64) - (info_a.unbalanced_count as i64),
+        category_deltas,
         added_txns: keys_b.difference(&keys_a).take(16).cloned().collect(),
         removed_txns: keys_a.difference(&keys_b).take(16).cloned().collect(),
     })
@@ -1174,13 +1209,64 @@ fn looks_like_sensitive_account_num(s: &str) -> bool {
     digits >= 7
 }
 
+fn is_valid_iban_mod97(iban: &str) -> bool {
+    let compact: String = iban.chars().filter(|c| !c.is_whitespace()).collect();
+    if !(15..=34).contains(&compact.len()) || !looks_like_iban(&compact) {
+        return false;
+    }
+    let rearranged = format!("{}{}", &compact[4..], &compact[..4]);
+    let mut rem: u32 = 0;
+    for b in rearranged.bytes() {
+        if b.is_ascii_digit() {
+            rem = (rem * 10 + u32::from(b - b'0')) % 97;
+        } else if b.is_ascii_uppercase() {
+            let val = u32::from(b - b'A') + 10;
+            rem = (rem * 100 + val) % 97;
+        } else {
+            return false;
+        }
+    }
+    rem == 1
+}
+
+fn is_valid_aba_routing(rt: &str) -> bool {
+    let s = rt.trim();
+    if s.len() != 9 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let d: Vec<u32> = s.bytes().map(|b| u32::from(b - b'0')).collect();
+    let checksum = 3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8]);
+    checksum % 10 == 0
+}
+
+fn is_luhn_pan(tok: &str) -> bool {
+    let digits: Vec<u32> = tok
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .map(|b| u32::from(b - b'0'))
+        .collect();
+    if !(13..=19).contains(&digits.len()) {
+        return false;
+    }
+    let mut sum = 0u32;
+    for (idx, &d) in digits.iter().rev().enumerate() {
+        if idx % 2 == 1 {
+            let dbl = d * 2;
+            sum += if dbl > 9 { dbl - 9 } else { dbl };
+        } else {
+            sum += d;
+        }
+    }
+    sum % 10 == 0
+}
+
 fn text_contains_fin_pii(text: &str) -> bool {
     if text.is_empty() || is_masked_value(text) {
         return false;
     }
     for tok in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
         let digits: usize = tok.bytes().filter(u8::is_ascii_digit).count();
-        if looks_like_iban(tok) || (13..=19).contains(&digits) {
+        if looks_like_iban(tok) || is_luhn_pan(tok) || (13..=19).contains(&digits) {
             return true;
         }
         // SSN pattern XXX-XX-XXXX
@@ -1458,10 +1544,146 @@ fn apply_sort(doc: &mut FinanceDoc, by: &str, descending: bool) {
     }
 }
 
+fn apply_trial_balance(doc: &mut FinanceDoc) -> usize {
+    let mut by_cat: BTreeMap<String, (f64, usize, String)> = BTreeMap::new();
+    let default_date = doc
+        .txns
+        .last()
+        .map_or_else(|| "2026-12-31".to_owned(), |t| t.date.clone());
+    for t in &doc.txns {
+        let cat = if t.category.trim().is_empty() {
+            "Uncategorized".to_owned()
+        } else {
+            t.category.clone()
+        };
+        let entry = by_cat
+            .entry(cat)
+            .or_insert_with(|| (0.0, 0, t.date.clone()));
+        entry.0 = round2(entry.0 + t.amount);
+        entry.1 += 1;
+        if t.date > entry.2 {
+            entry.2.clone_from(&t.date);
+        }
+    }
+    let mut rollup: Vec<FinanceTxn> = by_cat
+        .into_iter()
+        .map(|(cat, (total, cnt, latest_date))| FinanceTxn {
+            date: if latest_date.is_empty() {
+                default_date.clone()
+            } else {
+                latest_date
+            },
+            amount: round2(total),
+            currency: doc.currency.clone(),
+            payee: cat.clone(),
+            memo: format!("Trial balance rollup ({cnt} entries)"),
+            category: cat,
+            account: doc
+                .account_id
+                .clone()
+                .unwrap_or_else(|| "Assets:TrialBalance".to_owned()),
+            fitid: None,
+            counterparty_iban: None,
+            routing: None,
+            unbalanced: false,
+        })
+        .collect();
+    rollup.sort_by(|a, b| b.amount.abs().total_cmp(&a.amount.abs()));
+    if !rollup.is_empty() {
+        doc.txns = rollup;
+    }
+    apply_reconcile(doc);
+    doc.txns.len()
+}
+
+fn apply_split_tax(doc: &mut FinanceDoc, rate_pct: f64, tax_account: &str) -> usize {
+    let safe_pct = if rate_pct.is_finite() {
+        rate_pct.clamp(0.1, 99.0)
+    } else {
+        10.0
+    };
+    let rate = safe_pct / 100.0;
+    let tax_cat = if tax_account.trim().is_empty() {
+        "Expenses:Taxes".to_owned()
+    } else {
+        tax_account.trim().to_owned()
+    };
+    let mut out_txns = Vec::with_capacity(doc.txns.len() * 2);
+    let mut created = 0usize;
+    for mut t in doc.txns.drain(..) {
+        let already_tax = t.category.to_ascii_lowercase().contains("tax")
+            || t.category.to_ascii_lowercase().contains("vat");
+        if already_tax || t.amount.abs() < 0.05 || out_txns.len() + 2 > MAX_FIN_TXNS {
+            out_txns.push(t);
+            continue;
+        }
+        let gross = round2(t.amount);
+        let net = round2(gross / (1.0 + rate));
+        let tax = round2(gross - net);
+        t.amount = net;
+        let tax_txn = FinanceTxn {
+            date: t.date.clone(),
+            amount: tax,
+            currency: t.currency.clone(),
+            payee: format!("{} (Tax {safe_pct:.1}%)", t.payee),
+            memo: format!("Split tax {safe_pct:.2}% from {}", t.payee),
+            category: tax_cat.clone(),
+            account: t.account.clone(),
+            fitid: t.fitid.as_ref().map(|f| format!("{f}-tax")),
+            counterparty_iban: t.counterparty_iban.clone(),
+            routing: t.routing.clone(),
+            unbalanced: false,
+        };
+        out_txns.push(t);
+        out_txns.push(tax_txn);
+        created += 1;
+    }
+    doc.txns = out_txns;
+    apply_reconcile(doc);
+    created
+}
+
+fn detect_anomalies(doc: &FinanceDoc) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in &doc.txns {
+        let parts: Vec<&str> = t.date.split('-').collect();
+        if parts.len() == 3 {
+            let m: u32 = parts[1].parse().unwrap_or(0);
+            let d: u32 = parts[2].parse().unwrap_or(0);
+            if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+                out.push(format!("invalid date `{}` on {}", t.date, t.payee));
+            }
+        }
+    }
+    if doc.txns.len() >= 4 {
+        let mut mags: Vec<f64> = doc.txns.iter().map(|t| t.amount.abs()).collect();
+        mags.sort_by(f64::total_cmp);
+        let median = mags[mags.len() / 2];
+        let mean = mags.iter().sum::<f64>() / (mags.len() as f64);
+        let var = mags.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (mags.len() as f64);
+        let stddev = var.sqrt();
+        let threshold = (mean + 2.0 * stddev).max(median * 4.0);
+        for t in &doc.txns {
+            if t.amount.abs() > threshold && threshold > 0.0 && out.len() < 12 {
+                out.push(format!(
+                    "amount outlier {:+.2} {} ({} on {})",
+                    t.amount, t.currency, t.payee, t.date
+                ));
+            }
+        }
+    }
+    out.truncate(12);
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Inspection & Audit Builder
 // ---------------------------------------------------------------------------
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "aggregates cashflow, balances, IBAN/ABA checksums, PII, anomalies, and category summaries"
+)]
 pub(crate) fn build_finance_info(doc: &FinanceDoc) -> FinanceInfo {
     let mut total_inflow = 0.0;
     let mut total_outflow = 0.0;
@@ -1469,18 +1691,28 @@ pub(crate) fn build_finance_info(doc: &FinanceDoc) -> FinanceInfo {
     let mut duplicate_count = 0usize;
     let mut seen_keys = BTreeSet::new();
     let mut pii_findings = Vec::new();
+    let mut validation_warnings = Vec::new();
     let mut cat_totals: BTreeMap<String, f64> = BTreeMap::new();
     let mut preview_txns = Vec::new();
 
-    if let Some(acct) = &doc.account_id
-        && looks_like_sensitive_account_num(acct)
-    {
-        pii_findings.push(format!("account_id: {}", mask_identifier(acct)));
+    if let Some(acct) = &doc.account_id {
+        if looks_like_sensitive_account_num(acct) {
+            pii_findings.push(format!("account_id: {}", mask_identifier(acct)));
+        }
+        if looks_like_iban(acct) && !is_valid_iban_mod97(acct) {
+            validation_warnings.push(format!("invalid IBAN MOD-97 checksum: {}", mask_identifier(acct)));
+        }
     }
-    if let Some(bank) = &doc.bank_id
-        && looks_like_sensitive_account_num(bank)
-    {
-        pii_findings.push(format!("bank_id: {}", mask_identifier(bank)));
+    if let Some(bank) = &doc.bank_id {
+        if looks_like_sensitive_account_num(bank) {
+            pii_findings.push(format!("bank_id: {}", mask_identifier(bank)));
+        }
+        if bank.len() == 9
+            && bank.bytes().all(|b| b.is_ascii_digit())
+            && !is_valid_aba_routing(bank)
+        {
+            validation_warnings.push(format!("invalid ABA routing checksum: {}", mask_identifier(bank)));
+        }
     }
 
     for t in &doc.txns {
@@ -1498,17 +1730,34 @@ pub(crate) fn build_finance_info(doc: &FinanceDoc) -> FinanceInfo {
         if looks_like_sensitive_account_num(&t.account) && pii_findings.len() < 16 {
             pii_findings.push(format!("txn.account: {}", mask_identifier(&t.account)));
         }
-        if let Some(iban) = &t.counterparty_iban
-            && looks_like_sensitive_account_num(iban)
-            && pii_findings.len() < 16
-        {
-            pii_findings.push(format!("iban: {}", mask_identifier(iban)));
+        if let Some(iban) = &t.counterparty_iban {
+            if looks_like_sensitive_account_num(iban) && pii_findings.len() < 16 {
+                pii_findings.push(format!("iban: {}", mask_identifier(iban)));
+            }
+            if looks_like_iban(iban)
+                && !is_valid_iban_mod97(iban)
+                && validation_warnings.len() < 16
+            {
+                validation_warnings.push(format!(
+                    "invalid counterparty IBAN MOD-97: {}",
+                    mask_identifier(iban)
+                ));
+            }
         }
-        if let Some(rt) = &t.routing
-            && looks_like_sensitive_account_num(rt)
-            && pii_findings.len() < 16
-        {
-            pii_findings.push(format!("routing: {}", mask_identifier(rt)));
+        if let Some(rt) = &t.routing {
+            if looks_like_sensitive_account_num(rt) && pii_findings.len() < 16 {
+                pii_findings.push(format!("routing: {}", mask_identifier(rt)));
+            }
+            if rt.len() == 9
+                && rt.bytes().all(|b| b.is_ascii_digit())
+                && !is_valid_aba_routing(rt)
+                && validation_warnings.len() < 16
+            {
+                validation_warnings.push(format!(
+                    "invalid ABA routing checksum: {}",
+                    mask_identifier(rt)
+                ));
+            }
         }
         if (text_contains_fin_pii(&t.payee) || text_contains_fin_pii(&t.memo))
             && pii_findings.len() < 16
@@ -1542,6 +1791,8 @@ pub(crate) fn build_finance_info(doc: &FinanceDoc) -> FinanceInfo {
         unbalanced_count += 1;
     }
 
+    let anomalies = detect_anomalies(doc);
+
     let mut categories: Vec<(String, f64)> = cat_totals
         .into_iter()
         .map(|(k, v)| (k, round2(v)))
@@ -1561,6 +1812,8 @@ pub(crate) fn build_finance_info(doc: &FinanceDoc) -> FinanceInfo {
         unbalanced_count,
         duplicate_count,
         pii_findings,
+        validation_warnings,
+        anomalies,
         categories,
         preview_txns,
     }
@@ -1795,6 +2048,7 @@ fn encode_nacha(doc: &FinanceDoc) -> Vec<u8> {
     ));
     let mut total_debit_cents: u64 = 0;
     let mut total_credit_cents: u64 = 0;
+    let mut entry_hash: u64 = 0;
     for (idx, t) in doc.txns.iter().enumerate() {
         let tc = if t.amount < 0.0 { "27" } else { "22" };
         let cents = ((t.amount.abs() * 100.0).round() as u64).min(9_999_999_999);
@@ -1804,6 +2058,9 @@ fn encode_nacha(doc: &FinanceDoc) -> Vec<u8> {
             total_credit_cents = total_credit_cents.saturating_add(cents);
         }
         let rt = pad_right_trunc(t.routing.as_deref().unwrap_or("****00000"), 9);
+        if let Ok(rt8) = rt[..8].trim().parse::<u64>() {
+            entry_hash = entry_hash.wrapping_add(rt8) % 10_000_000_000;
+        }
         let acct = pad_right_trunc(&t.account, 17);
         let id_num = pad_right_trunc(t.fitid.as_deref().unwrap_or(""), 15);
         let name = pad_right_trunc(&t.payee, 22);
@@ -1813,9 +2070,9 @@ fn encode_nacha(doc: &FinanceDoc) -> Vec<u8> {
         ));
     }
     let n = doc.txns.len();
-    // Type 8: Batch Control
+    // Type 8: Batch Control (with exact NACHA 10-digit Entry Hash mod 10^10)
     lines.push(format!(
-        "8200{n:06}0000000000{total_debit_cents:012}{total_credit_cents:012}{:10}{:19}{:6}{:8}0000001",
+        "8200{n:06}{entry_hash:010}{total_debit_cents:012}{total_credit_cents:012}{:10}{:19}{:6}{:8}0000001",
         pad_right_trunc("****000001", 10),
         "",
         "",
@@ -1823,7 +2080,7 @@ fn encode_nacha(doc: &FinanceDoc) -> Vec<u8> {
     ));
     // Type 9: File Control
     lines.push(format!(
-        "9000001000001{n:08}0000000000{total_debit_cents:012}{total_credit_cents:012}{:39}",
+        "9000001000001{n:08}{entry_hash:010}{total_debit_cents:012}{total_credit_cents:012}{:39}",
         ""
     ));
     format!("{}\n", lines.join("\n")).into_bytes()
@@ -2078,12 +2335,12 @@ pub(crate) fn render_finance_svg(doc: &FinanceDoc, info: &FinanceInfo) -> String
     );
 
     svg.push_str("<g id=\"fin-chart\">");
-    // Left panel: Ledger / Transactions list
-    svg.push_str("<rect x=\"24\" y=\"82\" width=\"572\" height=\"424\" rx=\"10\" fill=\"#0f172a\" stroke=\"#1e293b\" stroke-width=\"1\"/>");
+    // Left top panel: Ledger / Transactions list (up to 7 rows)
+    svg.push_str("<rect x=\"24\" y=\"82\" width=\"572\" height=\"294\" rx=\"10\" fill=\"#0f172a\" stroke=\"#1e293b\" stroke-width=\"1\"/>");
     svg.push_str("<text x=\"40\" y=\"104\" font-family=\"ui-sans-serif,system-ui,sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#94a3b8\">TRANSACTIONS &amp; LEDGER ENTRIES</text>");
 
-    for (idx, p) in info.preview_txns.iter().take(10).enumerate() {
-        let y = 118.0 + (idx as f64) * 37.0;
+    for (idx, p) in info.preview_txns.iter().take(7).enumerate() {
+        let y = 116.0 + (idx as f64) * 36.0;
         let accent = if !p.balanced {
             "#f59e0b"
         } else if p.amount >= 0.0 {
@@ -2093,22 +2350,54 @@ pub(crate) fn render_finance_svg(doc: &FinanceDoc, info: &FinanceInfo) -> String
         };
         let _ = writeln!(
             svg,
-            "<rect x=\"38\" y=\"{y:.1}\" width=\"544\" height=\"30\" rx=\"6\" fill=\"#1e293b\" fill-opacity=\"0.55\" stroke=\"{accent}\" stroke-opacity=\"0.4\" stroke-width=\"1\"/>\
-<rect x=\"38\" y=\"{y:.1}\" width=\"4\" height=\"30\" rx=\"2\" fill=\"{accent}\"/>\
+            "<rect x=\"38\" y=\"{y:.1}\" width=\"544\" height=\"29\" rx=\"6\" fill=\"#1e293b\" fill-opacity=\"0.55\" stroke=\"{accent}\" stroke-opacity=\"0.4\" stroke-width=\"1\"/>\
+<rect x=\"38\" y=\"{y:.1}\" width=\"4\" height=\"29\" rx=\"2\" fill=\"{accent}\"/>\
 <text x=\"50\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" fill=\"#94a3b8\">{}</text>\
 <text x=\"134\" y=\"{:.1}\" font-family=\"ui-sans-serif,system-ui,sans-serif\" font-size=\"11.5\" font-weight=\"600\" fill=\"#f8fafc\">{}</text>\
 <text x=\"360\" y=\"{:.1}\" font-family=\"ui-monospace,monospace\" font-size=\"10\" fill=\"#64748b\">{}</text>\
 <text x=\"570\" y=\"{:.1}\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"11\" font-weight=\"700\" fill=\"{accent}\">{:+.2}</text>",
-            y + 19.0,
+            y + 18.5,
             xml_escape(&p.date),
-            y + 19.0,
+            y + 18.5,
             xml_escape(&truncate_str(&p.payee, 24)),
-            y + 19.0,
+            y + 18.5,
             xml_escape(&truncate_str(&p.category, 18)),
-            y + 19.0,
+            y + 18.5,
             p.amount
         );
     }
+
+    // Left bottom panel: Running Balance Sparkline Curve
+    svg.push_str("<g id=\"fin-balance-curve\">");
+    svg.push_str("<rect x=\"24\" y=\"386\" width=\"572\" height=\"120\" rx=\"10\" fill=\"#0f172a\" stroke=\"#1e293b\" stroke-width=\"1\"/>");
+    svg.push_str("<text x=\"40\" y=\"406\" font-family=\"ui-sans-serif,system-ui,sans-serif\" font-size=\"10.5\" font-weight=\"600\" fill=\"#38bdf8\">RUNNING BALANCE TRAJECTORY</text>");
+    let mut curve_pts = Vec::with_capacity(doc.txns.len() + 1);
+    let mut running = info.opening_balance.unwrap_or(0.0);
+    curve_pts.push(running);
+    for t in doc.txns.iter().take(64) {
+        running = round2(running + t.amount);
+        curve_pts.push(running);
+    }
+    let min_v = curve_pts.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_v = curve_pts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = (max_v - min_v).max(1.0);
+    let n_pts = curve_pts.len().max(2);
+    let mut poly = String::new();
+    for (i, v) in curve_pts.iter().enumerate() {
+        let x = 44.0 + (i as f64) / ((n_pts - 1) as f64) * 532.0;
+        let y = 488.0 - ((*v - min_v) / span) * 66.0;
+        let _ = write!(poly, "{x:.1},{y:.1} ");
+    }
+    let _ = writeln!(
+        svg,
+        "<polyline points=\"{}\" fill=\"none\" stroke=\"#34d399\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\
+<text x=\"580\" y=\"406\" text-anchor=\"end\" font-family=\"ui-monospace,monospace\" font-size=\"10\" fill=\"#94a3b8\">MIN {:.2} | MAX {:.2} {}</text>",
+        poly.trim(),
+        min_v,
+        max_v,
+        xml_escape(&info.currency)
+    );
+    svg.push_str("</g>");
 
     // Right panel: Category Cashflow Breakdown Bars
     svg.push_str("<rect x=\"612\" y=\"82\" width=\"324\" height=\"424\" rx=\"10\" fill=\"#0f172a\" stroke=\"#1e293b\" stroke-width=\"1\"/>");

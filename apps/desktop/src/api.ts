@@ -2266,6 +2266,12 @@ export function buildCliCommand(
           parts.push(`--sort ${shellQuote(op.by)}`);
           if (op.descending) parts.push("--desc");
           break;
+        case "fin-trial-balance":
+          parts.push("--trial-balance");
+          break;
+        case "fin-split-tax":
+          parts.push(`--split-tax ${op.rate_pct} --tax-account ${shellQuote(op.tax_account)}`);
+          break;
       }
       continue;
     }
@@ -3212,6 +3218,9 @@ export function buildYamlRecipe(
       } else if (op.op === "fin-sort") {
         lines.push(`        by: ${JSON.stringify(op.by)}`);
         lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "fin-split-tax") {
+        lines.push(`        rate_pct: ${op.rate_pct}`);
+        lines.push(`        tax_account: ${JSON.stringify(op.tax_account)}`);
       }
     }
   }

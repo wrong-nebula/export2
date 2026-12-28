@@ -2492,6 +2492,17 @@ pub enum Operation {
         #[serde(default)]
         descending: bool,
     },
+    /// Aggregate all transactions by category into a reconciled double-entry trial balance / cashflow rollup.
+    FinTrialBalance,
+    /// Split gross transactions into net + paired tax entries (`rate_pct` VAT/sales tax) preserving exact net cashflow.
+    FinSplitTax {
+        /// Tax percentage rate (e.g. `20.0` for 20% VAT or `8.25` for 8.25% sales tax).
+        #[serde(default = "default_fin_tax_pct")]
+        rate_pct: f64,
+        /// Destination tax category/account (defaults to `"Expenses:Taxes"`).
+        #[serde(default = "default_fin_tax_account")]
+        tax_account: String,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2526,6 +2537,14 @@ const fn default_fin_rate() -> f64 {
 
 fn default_fin_sort_by() -> String {
     "date".to_owned()
+}
+
+const fn default_fin_tax_pct() -> f64 {
+    20.0
+}
+
+fn default_fin_tax_account() -> String {
+    "Expenses:Taxes".to_owned()
 }
 
 const fn default_music_quantize_grid() -> u16 {
@@ -3058,6 +3077,8 @@ impl Operation {
             Self::FinFilter { .. } => "fin-filter",
             Self::FinDedupe => "fin-dedupe",
             Self::FinSort { .. } => "fin-sort",
+            Self::FinTrialBalance => "fin-trial-balance",
+            Self::FinSplitTax { .. } => "fin-split-tax",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

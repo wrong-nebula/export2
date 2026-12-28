@@ -1040,6 +1040,12 @@ pub struct FinanceInfo {
     /// Unmasked IBAN, account/routing number, PAN, or SSN PII findings (up to 16).
     #[serde(default)]
     pub pii_findings: Vec<String>,
+    /// Checksum or format validation warnings (invalid ISO 13616 IBAN MOD-97, invalid US ABA routing check digit, or bad dates, up to 16).
+    #[serde(default)]
+    pub validation_warnings: Vec<String>,
+    /// Statistical outlier or burst anomalies detected across transaction amounts and dates (up to 12).
+    #[serde(default)]
+    pub anomalies: Vec<String>,
     /// Top categories ranked by absolute cashflow (`(category, net_amount)` pairs, up to 12).
     #[serde(default)]
     pub categories: Vec<(String, f64)>,
