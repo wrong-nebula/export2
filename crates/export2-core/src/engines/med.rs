@@ -2765,9 +2765,9 @@ fn encode_dicom(doc: &MedDoc) -> Vec<u8> {
         && (meta_intercept.is_some() || meta_slope.is_some() || p_min < 0.0 || p_max > 255.0);
 
     let (out_intercept, out_slope) = if needs_u16 {
-        let intercept = meta_intercept.unwrap_or_else(|| if p_min < 0.0 { p_min.floor() } else { 0.0 });
+        let intercept = meta_intercept.unwrap_or(if p_min < 0.0 { p_min.floor() } else { 0.0 });
         let span = (p_max - intercept).max(1.0);
-        let slope = meta_slope.unwrap_or_else(|| if span > 65_535.0 { span / 65_535.0 } else { 1.0 });
+        let slope = meta_slope.unwrap_or(if span > 65_535.0 { span / 65_535.0 } else { 1.0 });
         (Some(intercept), Some(slope))
     } else {
         (None, None)
