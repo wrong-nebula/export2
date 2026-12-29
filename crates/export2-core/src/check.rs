@@ -446,7 +446,8 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                 || info.format.is_music()
                 || info.format.is_archive()
                 || info.format.is_web()
-                || info.format.is_log(),
+                || info.format.is_log()
+                || info.format.is_game(),
         });
     }
     if !matches!(
@@ -1320,7 +1321,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                 game.ref_issues.len(),
                 game.ref_issues.first().map_or("", String::as_str)
             ),
-            fixable: false,
+            fixable: info.format == Format::Mtl,
         });
     }
     if let Some(max_f) = policy.max_game_frames
@@ -1552,6 +1553,9 @@ fn build_fix_ops(
     if has("game-hidden-layer") {
         ops.push(Operation::GameStripHiddenLayers);
     }
+    if has("game-missing-ref") && info.format == Format::Mtl {
+        ops.push(Operation::GameNormalizePbr);
+    }
     if has("game-max-frames")
         && let Some(max_f) = policy.max_game_frames
     {
@@ -1584,6 +1588,10 @@ fn build_fix_ops(
             ops.push(Operation::CadOptimizeToolpath);
         } else if info.format.is_music() {
             ops.push(Operation::Optimize);
+        } else if info.format.is_game() {
+            ops.push(Operation::GameStripHiddenLayers);
+            ops.push(Operation::GameStripComments);
+            ops.push(Operation::GamePruneUnused);
         } else if matches!(
             info.format,
             Format::Pdf | Format::Docx | Format::Pptx | Format::Epub

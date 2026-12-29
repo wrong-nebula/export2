@@ -48,6 +48,7 @@ export function AuditView({
   const [forbidDicomPrivate, setForbidDicomPrivate] = useState<boolean>(true);
   const [forbidGameHidden, setForbidGameHidden] = useState<boolean>(true);
   const [forbidGameMissingRefs, setForbidGameMissingRefs] = useState<boolean>(true);
+  const [maxGameFrames, setMaxGameFrames] = useState<string>("");
 
   const [busy, setBusy] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -88,6 +89,7 @@ export function AuditView({
       forbid_dicom_private_tags: forbidDicomPrivate,
       forbid_game_hidden_layers: forbidGameHidden,
       forbid_game_missing_refs: forbidGameMissingRefs,
+      max_game_frames: Number(maxGameFrames) > 0 ? Number(maxGameFrames) : null,
     }),
     [
       maxKb,
@@ -117,6 +119,7 @@ export function AuditView({
       forbidDicomPrivate,
       forbidGameHidden,
       forbidGameMissingRefs,
+      maxGameFrames,
     ],
   );
 
@@ -361,6 +364,16 @@ export function AuditView({
               value={minCadFeatureMm}
               placeholder="e.g. 0.15"
               onChange={(e) => setMinCadFeatureMm(e.target.value)}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Game Frames</span>
+            <Input
+              type="number"
+              numeric
+              value={maxGameFrames}
+              placeholder="e.g. 120"
+              onChange={(e) => setMaxGameFrames(e.target.value)}
             />
           </label>
         </div>

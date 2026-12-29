@@ -65,18 +65,25 @@ pub(crate) struct GameRegion {
     pub(crate) y: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub(crate) xoffset: i32,
+    pub(crate) yoffset: i32,
     pub(crate) xadvance: i32,
     pub(crate) rotated: bool,
     pub(crate) index: i32,
     pub(crate) kind: String,
+    pub(crate) entity_type: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GameMaterial {
     pub(crate) name: String,
+    pub(crate) ka: Option<[f64; 3]>,
     pub(crate) kd: [f64; 3],
     pub(crate) ks: [f64; 3],
+    pub(crate) ke: Option<[f64; 3]>,
     pub(crate) ns: f64,
+    pub(crate) ni: Option<f64>,
+    pub(crate) illum: Option<u8>,
     pub(crate) opacity: f64,
     pub(crate) roughness: f64,
     pub(crate) metallic: f64,
@@ -87,6 +94,7 @@ pub(crate) struct GameMaterial {
 pub(crate) struct GameDialogueNode {
     pub(crate) title: String,
     pub(crate) tags: Vec<String>,
+    pub(crate) position: Option<String>,
     pub(crate) lines: Vec<String>,
     pub(crate) jumps: Vec<String>,
     pub(crate) choice_count: usize,
@@ -608,7 +616,7 @@ fn parse_bvh(text: &str) -> Result<GameDoc> {
         if !in_motion {
             if let Some(rest) = line.strip_prefix("ROOT").or_else(|| line.strip_prefix("JOINT")) {
                 saw_hierarchy = true;
-                let name = rest.trim().to_owned();
+                let name = rest.trim().trim_end_matches('{').trim().to_owned();
                 let parent = stack.last().copied();
                 let idx = doc.bones.len();
                 if idx < MAX_GAME_ITEMS {
@@ -621,7 +629,7 @@ fn parse_bvh(text: &str) -> Result<GameDoc> {
                     });
                     stack.push(idx);
                 }
-            } else if line.starts_with("End Site") {
+            } else if line.starts_with("End") && line.contains("Site") {
                 let parent = stack.last().copied();
                 let idx = doc.bones.len();
                 if idx < MAX_GAME_ITEMS {
@@ -688,6 +696,7 @@ fn parse_bvh(text: &str) -> Result<GameDoc> {
     Ok(doc)
 }
 
+#[expect(clippy::too_many_lines, reason = "parses Tiled TMX map, tilesets, CSV/XML tile layers, objectgroups, and comments")]
 fn parse_tmx(text: &str) -> Result<GameDoc> {
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(true);
@@ -725,6 +734,11 @@ fn parse_tmx(text: &str) -> Result<GameDoc> {
                             tiles: Vec::new(),
                         });
                     }
+                    "tileset" => {
+                        if let Some(src) = attrs.get("source").or_else(|| attrs.get("name")) {
+                            doc.metadata.insert("tmx.tileset".to_owned(), src.clone());
+                        }
+                    }
                     "data" => in_data = true,
                     "object" => push_tmx_object(&attrs, &mut doc),
                     _ => {}
@@ -737,10 +751,23 @@ fn parse_tmx(text: &str) -> Result<GameDoc> {
                     saw_map = true;
                 } else if name == "object" {
                     push_tmx_object(&attrs, &mut doc);
+                } else if name == "tile" && in_data {
+                    if let Some(layer) = cur_layer.as_mut()
+                        && layer.tiles.len() < MAX_GAME_ITEMS
+                    {
+                        let gid = attrs.get("gid").and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+                        layer.tiles.push(gid);
+                    }
                 } else if name == "tileset"
                     && let Some(src) = attrs.get("source").or_else(|| attrs.get("name"))
                 {
                     doc.metadata.insert("tmx.tileset".to_owned(), src.clone());
+                }
+            }
+            Ok(Event::Comment(c)) => {
+                let comment = String::from_utf8_lossy(c.as_ref()).trim().to_owned();
+                if !comment.is_empty() && doc.comments.len() < MAX_GAME_ITEMS {
+                    doc.comments.push(comment);
                 }
             }
             Ok(Event::Text(t)) if in_data => {
@@ -793,6 +820,11 @@ fn push_tmx_object(attrs: &BTreeMap<String, String>, doc: &mut GameDoc) {
     let y = attrs.get("y").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0).max(0.0) as u32;
     let width = attrs.get("width").and_then(|s| s.parse::<f64>().ok()).unwrap_or(16.0).max(0.0) as u32;
     let height = attrs.get("height").and_then(|s| s.parse::<f64>().ok()).unwrap_or(16.0).max(0.0) as u32;
+    let entity_type = attrs
+        .get("type")
+        .or_else(|| attrs.get("class"))
+        .cloned()
+        .unwrap_or_default();
     doc.regions.push(GameRegion {
         name,
         id,
@@ -800,13 +832,17 @@ fn push_tmx_object(attrs: &BTreeMap<String, String>, doc: &mut GameDoc) {
         y,
         width,
         height,
+        xoffset: 0,
+        yoffset: 0,
         xadvance: 0,
         rotated: false,
         index: -1,
         kind: "entity".to_owned(),
+        entity_type,
     });
 }
 
+#[expect(clippy::too_many_lines, reason = "parses LDtk levels, IntGrid/Tile layers, and entity instances without duplicating entity layers")]
 fn parse_ldtk(text: &str) -> Result<GameDoc> {
     let val: JsonValue = serde_json::from_str(text).map_err(|e| Error::codec("ldtk", e.to_string()))?;
     let Some(levels) = val.get("levels").and_then(JsonValue::as_array) else {
@@ -816,6 +852,8 @@ fn parse_ldtk(text: &str) -> Result<GameDoc> {
     if let Some(ver) = val.get("jsonVersion").and_then(JsonValue::as_str) {
         doc.metadata.insert("ldtk.version".to_owned(), ver.to_owned());
     }
+    doc.metadata
+        .insert("ldtk.level_count".to_owned(), levels.len().to_string());
     doc.tile_width = val
         .get("defaultGridSize")
         .and_then(JsonValue::as_u64)
@@ -837,11 +875,17 @@ fn parse_ldtk(text: &str) -> Result<GameDoc> {
                     .and_then(JsonValue::as_str)
                     .unwrap_or("Layer")
                     .to_owned();
+                let ltype = l.get("__type").and_then(JsonValue::as_str).unwrap_or("");
                 let cw = l.get("__cWid").and_then(JsonValue::as_u64).unwrap_or(u64::from(doc.width)) as u32;
                 let ch = l.get("__cHei").and_then(JsonValue::as_u64).unwrap_or(u64::from(doc.height)) as u32;
+                let grid_size = l
+                    .get("__gridSize")
+                    .and_then(JsonValue::as_u64)
+                    .unwrap_or(u64::from(doc.tile_width.max(1)))
+                    .max(1) as u32;
                 let visible = l.get("visible").and_then(JsonValue::as_bool).unwrap_or(true);
                 let opacity = l.get("__opacity").and_then(JsonValue::as_f64).unwrap_or(1.0);
-                let tiles: Vec<u32> = l
+                let mut tiles: Vec<u32> = l
                     .get("intGridCsv")
                     .and_then(JsonValue::as_array)
                     .map(|arr| {
@@ -851,17 +895,49 @@ fn parse_ldtk(text: &str) -> Result<GameDoc> {
                             .collect()
                     })
                     .unwrap_or_default();
-                doc.layers.push(GameLayer {
-                    id: (idx + 1) as u32,
-                    name,
-                    width: cw.max(1),
-                    height: ch.max(1),
-                    visible,
-                    opacity,
-                    tiles,
-                });
+                if tiles.is_empty() {
+                    let tile_arr = l
+                        .get("gridTiles")
+                        .and_then(JsonValue::as_array)
+                        .filter(|a| !a.is_empty())
+                        .or_else(|| {
+                            l.get("autoLayerTiles")
+                                .and_then(JsonValue::as_array)
+                                .filter(|a| !a.is_empty())
+                        });
+                    if let Some(arr) = tile_arr {
+                        let cell_count = ((cw.max(1) as usize).saturating_mul(ch.max(1) as usize)).min(MAX_GAME_ITEMS);
+                        tiles = vec![0u32; cell_count];
+                        for t in arr.iter().take(MAX_GAME_ITEMS) {
+                            let tid = t.get("t").and_then(JsonValue::as_u64).unwrap_or(1) as u32;
+                            if let Some(px) = t.get("px").and_then(JsonValue::as_array) {
+                                let tx = px.first().and_then(JsonValue::as_u64).unwrap_or(0) as u32 / grid_size;
+                                let ty = px.get(1).and_then(JsonValue::as_u64).unwrap_or(0) as u32 / grid_size;
+                                let flat = (ty as usize)
+                                    .saturating_mul(cw.max(1) as usize)
+                                    .saturating_add(tx as usize);
+                                if flat < tiles.len() {
+                                    tiles[flat] = tid.max(1);
+                                }
+                            }
+                        }
+                    }
+                }
+                let ents = l.get("entityInstances").and_then(JsonValue::as_array);
+                let is_entities_only = ltype.eq_ignore_ascii_case("Entities") && tiles.is_empty();
+                if !is_entities_only || !visible {
+                    doc.layers.push(GameLayer {
+                        id: (idx + 1) as u32,
+                        name,
+                        width: cw.max(1),
+                        height: ch.max(1),
+                        visible,
+                        opacity,
+                        tiles,
+                    });
+                }
 
-                if let Some(ents) = l.get("entityInstances").and_then(JsonValue::as_array) {
+                if let Some(ents) = ents {
                     for ent in ents.iter().take(MAX_GAME_ITEMS) {
                         let ename = ent
                             .get("__identifier")
@@ -880,10 +956,13 @@ fn parse_ldtk(text: &str) -> Result<GameDoc> {
                             y,
                             width: ew,
                             height: eh,
+                            xoffset: 0,
+                            yoffset: 0,
                             xadvance: 0,
                             rotated: false,
                             index: -1,
                             kind: "entity".to_owned(),
+                            entity_type: String::new(),
                         });
                     }
                 }
@@ -1034,6 +1113,9 @@ fn parse_aseprite(bytes: &[u8]) -> Result<GameDoc> {
 }
 
 fn parse_bmfont(text: &str) -> Result<GameDoc> {
+    if text.trim_start().starts_with('<') {
+        return parse_bmfont_xml(text);
+    }
     let mut doc = GameDoc::new("BMFont Atlas");
     let mut saw_bmf = false;
 
@@ -1050,11 +1132,15 @@ fn parse_bmfont(text: &str) -> Result<GameDoc> {
         match tag {
             "info" => {
                 saw_bmf = true;
-                if let Some(face) = kv.get("face") {
-                    doc.metadata.insert("bmfont.face".to_owned(), face.clone());
-                }
-                if let Some(size) = kv.get("size") {
-                    doc.metadata.insert("bmfont.size".to_owned(), size.clone());
+                for (k, meta_k) in [
+                    ("face", "bmfont.face"),
+                    ("size", "bmfont.size"),
+                    ("padding", "bmfont.padding"),
+                    ("spacing", "bmfont.spacing"),
+                ] {
+                    if let Some(val) = kv.get(k) {
+                        doc.metadata.insert(meta_k.to_owned(), val.clone());
+                    }
                 }
             }
             "common" => {
@@ -1064,34 +1150,19 @@ fn parse_bmfont(text: &str) -> Result<GameDoc> {
                 if let Some(lh) = kv.get("lineHeight") {
                     doc.metadata.insert("bmfont.lineHeight".to_owned(), lh.clone());
                 }
+                if let Some(base) = kv.get("base") {
+                    doc.metadata.insert("bmfont.base".to_owned(), base.clone());
+                }
             }
             "page" => {
                 saw_bmf = true;
                 if let Some(file) = kv.get("file") {
-                    doc.metadata.insert("bmfont.page".to_owned(), file.clone());
+                    doc.metadata.entry("bmfont.page".to_owned()).or_insert_with(|| file.clone());
                 }
             }
             "char" => {
                 saw_bmf = true;
-                if doc.regions.len() >= MAX_GAME_ITEMS {
-                    continue;
-                }
-                let id = kv.get("id").and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-                let ch_name = char::from_u32(id)
-                    .filter(|c| !c.is_control())
-                    .map_or_else(|| format!("U+{id:04X}"), |c| c.to_string());
-                doc.regions.push(GameRegion {
-                    name: ch_name,
-                    id,
-                    x: kv.get("x").and_then(|s| s.parse().ok()).unwrap_or(0),
-                    y: kv.get("y").and_then(|s| s.parse().ok()).unwrap_or(0),
-                    width: kv.get("width").and_then(|s| s.parse().ok()).unwrap_or(0),
-                    height: kv.get("height").and_then(|s| s.parse().ok()).unwrap_or(0),
-                    xadvance: kv.get("xadvance").and_then(|s| s.parse().ok()).unwrap_or(0),
-                    rotated: false,
-                    index: -1,
-                    kind: "glyph".to_owned(),
-                });
+                push_bmfont_glyph(&kv, &mut doc);
             }
             "kerning" => {
                 saw_bmf = true;
@@ -1112,32 +1183,137 @@ fn parse_bmfont(text: &str) -> Result<GameDoc> {
     Ok(doc)
 }
 
+fn parse_bmfont_xml(text: &str) -> Result<GameDoc> {
+    let mut reader = Reader::from_str(text);
+    reader.config_mut().trim_text(true);
+    let mut doc = GameDoc::new("BMFont Atlas");
+    let mut saw_bmf = false;
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e) | Event::Empty(e)) => {
+                let tag = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let kv = collect_xml_attrs(&e);
+                match tag.as_str() {
+                    "info" => {
+                        saw_bmf = true;
+                        for (k, meta_k) in [
+                            ("face", "bmfont.face"),
+                            ("size", "bmfont.size"),
+                            ("padding", "bmfont.padding"),
+                            ("spacing", "bmfont.spacing"),
+                        ] {
+                            if let Some(val) = kv.get(k) {
+                                doc.metadata.insert(meta_k.to_owned(), val.clone());
+                            }
+                        }
+                    }
+                    "common" => {
+                        saw_bmf = true;
+                        doc.width = kv.get("scaleW").and_then(|s| s.parse().ok()).unwrap_or(256);
+                        doc.height = kv.get("scaleH").and_then(|s| s.parse().ok()).unwrap_or(256);
+                        if let Some(lh) = kv.get("lineHeight") {
+                            doc.metadata.insert("bmfont.lineHeight".to_owned(), lh.clone());
+                        }
+                        if let Some(base) = kv.get("base") {
+                            doc.metadata.insert("bmfont.base".to_owned(), base.clone());
+                        }
+                    }
+                    "page" => {
+                        saw_bmf = true;
+                        if let Some(file) = kv.get("file") {
+                            doc.metadata.entry("bmfont.page".to_owned()).or_insert_with(|| file.clone());
+                        }
+                    }
+                    "char" => {
+                        saw_bmf = true;
+                        push_bmfont_glyph(&kv, &mut doc);
+                    }
+                    "kerning" => {
+                        saw_bmf = true;
+                        if doc.kernings.len() < MAX_GAME_ITEMS {
+                            let first = kv.get("first").and_then(|s| s.parse().ok()).unwrap_or(0);
+                            let second = kv.get("second").and_then(|s| s.parse().ok()).unwrap_or(0);
+                            let amount = kv.get("amount").and_then(|s| s.parse().ok()).unwrap_or(0);
+                            doc.kernings.push((first, second, amount));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(Error::codec("bmfont", format!("malformed BMFont XML: {e}"))),
+            _ => {}
+        }
+        buf.clear();
+    }
+    if !saw_bmf {
+        return Err(Error::codec("bmfont", "no valid BMFont XML records found"));
+    }
+    Ok(doc)
+}
+
+fn push_bmfont_glyph(kv: &BTreeMap<String, String>, doc: &mut GameDoc) {
+    if doc.regions.len() >= MAX_GAME_ITEMS {
+        return;
+    }
+    let id = kv.get("id").and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let ch_name = char::from_u32(id)
+        .filter(|c| !c.is_control())
+        .map_or_else(|| format!("U+{id:04X}"), |c| c.to_string());
+    doc.regions.push(GameRegion {
+        name: ch_name,
+        id,
+        x: kv.get("x").and_then(|s| s.parse().ok()).unwrap_or(0),
+        y: kv.get("y").and_then(|s| s.parse().ok()).unwrap_or(0),
+        width: kv.get("width").and_then(|s| s.parse().ok()).unwrap_or(0),
+        height: kv.get("height").and_then(|s| s.parse().ok()).unwrap_or(0),
+        xoffset: kv.get("xoffset").and_then(|s| s.parse().ok()).unwrap_or(0),
+        yoffset: kv.get("yoffset").and_then(|s| s.parse().ok()).unwrap_or(0),
+        xadvance: kv.get("xadvance").and_then(|s| s.parse().ok()).unwrap_or(0),
+        rotated: false,
+        index: -1,
+        kind: "glyph".to_owned(),
+        entity_type: String::new(),
+    });
+}
+
+#[expect(clippy::too_many_lines, reason = "parses Spine 3.x and 4.x multi-page texture atlases including bounds/offsets")]
 fn parse_atlas(text: &str) -> Result<GameDoc> {
     let mut doc = GameDoc::new("Texture Atlas");
     let mut cur: Option<GameRegion> = None;
-    let mut saw_page = false;
+    let mut page_count = 0usize;
+    let mut in_page_header = false;
 
     for raw in text.lines() {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
+            if let Some(prev) = cur.take() {
+                doc.regions.push(prev);
+            }
+            in_page_header = false;
             continue;
         }
         let is_indented = raw.starts_with(' ') || raw.starts_with('\t');
         if let Some((k, v)) = trimmed.split_once(':') {
             let key = k.trim();
             let val = v.trim();
-            if !is_indented && cur.is_none() {
+            if (!is_indented && cur.is_none()) || in_page_header {
                 match key {
                     "size" => {
                         if let Some((w, h)) = parse_u32_pair(val) {
-                            doc.width = w;
-                            doc.height = h;
-                            saw_page = true;
+                            doc.width = doc.width.max(w);
+                            doc.height = doc.height.max(h);
+                            if page_count == 0 {
+                                page_count = 1;
+                            }
                         }
                     }
-                    "format" | "filter" | "repeat" => {
-                        doc.metadata.insert(format!("atlas.{key}"), val.to_owned());
-                        saw_page = true;
+                    "format" | "filter" | "repeat" | "pma" | "scale" => {
+                        doc.metadata.entry(format!("atlas.{key}")).or_insert_with(|| val.to_owned());
+                        if page_count == 0 {
+                            page_count = 1;
+                        }
                     }
                     _ => {}
                 }
@@ -1155,8 +1331,40 @@ fn parse_atlas(text: &str) -> Result<GameDoc> {
                             reg.height = h;
                         }
                     }
+                    "bounds" => {
+                        let nums: Vec<u32> = val
+                            .split(',')
+                            .filter_map(|s| s.trim().parse::<u32>().ok())
+                            .collect();
+                        if nums.len() >= 4 {
+                            reg.x = nums[0];
+                            reg.y = nums[1];
+                            reg.width = nums[2];
+                            reg.height = nums[3];
+                        }
+                    }
+                    "offsets" => {
+                        let nums: Vec<i32> = val
+                            .split(',')
+                            .filter_map(|s| s.trim().parse::<i32>().ok())
+                            .collect();
+                        if nums.len() >= 2 {
+                            reg.xoffset = nums[0];
+                            reg.yoffset = nums[1];
+                        }
+                    }
+                    "offset" => {
+                        let nums: Vec<i32> = val
+                            .split(',')
+                            .filter_map(|s| s.trim().parse::<i32>().ok())
+                            .collect();
+                        if nums.len() >= 2 {
+                            reg.xoffset = nums[0];
+                            reg.yoffset = nums[1];
+                        }
+                    }
                     "rotate" => {
-                        reg.rotated = val.eq_ignore_ascii_case("true") || val == "90";
+                        reg.rotated = val.eq_ignore_ascii_case("true") || val == "90" || val == "270";
                     }
                     "index" => {
                         reg.index = val.parse().unwrap_or(-1);
@@ -1171,11 +1379,20 @@ fn parse_atlas(text: &str) -> Result<GameDoc> {
                     ext.eq_ignore_ascii_case("png")
                         || ext.eq_ignore_ascii_case("webp")
                         || ext.eq_ignore_ascii_case("jpg")
+                        || ext.eq_ignore_ascii_case("jpeg")
+                        || ext.eq_ignore_ascii_case("ktx2")
                 });
-            if !saw_page && is_img_page {
-                doc.metadata.insert("atlas.page".to_owned(), trimmed.to_owned());
-                saw_page = true;
+            if is_img_page {
+                if let Some(prev) = cur.take() {
+                    doc.regions.push(prev);
+                }
+                page_count += 1;
+                doc.metadata
+                    .entry("atlas.page".to_owned())
+                    .or_insert_with(|| trimmed.to_owned());
+                in_page_header = true;
             } else {
+                in_page_header = false;
                 if let Some(prev) = cur.take() {
                     doc.regions.push(prev);
                 }
@@ -1187,10 +1404,13 @@ fn parse_atlas(text: &str) -> Result<GameDoc> {
                         y: 0,
                         width: 0,
                         height: 0,
+                        xoffset: 0,
+                        yoffset: 0,
                         xadvance: 0,
                         rotated: false,
                         index: -1,
                         kind: "sprite".to_owned(),
+                        entity_type: String::new(),
                     });
                 }
             }
@@ -1199,8 +1419,12 @@ fn parse_atlas(text: &str) -> Result<GameDoc> {
     if let Some(last) = cur.take() {
         doc.regions.push(last);
     }
+    if page_count > 1 {
+        doc.metadata
+            .insert("atlas.pages".to_owned(), page_count.to_string());
+    }
 
-    if !saw_page && doc.regions.is_empty() {
+    if page_count == 0 && doc.regions.is_empty() {
         return Err(Error::codec("atlas", "no valid Spine/libGDX texture atlas pages or regions found"));
     }
     Ok(doc)
@@ -1240,9 +1464,13 @@ fn parse_mtl(text: &str) -> Result<GameDoc> {
                         } else {
                             name
                         },
+                        ka: None,
                         kd: [0.8, 0.8, 0.8],
                         ks: [0.5, 0.5, 0.5],
+                        ke: None,
                         ns: 64.0,
+                        ni: None,
+                        illum: None,
                         opacity: 1.0,
                         roughness: 0.5,
                         metallic: 0.0,
@@ -1250,14 +1478,20 @@ fn parse_mtl(text: &str) -> Result<GameDoc> {
                     });
                 }
             }
-            "Kd" | "Ks" => {
+            "Ka" | "Kd" | "Ks" | "Ke" => {
                 if let Some(mat) = cur.as_mut() {
-                    let vals: Vec<f64> = parts.filter_map(|s| s.parse().ok()).filter(|v: &f64| v.is_finite()).collect();
+                    let vals: Vec<f64> = parts
+                        .filter_map(|s| s.parse().ok())
+                        .filter(|v: &f64| v.is_finite())
+                        .collect();
                     if vals.len() >= 3 {
-                        if cmd == "Kd" {
-                            mat.kd = [vals[0], vals[1], vals[2]];
-                        } else {
-                            mat.ks = [vals[0], vals[1], vals[2]];
+                        let rgb = [vals[0], vals[1], vals[2]];
+                        match cmd {
+                            "Ka" => mat.ka = Some(rgb),
+                            "Kd" => mat.kd = rgb,
+                            "Ks" => mat.ks = rgb,
+                            "Ke" => mat.ke = Some(rgb),
+                            _ => {}
                         }
                     }
                 }
@@ -1267,6 +1501,20 @@ fn parse_mtl(text: &str) -> Result<GameDoc> {
                     && let Some(v) = parts.next().and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite())
                 {
                     mat.ns = v;
+                }
+            }
+            "Ni" => {
+                if let Some(mat) = cur.as_mut()
+                    && let Some(v) = parts.next().and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite())
+                {
+                    mat.ni = Some(v);
+                }
+            }
+            "illum" => {
+                if let Some(mat) = cur.as_mut()
+                    && let Some(v) = parts.next().and_then(|s| s.parse::<u8>().ok())
+                {
+                    mat.illum = Some(v);
                 }
             }
             "d" => {
@@ -1297,7 +1545,22 @@ fn parse_mtl(text: &str) -> Result<GameDoc> {
                     mat.metallic = v;
                 }
             }
-            "map_Kd" | "map_Ks" | "map_Bump" | "bump" | "norm" | "map_Pr" | "map_Pm" | "map_Roughness" | "map_Metallic" => {
+            "map_Ka"
+            | "map_Kd"
+            | "map_Ks"
+            | "map_Ke"
+            | "map_Ns"
+            | "map_d"
+            | "map_Bump"
+            | "bump"
+            | "norm"
+            | "disp"
+            | "refl"
+            | "map_Pr"
+            | "map_Pm"
+            | "map_Roughness"
+            | "map_Metallic"
+            | "map_Ao" => {
                 if let Some(mat) = cur.as_mut() {
                     let path = parts.collect::<Vec<_>>().join(" ");
                     mat.maps.insert(cmd.to_owned(), path);
@@ -1338,6 +1601,7 @@ fn parse_yarn(text: &str) -> Result<GameDoc> {
                 cur = Some(GameDialogueNode {
                     title: rest.trim().to_owned(),
                     tags: Vec::new(),
+                    position: None,
                     lines: Vec::new(),
                     jumps: Vec::new(),
                     choice_count: 0,
@@ -1348,6 +1612,13 @@ fn parse_yarn(text: &str) -> Result<GameDoc> {
                         .split_whitespace()
                         .map(ToOwned::to_owned)
                         .collect();
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("position:") {
+                if let Some(node) = cur.as_mut() {
+                    let pos = rest.trim();
+                    if !pos.is_empty() {
+                        node.position = Some(pos.to_owned());
+                    }
                 }
             } else if trimmed == "---" && cur.is_some() {
                 in_body = true;
@@ -1365,16 +1636,10 @@ fn parse_yarn(text: &str) -> Result<GameDoc> {
             if trimmed.starts_with("->") {
                 node.choice_count += 1;
             }
-            if let Some(start) = trimmed.find("<<jump ") {
-                let after = &trimmed[start + 7..];
-                if let Some(end) = after.find(">>") {
-                    let target = after[..end].trim();
-                    if !target.is_empty() {
-                        node.jumps.push(target.to_owned());
-                    }
-                }
-            }
-            node.lines.push(trimmed.to_owned());
+            extract_yarn_targets(trimmed, "<<jump ", &mut node.jumps);
+            extract_yarn_targets(trimmed, "<<detour ", &mut node.jumps);
+            // Preserve leading indentation (significant in Yarn choice/if blocks)
+            node.lines.push(raw.trim_end().to_owned());
         }
     }
     if let Some(last) = cur.take() {
@@ -1385,6 +1650,21 @@ fn parse_yarn(text: &str) -> Result<GameDoc> {
         return Err(Error::codec("yarn", "no Yarn Spinner 'title:' dialogue nodes found"));
     }
     Ok(doc)
+}
+
+fn extract_yarn_targets(line: &str, cmd_prefix: &str, out: &mut Vec<String>) {
+    let mut rest = line;
+    while let Some(start) = rest.find(cmd_prefix) {
+        let after = &rest[start + cmd_prefix.len()..];
+        let Some(end) = after.find(">>") else {
+            break;
+        };
+        let target = after[..end].trim();
+        if !target.is_empty() && !out.iter().any(|t| t == target) {
+            out.push(target.to_owned());
+        }
+        rest = &after[end + 2..];
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1404,11 +1684,32 @@ fn apply_scale_voxels(doc: &mut GameDoc, factor: f64) -> usize {
         doc.height = ((f64::from(doc.height.max(1)) * f).round() as u32).clamp(1, 255);
         doc.depth = ((f64::from(doc.depth.max(1)) * f).round() as u32).clamp(1, 255);
         let mut dedup = BTreeMap::new();
-        for v in &doc.voxels {
-            let nx = ((f64::from(v.x) * f).floor() as u32).min(254) as u8;
-            let ny = ((f64::from(v.y) * f).floor() as u32).min(254) as u8;
-            let nz = ((f64::from(v.z) * f).floor() as u32).min(254) as u8;
-            dedup.entry((nx, ny, nz)).or_insert(v.color_index);
+        if f > 1.0 {
+            'outer: for v in &doc.voxels {
+                let x0 = ((f64::from(v.x) * f).floor() as u32).min(254);
+                let x1 = ((f64::from(u32::from(v.x) + 1) * f).floor() as u32).clamp(x0 + 1, 255);
+                let y0 = ((f64::from(v.y) * f).floor() as u32).min(254);
+                let y1 = ((f64::from(u32::from(v.y) + 1) * f).floor() as u32).clamp(y0 + 1, 255);
+                let z0 = ((f64::from(v.z) * f).floor() as u32).min(254);
+                let z1 = ((f64::from(u32::from(v.z) + 1) * f).floor() as u32).clamp(z0 + 1, 255);
+                for nx in x0..x1 {
+                    for ny in y0..y1 {
+                        for nz in z0..z1 {
+                            if dedup.len() >= MAX_VOXELS {
+                                break 'outer;
+                            }
+                            dedup.entry((nx as u8, ny as u8, nz as u8)).or_insert(v.color_index);
+                        }
+                    }
+                }
+            }
+        } else {
+            for v in &doc.voxels {
+                let nx = ((f64::from(v.x) * f).floor() as u32).min(254) as u8;
+                let ny = ((f64::from(v.y) * f).floor() as u32).min(254) as u8;
+                let nz = ((f64::from(v.z) * f).floor() as u32).min(254) as u8;
+                dedup.entry((nx, ny, nz)).or_insert(v.color_index);
+            }
         }
         doc.voxels = dedup
             .into_iter()
@@ -1443,7 +1744,22 @@ fn apply_trim_mocap(doc: &mut GameDoc, start_frame: usize, end_frame: Option<usi
         let s = start_frame.min(len);
         let e = end_frame.map_or(len, |v| v.clamp(s, len));
         doc.frame_durations_ms = doc.frame_durations_ms[s..e].to_vec();
-        return doc.frame_durations_ms.len();
+        let new_len = doc.frame_durations_ms.len();
+        if new_len == 0 {
+            doc.tags.clear();
+        } else {
+            let s_u16 = s.min(usize::from(u16::MAX)) as u16;
+            let e_excl = e.min(usize::from(u16::MAX)) as u16;
+            doc.tags.retain_mut(|(_, from, to)| {
+                if *to < s_u16 || *from >= e_excl {
+                    return false;
+                }
+                *from = from.saturating_sub(s_u16);
+                *to = (*to).min(e_excl.saturating_sub(1)).saturating_sub(s_u16);
+                true
+            });
+        }
+        return new_len;
     }
     0
 }
@@ -1456,6 +1772,11 @@ fn apply_resample_mocap(doc: &mut GameDoc, target_fps: f64) -> usize {
         let dur_secs = (src_len as f64) / src_fps;
         let dst_len = ((dur_secs * dst_fps).round() as usize).clamp(2, MAX_FRAMES);
         let max_idx = (src_len - 1) as f64;
+        let rot_flags: Vec<bool> = doc
+            .bones
+            .iter()
+            .flat_map(|b| b.channels.iter().map(|c| c.to_ascii_lowercase().contains("rotation")))
+            .collect();
         let mut out = Vec::with_capacity(dst_len);
         for i in 0..dst_len {
             let src_pos = ((i as f64) * src_fps / dst_fps).clamp(0.0, max_idx);
@@ -1467,13 +1788,22 @@ fn apply_resample_mocap(doc: &mut GameDoc, target_fps: f64) -> usize {
             let n = fa.len().min(fb.len());
             let mut row = Vec::with_capacity(n);
             for k in 0..n {
-                row.push(round2(fa[k] * (1.0 - frac) + fb[k] * frac));
+                let val = if rot_flags.get(k).copied().unwrap_or(false) {
+                    lerp_angle_deg(fa[k], fb[k], frac)
+                } else {
+                    fa[k] * (1.0 - frac) + fb[k] * frac
+                };
+                row.push(round2(val));
             }
             out.push(row);
         }
         doc.motion_frames = out;
         doc.fps = round2(dst_fps);
         return doc.motion_frames.len();
+    }
+    if doc.motion_frames.len() == 1 {
+        doc.fps = round2(dst_fps);
+        return 1;
     }
     if !doc.frame_durations_ms.is_empty() {
         let new_ms = (1000.0 / dst_fps).round().clamp(1.0, 60_000.0) as u16;
@@ -1482,6 +1812,14 @@ fn apply_resample_mocap(doc: &mut GameDoc, target_fps: f64) -> usize {
         return doc.frame_durations_ms.len();
     }
     0
+}
+
+fn lerp_angle_deg(a: f64, b: f64, t: f64) -> f64 {
+    let mut delta = (b - a).rem_euclid(360.0);
+    if delta > 180.0 {
+        delta -= 360.0;
+    }
+    a + delta * t
 }
 
 fn apply_prune_unused(doc: &mut GameDoc) -> usize {
@@ -1533,36 +1871,103 @@ fn apply_prune_unused(doc: &mut GameDoc) -> usize {
 
 fn apply_quantize_palette(doc: &mut GameDoc, max_colors: usize) -> usize {
     let cap = max_colors.clamp(2, 256);
-    if doc.palette.len() <= cap {
-        return doc.palette.len();
+    if doc.palette.is_empty() {
+        return 0;
     }
     let old = doc.palette.clone();
-    let mut reduced = Vec::with_capacity(cap);
-    for i in 0..cap {
-        let src_idx = (i * old.len()) / cap;
-        reduced.push(old[src_idx]);
-    }
-    for v in &mut doc.voxels {
-        let c = old
-            .get(usize::from(v.color_index))
-            .copied()
-            .unwrap_or([200, 200, 200, 255]);
-        let mut best_i = 1usize.min(reduced.len() - 1);
-        let mut best_d = u32::MAX;
-        for (idx, p) in reduced.iter().enumerate().skip(1) {
-            let dr = i32::from(c[0]) - i32::from(p[0]);
-            let dg = i32::from(c[1]) - i32::from(p[1]);
-            let db = i32::from(c[2]) - i32::from(p[2]);
-            let d = (dr * dr + dg * dg + db * db) as u32;
-            if d < best_d {
-                best_d = d;
-                best_i = idx;
+    if !doc.voxels.is_empty() {
+        // Prioritize active voxel colors by frequency, then farthest-point color diversity
+        let mut counts: BTreeMap<u8, usize> = BTreeMap::new();
+        for v in &doc.voxels {
+            *counts.entry(v.color_index).or_insert(0) += 1;
+        }
+        let mut active: Vec<([u8; 4], usize)> = counts
+            .into_iter()
+            .filter_map(|(idx, freq)| old.get(usize::from(idx)).copied().map(|c| (c, freq)))
+            .collect();
+        active.sort_by_key(|a| std::cmp::Reverse(a.1));
+
+        let color_budget = cap.min(255);
+        let mut chosen: Vec<[u8; 4]> = Vec::with_capacity(color_budget);
+        if let Some((first, _)) = active.first() {
+            chosen.push(*first);
+        }
+        while chosen.len() < color_budget && chosen.len() < active.len() {
+            let mut best_cand: Option<[u8; 4]> = None;
+            let mut best_score = 0u64;
+            for &(cand, freq) in &active {
+                if chosen.contains(&cand) {
+                    continue;
+                }
+                let min_dist = chosen
+                    .iter()
+                    .map(|p| rgb_dist_sq(cand, *p))
+                    .min()
+                    .unwrap_or(u32::MAX);
+                let score = u64::from(min_dist).saturating_mul((freq as u64).max(1));
+                if score >= best_score {
+                    best_score = score;
+                    best_cand = Some(cand);
+                }
+            }
+            if let Some(c) = best_cand {
+                chosen.push(c);
+            } else {
+                break;
             }
         }
-        v.color_index = best_i as u8;
+
+        // Preserve VOX index 0 as transparent sentinel
+        let mut reduced = Vec::with_capacity(chosen.len() + 1);
+        reduced.push([0, 0, 0, 0]);
+        reduced.extend(chosen);
+
+        for v in &mut doc.voxels {
+            let c = old
+                .get(usize::from(v.color_index))
+                .copied()
+                .unwrap_or([200, 200, 200, 255]);
+            let mut best_i = 1usize.min(reduced.len().saturating_sub(1));
+            let mut best_d = u32::MAX;
+            for (idx, p) in reduced.iter().enumerate().skip(1) {
+                let d = rgb_dist_sq(c, *p);
+                if d < best_d {
+                    best_d = d;
+                    best_i = idx;
+                }
+            }
+            v.color_index = best_i as u8;
+        }
+        doc.palette = reduced;
+        return doc.palette.len().saturating_sub(1);
+    }
+
+    if old.len() <= cap {
+        return old.len();
+    }
+    let mut reduced = Vec::with_capacity(cap);
+    reduced.push(old[0]);
+    while reduced.len() < cap {
+        let mut best_c = old[0];
+        let mut best_d = 0u32;
+        for &cand in &old {
+            let d = reduced.iter().map(|p| rgb_dist_sq(cand, *p)).min().unwrap_or(0);
+            if d >= best_d {
+                best_d = d;
+                best_c = cand;
+            }
+        }
+        reduced.push(best_c);
     }
     doc.palette = reduced;
     doc.palette.len()
+}
+
+fn rgb_dist_sq(a: [u8; 4], b: [u8; 4]) -> u32 {
+    let dr = i32::from(a[0]) - i32::from(b[0]);
+    let dg = i32::from(a[1]) - i32::from(b[1]);
+    let db = i32::from(a[2]) - i32::from(b[2]);
+    (dr * dr + dg * dg + db * db) as u32
 }
 
 fn apply_filter_regions(doc: &mut GameDoc, query: Option<&str>, min_size: Option<u32>) -> usize {
@@ -1641,6 +2046,24 @@ fn apply_normalize_pbr(doc: &mut GameDoc) -> usize {
         if (ns - mat.ns).abs() > f64::EPSILON {
             mat.ns = round2(ns);
             dirty = true;
+        }
+        if let Some(ka) = &mut mat.ka {
+            for c in ka {
+                let clamped = c.clamp(0.0, 1.0);
+                if (clamped - *c).abs() > f64::EPSILON {
+                    *c = round2(clamped);
+                    dirty = true;
+                }
+            }
+        }
+        if let Some(ke) = &mut mat.ke {
+            for c in ke {
+                let clamped = c.clamp(0.0, 1.0);
+                if (clamped - *c).abs() > f64::EPSILON {
+                    *c = round2(clamped);
+                    dirty = true;
+                }
+            }
         }
         for path in mat.maps.values_mut() {
             if path.contains('\\') {
@@ -1728,12 +2151,23 @@ pub(crate) fn build_game_info(doc: &GameDoc) -> GameInfo {
             }
         }
     }
-    // 3. MTL Windows backslash paths or out-of-range PBR values
+    // 3. MTL Windows backslash paths or out-of-range PBR scalars
     for mat in &doc.materials {
         for (slot, path) in &mat.maps {
             if (path.is_empty() || path.contains('\\')) && ref_issues.len() < 16 {
                 ref_issues.push(format!("mtl '{}' {slot}: non-portable path '{path}'", mat.name));
             }
+        }
+        let pbr_oob = mat.kd.iter().any(|&c| !(0.0..=1.0).contains(&c))
+            || mat.ks.iter().any(|&c| !(0.0..=1.0).contains(&c))
+            || !(0.0..=1.0).contains(&mat.roughness)
+            || !(0.0..=1.0).contains(&mat.metallic)
+            || !(0.0..=1.0).contains(&mat.opacity);
+        if pbr_oob && ref_issues.len() < 16 {
+            ref_issues.push(format!(
+                "mtl '{}': out-of-range PBR scalar (Pr={:.2}, Pm={:.2}, d={:.2})",
+                mat.name, mat.roughness, mat.metallic, mat.opacity
+            ));
         }
     }
 
@@ -1941,12 +2375,33 @@ fn encode_bvh(doc: &GameDoc) -> Vec<u8> {
     };
 
     let mut out = String::from("HIERARCHY\n");
-    write_bvh_bone(&bones, 0, 0, &mut out);
+    let roots: Vec<usize> = bones
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| b.parent.is_none().then_some(i))
+        .collect();
+    if roots.is_empty() {
+        write_bvh_bone(&bones, 0, 0, &mut out);
+    } else {
+        for r in roots {
+            write_bvh_bone(&bones, r, 0, &mut out);
+        }
+    }
     let total_ch: usize = bones.iter().map(|b| b.channels.len()).sum();
+    let frame_width = total_ch.max(1);
     let frames: Vec<Vec<f64>> = if doc.motion_frames.is_empty() {
         vec![vec![0.0; total_ch.max(6)]]
     } else {
-        doc.motion_frames.clone()
+        doc.motion_frames
+            .iter()
+            .map(|row| {
+                let mut norm = row.iter().copied().take(frame_width).collect::<Vec<_>>();
+                while norm.len() < frame_width {
+                    norm.push(0.0);
+                }
+                norm
+            })
+            .collect()
     };
     let fps = if doc.fps > 0.0 { doc.fps } else { 30.0 };
     let _ = writeln!(out, "MOTION\nFrames: {}\nFrame Time: {:.6}", frames.len(), 1.0 / fps);
@@ -1999,9 +2454,20 @@ fn encode_tmx(doc: &GameDoc) -> Vec<u8> {
     let h = doc.height.clamp(1, 256);
     let tw = doc.tile_width.max(1);
     let th = doc.tile_height.max(1);
+    let orient = doc
+        .metadata
+        .get("tmx.orientation")
+        .map_or("orthogonal", String::as_str);
     let mut out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<map version=\"1.10\" orientation=\"orthogonal\" width=\"{w}\" height=\"{h}\" tilewidth=\"{tw}\" tileheight=\"{th}\">\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<map version=\"1.10\" orientation=\"{}\" width=\"{w}\" height=\"{h}\" tilewidth=\"{tw}\" tileheight=\"{th}\">\n",
+        xml_escape(orient)
     );
+    for c in &doc.comments {
+        let _ = writeln!(out, "  <!-- {} -->", c.replace("--", "- -"));
+    }
+    if let Some(ts) = doc.metadata.get("tmx.tileset") {
+        let _ = writeln!(out, "  <tileset firstgid=\"1\" source=\"{}\"/>", xml_escape(ts));
+    }
     let layers: Vec<GameLayer> = if doc.layers.is_empty() {
         vec![GameLayer {
             id: 1,
@@ -2017,9 +2483,14 @@ fn encode_tmx(doc: &GameDoc) -> Vec<u8> {
     };
     for l in &layers {
         let vis = if l.visible { "" } else { " visible=\"0\"" };
+        let opac = if (l.opacity - 1.0).abs() > 0.005 {
+            format!(" opacity=\"{:.2}\"", l.opacity.clamp(0.0, 1.0))
+        } else {
+            String::new()
+        };
         let _ = writeln!(
             out,
-            "  <layer id=\"{}\" name=\"{}\" width=\"{}\" height=\"{}\"{vis}>\n    <data encoding=\"csv\">",
+            "  <layer id=\"{}\" name=\"{}\" width=\"{}\" height=\"{}\"{vis}{opac}>\n    <data encoding=\"csv\">",
             l.id,
             xml_escape(&l.name),
             l.width.max(1),
@@ -2037,9 +2508,14 @@ fn encode_tmx(doc: &GameDoc) -> Vec<u8> {
     if !doc.regions.is_empty() {
         out.push_str("  <objectgroup id=\"99\" name=\"Entities\">\n");
         for r in &doc.regions {
+            let ty = if r.entity_type.is_empty() {
+                String::new()
+            } else {
+                format!(" type=\"{}\"", xml_escape(&r.entity_type))
+            };
             let _ = writeln!(
                 out,
-                "    <object id=\"{}\" name=\"{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
+                "    <object id=\"{}\" name=\"{}\"{ty} x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
                 r.id,
                 xml_escape(&r.name),
                 r.x,
@@ -2102,7 +2578,7 @@ fn encode_ldtk(doc: &GameDoc) -> Vec<u8> {
         }));
     }
     let root = json!({
-        "jsonVersion": "1.5.3",
+        "jsonVersion": doc.metadata.get("ldtk.version").map_or("1.5.3", String::as_str),
         "defaultGridSize": gs,
         "levels": [{
             "identifier": doc.metadata.get("ldtk.level").map_or("Level_0", String::as_str),
@@ -2116,9 +2592,16 @@ fn encode_ldtk(doc: &GameDoc) -> Vec<u8> {
         .into_bytes()
 }
 
+#[expect(clippy::too_many_lines, reason = "encodes Aseprite 128-byte binary header, layer (0x2004), tag (0x2018), and palette (0x2019) chunks")]
 fn encode_aseprite(doc: &GameDoc) -> Vec<u8> {
     let w = doc.width.clamp(1, 4096) as u16;
     let h = doc.height.clamp(1, 4096) as u16;
+    let color_depth: u16 = doc
+        .metadata
+        .get("aseprite.color_depth")
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|&d| matches!(d, 8 | 16 | 32))
+        .unwrap_or(32);
     let durations: Vec<u16> = if doc.frame_durations_ms.is_empty() {
         vec![100]
     } else {
@@ -2170,6 +2653,30 @@ fn encode_aseprite(doc: &GameDoc) -> Vec<u8> {
                 chunks_buf.extend_from_slice(&data);
                 chunk_count += 1;
             }
+            // Tags chunk (0x2018)
+            if !doc.tags.is_empty() {
+                let tags_slice = &doc.tags[..doc.tags.len().min(256)];
+                let mut tdata = Vec::with_capacity(10 + tags_slice.len() * 28);
+                tdata.extend_from_slice(&(tags_slice.len() as u16).to_le_bytes());
+                tdata.extend_from_slice(&[0u8; 8]);
+                for (name, from, to) in tags_slice {
+                    let nb = name.as_bytes();
+                    tdata.extend_from_slice(&from.to_le_bytes());
+                    tdata.extend_from_slice(&to.to_le_bytes());
+                    tdata.push(0); // loop direction: forward
+                    tdata.extend_from_slice(&0u16.to_le_bytes()); // repeat count
+                    tdata.extend_from_slice(&[0u8; 6]); // reserved
+                    tdata.extend_from_slice(&[56, 189, 248]); // RGB tag color
+                    tdata.push(0); // extra zero byte
+                    tdata.extend_from_slice(&(nb.len().min(usize::from(u16::MAX)) as u16).to_le_bytes());
+                    tdata.extend_from_slice(&nb[..nb.len().min(usize::from(u16::MAX))]);
+                }
+                let tsize = (6 + tdata.len()) as u32;
+                chunks_buf.extend_from_slice(&tsize.to_le_bytes());
+                chunks_buf.extend_from_slice(&0x2018u16.to_le_bytes());
+                chunks_buf.extend_from_slice(&tdata);
+                chunk_count += 1;
+            }
             // Palette chunk (0x2019)
             let pcount = pal.len().min(256);
             let mut pdata = Vec::with_capacity(20 + pcount * 6);
@@ -2204,7 +2711,7 @@ fn encode_aseprite(doc: &GameDoc) -> Vec<u8> {
     hdr[6..8].copy_from_slice(&(durations.len() as u16).to_le_bytes());
     hdr[8..10].copy_from_slice(&w.to_le_bytes());
     hdr[10..12].copy_from_slice(&h.to_le_bytes());
-    hdr[12..14].copy_from_slice(&32u16.to_le_bytes()); // RGBA
+    hdr[12..14].copy_from_slice(&color_depth.to_le_bytes());
     hdr[18..20].copy_from_slice(&durations[0].to_le_bytes());
     hdr.extend_from_slice(&frames_buf);
     hdr
@@ -2213,13 +2720,16 @@ fn encode_aseprite(doc: &GameDoc) -> Vec<u8> {
 fn encode_bmfont(doc: &GameDoc) -> Vec<u8> {
     let face = doc.metadata.get("bmfont.face").map_or("Export2Pixel", String::as_str);
     let size = doc.metadata.get("bmfont.size").map_or("16", String::as_str);
+    let padding = doc.metadata.get("bmfont.padding").map_or("0,0,0,0", String::as_str);
+    let spacing = doc.metadata.get("bmfont.spacing").map_or("1,1", String::as_str);
     let lh = doc.metadata.get("bmfont.lineHeight").map_or("20", String::as_str);
+    let base = doc.metadata.get("bmfont.base").map_or("14", String::as_str);
     let page = doc.metadata.get("bmfont.page").map_or("atlas_0.png", String::as_str);
     let sw = doc.width.max(128);
     let sh = doc.height.max(128);
     let mut out = format!(
-        "info face=\"{face}\" size={size} bold=0 italic=0 charset=\"\" unicode=1 stretchH=100 smooth=1 aa=1 padding=0,0,0,0 spacing=1,1\n\
-         common lineHeight={lh} base=14 scaleW={sw} scaleH={sh} pages=1 packed=0\n\
+        "info face=\"{face}\" size={size} bold=0 italic=0 charset=\"\" unicode=1 stretchH=100 smooth=1 aa=1 padding={padding} spacing={spacing}\n\
+         common lineHeight={lh} base={base} scaleW={sw} scaleH={sh} pages=1 packed=0\n\
          page id=0 file=\"{page}\"\n\
          chars count={}\n",
         doc.regions.len()
@@ -2227,12 +2737,14 @@ fn encode_bmfont(doc: &GameDoc) -> Vec<u8> {
     for r in &doc.regions {
         let _ = writeln!(
             out,
-            "char id={} x={} y={} width={} height={} xoffset=0 yoffset=0 xadvance={} page=0 chnl=15",
+            "char id={} x={} y={} width={} height={} xoffset={} yoffset={} xadvance={} page=0 chnl=15",
             r.id,
             r.x,
             r.y,
             r.width,
             r.height,
+            r.xoffset,
+            r.yoffset,
             if r.xadvance > 0 { r.xadvance } else { r.width as i32 }
         );
     }
@@ -2247,10 +2759,13 @@ fn encode_bmfont(doc: &GameDoc) -> Vec<u8> {
 
 fn encode_atlas(doc: &GameDoc) -> Vec<u8> {
     let page = doc.metadata.get("atlas.page").map_or("sprites.png", String::as_str);
+    let fmt = doc.metadata.get("atlas.format").map_or("RGBA8888", String::as_str);
+    let filter = doc.metadata.get("atlas.filter").map_or("Linear,Linear", String::as_str);
+    let repeat = doc.metadata.get("atlas.repeat").map_or("none", String::as_str);
     let sw = doc.width.max(128);
     let sh = doc.height.max(128);
     let mut out = format!(
-        "\n{page}\nsize: {sw},{sh}\nformat: RGBA8888\nfilter: Linear,Linear\nrepeat: none\n"
+        "\n{page}\nsize: {sw},{sh}\nformat: {fmt}\nfilter: {filter}\nrepeat: {repeat}\n"
     );
     let regs: Vec<GameRegion> = if doc.regions.is_empty() {
         vec![GameRegion {
@@ -2260,10 +2775,13 @@ fn encode_atlas(doc: &GameDoc) -> Vec<u8> {
             y: 0,
             width: 32,
             height: 32,
+            xoffset: 0,
+            yoffset: 0,
             xadvance: 32,
             rotated: false,
             index: -1,
             kind: "sprite".to_owned(),
+            entity_type: String::new(),
         }]
     } else {
         doc.regions.clone()
@@ -2271,8 +2789,8 @@ fn encode_atlas(doc: &GameDoc) -> Vec<u8> {
     for r in &regs {
         let _ = writeln!(
             out,
-            "{}\n  rotate: {}\n  xy: {}, {}\n  size: {}, {}\n  orig: {}, {}\n  offset: 0, 0\n  index: {}",
-            r.name, r.rotated, r.x, r.y, r.width, r.height, r.width, r.height, r.index
+            "{}\n  rotate: {}\n  xy: {}, {}\n  size: {}, {}\n  orig: {}, {}\n  offset: {}, {}\n  index: {}",
+            r.name, r.rotated, r.x, r.y, r.width, r.height, r.width, r.height, r.xoffset, r.yoffset, r.index
         );
     }
     out.into_bytes()
@@ -2286,9 +2804,13 @@ fn encode_mtl(doc: &GameDoc) -> Vec<u8> {
     let mats: Vec<GameMaterial> = if doc.materials.is_empty() {
         vec![GameMaterial {
             name: "DefaultPBR".to_owned(),
+            ka: None,
             kd: [0.8, 0.8, 0.8],
             ks: [0.5, 0.5, 0.5],
+            ke: None,
             ns: 64.0,
+            ni: None,
+            illum: None,
             opacity: 1.0,
             roughness: 0.5,
             metallic: 0.0,
@@ -2299,9 +2821,21 @@ fn encode_mtl(doc: &GameDoc) -> Vec<u8> {
     };
     for m in &mats {
         let _ = writeln!(out, "newmtl {}", m.name);
+        if let Some([ka0, ka1, ka2]) = m.ka {
+            let _ = writeln!(out, "Ka {ka0:.4} {ka1:.4} {ka2:.4}");
+        }
         let _ = writeln!(out, "Kd {:.4} {:.4} {:.4}", m.kd[0], m.kd[1], m.kd[2]);
         let _ = writeln!(out, "Ks {:.4} {:.4} {:.4}", m.ks[0], m.ks[1], m.ks[2]);
+        if let Some([ke0, ke1, ke2]) = m.ke {
+            let _ = writeln!(out, "Ke {ke0:.4} {ke1:.4} {ke2:.4}");
+        }
         let _ = writeln!(out, "Ns {:.2}", m.ns);
+        if let Some(ni) = m.ni {
+            let _ = writeln!(out, "Ni {ni:.4}");
+        }
+        if let Some(illum) = m.illum {
+            let _ = writeln!(out, "illum {illum}");
+        }
         let _ = writeln!(out, "d {:.4}", m.opacity);
         let _ = writeln!(out, "Pr {:.4}", m.roughness);
         let _ = writeln!(out, "Pm {:.4}", m.metallic);
@@ -2322,6 +2856,7 @@ fn encode_yarn(doc: &GameDoc) -> Vec<u8> {
         vec![GameDialogueNode {
             title: "Start".to_owned(),
             tags: vec!["generated".to_owned()],
+            position: None,
             lines: vec![format!("System: Exported {} asset.", doc.game_kind)],
             jumps: Vec::new(),
             choice_count: 0,
@@ -2333,6 +2868,9 @@ fn encode_yarn(doc: &GameDoc) -> Vec<u8> {
         let _ = writeln!(out, "title: {}", n.title);
         if !n.tags.is_empty() {
             let _ = writeln!(out, "tags: {}", n.tags.join(" "));
+        }
+        if let Some(pos) = &n.position {
+            let _ = writeln!(out, "position: {pos}");
         }
         out.push_str("---\n");
         for l in &n.lines {
@@ -2377,6 +2915,11 @@ fn encode_json_report(doc: &GameDoc, info: &GameInfo) -> String {
             "lines": n.lines.len(),
             "choices": n.choice_count,
             "jumps": n.jumps,
+        })).collect::<Vec<_>>(),
+        "animation_tags": doc.tags.iter().map(|(name, from, to)| json!({
+            "name": name,
+            "from_frame": from,
+            "to_frame": to,
         })).collect::<Vec<_>>(),
     });
     serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_owned())
@@ -2516,34 +3059,75 @@ pub(crate) fn render_game_svg(doc: &GameDoc, info: &GameInfo) -> String {
     svg.push_str("    <rect x=\"28\" y=\"84\" width=\"600\" height=\"444\" rx=\"10\" fill=\"#1e293b\"/>\n");
 
     if !doc.voxels.is_empty() {
-        svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Isometric Voxel Projection</text>\n");
+        svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Isometric 3D Voxel Projection</text>\n");
         let max_dim = f64::from(doc.width.max(doc.height).max(doc.depth).max(1));
         let step = (150.0 / max_dim).clamp(3.0, 26.0);
         let mut sorted: Vec<&GameVoxel> = doc.voxels.iter().take(1024).collect();
-        sorted.sort_by_key(|v| u32::from(v.x) + u32::from(v.y) + u32::from(v.z) * 2);
+        sorted.sort_by_key(|v| (u32::from(v.x) + u32::from(v.y), u32::from(v.z)));
         let cx = 328.0;
-        let cy = 360.0;
+        let cy = 372.0;
+        let dx = step * 0.866;
+        let dy = step * 0.5;
         for v in sorted {
             let fx = f64::from(v.x) - f64::from(doc.width) * 0.5;
             let fy = f64::from(v.y) - f64::from(doc.depth) * 0.5;
             let fz = f64::from(v.z);
-            let px = cx + (fx - fy) * step * 0.866;
-            let py = cy + (fx + fy) * step * 0.5 - fz * step;
+            let px = cx + (fx - fy) * dx;
+            let py = cy + (fx + fy) * dy - fz * step;
             let c = doc
                 .palette
                 .get(usize::from(v.color_index))
                 .copied()
                 .unwrap_or([56, 189, 248, 255]);
-            let r = c[0];
-            let g = c[1];
-            let b = c[2];
+            let (tr, tg, tb) = (c[0], c[1], c[2]);
+            let (lr, lg, lb) = (
+                (f64::from(tr) * 0.78) as u8,
+                (f64::from(tg) * 0.78) as u8,
+                (f64::from(tb) * 0.78) as u8,
+            );
+            let (rr, rg, rb) = (
+                (f64::from(tr) * 0.56) as u8,
+                (f64::from(tg) * 0.56) as u8,
+                (f64::from(tb) * 0.56) as u8,
+            );
+            // Top diamond face
             let _ = writeln!(
                 svg,
-                "    <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"2\" fill=\"rgb({r},{g},{b})\" stroke=\"#0f172a\" stroke-width=\"0.6\"/>",
-                px - step * 0.55,
-                py - step * 0.55,
-                step * 1.1,
-                step * 1.1
+                "    <polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"rgb({tr},{tg},{tb})\" stroke=\"#0f172a\" stroke-width=\"0.4\"/>",
+                px,
+                py - step,
+                px + dx,
+                py - dy,
+                px,
+                py,
+                px - dx,
+                py - dy
+            );
+            // Left shaded face
+            let _ = writeln!(
+                svg,
+                "    <polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"rgb({lr},{lg},{lb})\" stroke=\"#0f172a\" stroke-width=\"0.4\"/>",
+                px - dx,
+                py - dy,
+                px,
+                py,
+                px,
+                py + step,
+                px - dx,
+                py + dy
+            );
+            // Right shaded face
+            let _ = writeln!(
+                svg,
+                "    <polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"rgb({rr},{rg},{rb})\" stroke=\"#0f172a\" stroke-width=\"0.4\"/>",
+                px,
+                py,
+                px + dx,
+                py - dy,
+                px + dx,
+                py + dy,
+                px,
+                py + step
             );
         }
         // Palette strip (#game-palette-bar)
@@ -2558,7 +3142,11 @@ pub(crate) fn render_game_svg(doc: &GameDoc, info: &GameInfo) -> String {
         }
         svg.push_str("    </g>\n");
     } else if !doc.bones.is_empty() {
-        svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Skeletal Mocap Rig Preview</text>\n");
+        let _ = writeln!(
+            svg,
+            "    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Skeletal Mocap Rig Preview ({} frames @ {:.1} fps)</text>",
+            info.frame_count, doc.fps
+        );
         let mut world = vec![[0.0f64; 3]; doc.bones.len()];
         for (i, b) in doc.bones.iter().enumerate() {
             if let Some(p) = b.parent
@@ -2579,7 +3167,13 @@ pub(crate) fn render_game_svg(doc: &GameDoc, info: &GameInfo) -> String {
             .fold(1.0_f64, f64::max);
         let scale = 150.0 / max_span;
         let ox = 328.0;
-        let oy = 320.0;
+        let oy = 350.0;
+        // Ground horizon reference line
+        let _ = writeln!(
+            svg,
+            "    <line x1=\"72\" y1=\"{oy:.1}\" x2=\"584\" y2=\"{oy:.1}\" stroke=\"#334155\" stroke-width=\"1\" stroke-dasharray=\"4 4\"/>"
+        );
+        let mut labeled = 0usize;
         for (i, b) in doc.bones.iter().enumerate() {
             let x2 = ox + world[i][0] * scale;
             let y2 = oy - world[i][1] * scale;
@@ -2598,6 +3192,16 @@ pub(crate) fn render_game_svg(doc: &GameDoc, info: &GameInfo) -> String {
                 svg,
                 "    <circle cx=\"{x2:.1}\" cy=\"{y2:.1}\" r=\"4.2\" fill=\"{fill}\"/>"
             );
+            if !b.is_end_site && labeled < 10 {
+                let _ = writeln!(
+                    svg,
+                    "    <text x=\"{:.1}\" y=\"{:.1}\" fill=\"#cbd5e1\" font-family=\"ui-monospace,monospace\" font-size=\"9\">{}</text>",
+                    x2 + 8.0,
+                    y2 + 3.0,
+                    xml_escape(&truncate_str(&b.name, 14))
+                );
+                labeled += 1;
+            }
         }
     } else if !doc.materials.is_empty() {
         svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">PBR Material Swatches</text>\n");
@@ -2629,14 +3233,40 @@ pub(crate) fn render_game_svg(doc: &GameDoc, info: &GameInfo) -> String {
     } else if !doc.nodes.is_empty() {
         svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Yarn Dialogue Node Graph</text>\n");
         let n_nodes = doc.nodes.len().min(8);
+        let all_titles: BTreeSet<&str> = doc.nodes.iter().map(|n| n.title.as_str()).collect();
+        let mut centers: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
         for (idx, node) in doc.nodes.iter().take(n_nodes).enumerate() {
             let col = idx % 2;
             let row = idx / 2;
             let x = 52.0 + (col as f64) * 284.0;
             let y = 136.0 + (row as f64) * 90.0;
+            centers.insert(node.title.as_str(), (x + 128.0, y + 35.0));
+        }
+        // Directed jump edges
+        for node in doc.nodes.iter().take(n_nodes) {
+            if let Some(&(x1, y1)) = centers.get(node.title.as_str()) {
+                for target in &node.jumps {
+                    if let Some(&(x2, y2)) = centers.get(target.as_str()) {
+                        let mx = f64::midpoint(x1, x2);
+                        let my = f64::midpoint(y1, y2) - 16.0;
+                        let _ = writeln!(
+                            svg,
+                            "    <path d=\"M {x1:.1} {y1:.1} Q {mx:.1} {my:.1} {x2:.1} {y2:.1}\" fill=\"none\" stroke=\"#38bdf8\" stroke-width=\"1.4\" stroke-opacity=\"0.65\"/>"
+                        );
+                    }
+                }
+            }
+        }
+        for (idx, node) in doc.nodes.iter().take(n_nodes).enumerate() {
+            let col = idx % 2;
+            let row = idx / 2;
+            let x = 52.0 + (col as f64) * 284.0;
+            let y = 136.0 + (row as f64) * 90.0;
+            let has_broken = node.jumps.iter().any(|t| !all_titles.contains(t.as_str()));
+            let stroke = if has_broken { "#f87171" } else { "#38bdf8" };
             let _ = writeln!(
                 svg,
-                "    <rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"256\" height=\"70\" rx=\"8\" fill=\"#0f172a\" stroke=\"#38bdf8\" stroke-width=\"1.2\"/>"
+                "    <rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"256\" height=\"70\" rx=\"8\" fill=\"#0f172a\" stroke=\"{stroke}\" stroke-width=\"1.4\"/>"
             );
             let _ = writeln!(
                 svg,
@@ -2655,8 +3285,117 @@ pub(crate) fn render_game_svg(doc: &GameDoc, info: &GameInfo) -> String {
                 xml_escape(&truncate_str(&node.jumps.join(", "), 18))
             );
         }
+    } else if let Some(layer) = doc
+        .layers
+        .iter()
+        .find(|l| l.visible && !l.tiles.is_empty())
+        .or_else(|| doc.layers.iter().find(|l| !l.tiles.is_empty()))
+    {
+        svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Tilemap Grid &amp; Entity Overlay</text>\n");
+        let lw = layer.width.clamp(1, 32) as usize;
+        let lh = layer.height.clamp(1, 24) as usize;
+        let cell = (540.0 / (lw as f64)).min(340.0 / (lh as f64));
+        let ox = 52.0;
+        let oy = 136.0;
+        let pal = ["#0f172a", "#38bdf8", "#34d399", "#fbbf24", "#a78bfa", "#f472b6"];
+        for r in 0..lh {
+            for c in 0..lw {
+                let gid = layer.tiles.get(r * lw + c).copied().unwrap_or(0) as usize;
+                let fill = pal[gid % pal.len()];
+                let _ = writeln!(
+                    svg,
+                    "    <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"{fill}\" stroke=\"#1e293b\" stroke-width=\"0.6\"/>",
+                    ox + (c as f64) * cell,
+                    oy + (r as f64) * cell,
+                    cell,
+                    cell
+                );
+            }
+        }
+        // Overlay entity markers scaled from map pixel coordinates onto the tilemap grid
+        let map_px_w = f64::from(lw as u32 * doc.tile_width.max(1)).max(1.0);
+        let map_px_h = f64::from(lh as u32 * doc.tile_height.max(1)).max(1.0);
+        let grid_w = (lw as f64) * cell;
+        let grid_h = (lh as f64) * cell;
+        for r in doc.regions.iter().take(24) {
+            let ex = ox + (f64::from(r.x) / map_px_w).clamp(0.0, 0.96) * grid_w;
+            let ey = oy + (f64::from(r.y) / map_px_h).clamp(0.0, 0.96) * grid_h;
+            let ew = ((f64::from(r.width.max(8)) / map_px_w) * grid_w).clamp(10.0, grid_w);
+            let eh = ((f64::from(r.height.max(8)) / map_px_h) * grid_h).clamp(10.0, grid_h);
+            let _ = writeln!(
+                svg,
+                "    <rect x=\"{ex:.1}\" y=\"{ey:.1}\" width=\"{ew:.1}\" height=\"{eh:.1}\" rx=\"3\" fill=\"#fbbf24\" fill-opacity=\"0.32\" stroke=\"#fbbf24\" stroke-width=\"1.5\"/>"
+            );
+            let _ = writeln!(
+                svg,
+                "    <text x=\"{:.1}\" y=\"{:.1}\" fill=\"#fef3c7\" font-family=\"ui-monospace,monospace\" font-size=\"9\">{}</text>",
+                ex + 3.0,
+                ey + 11.0,
+                xml_escape(&truncate_str(&r.name, 12))
+            );
+        }
+    } else if !doc.frame_durations_ms.is_empty() {
+        svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Aseprite Layers, Timeline &amp; Tags</text>\n");
+        for (idx, l) in doc.layers.iter().take(5).enumerate() {
+            let y = 132.0 + (idx as f64) * 34.0;
+            let fill = if l.visible { "#34d399" } else { "#f87171" };
+            let _ = writeln!(
+                svg,
+                "    <rect x=\"46\" y=\"{y:.1}\" width=\"548\" height=\"26\" rx=\"6\" fill=\"#0f172a\" stroke=\"{fill}\"/>"
+            );
+            let _ = writeln!(
+                svg,
+                "    <text x=\"60\" y=\"{:.1}\" fill=\"#e2e8f0\" font-family=\"ui-monospace,monospace\" font-size=\"11\">{} ({}, {:.0}%)</text>",
+                y + 17.0,
+                xml_escape(&truncate_str(&l.name, 30)),
+                if l.visible { "visible" } else { "HIDDEN" },
+                l.opacity * 100.0
+            );
+        }
+        // Frame duration bars
+        let fc = doc.frame_durations_ms.len().min(16);
+        let max_ms = f64::from(doc.frame_durations_ms.iter().copied().max().unwrap_or(100).max(1));
+        let bar_w = (548.0 / (fc.max(1) as f64) - 4.0).clamp(12.0, 56.0);
+        for (idx, &dur) in doc.frame_durations_ms.iter().take(fc).enumerate() {
+            let bx = 46.0 + (idx as f64) * (bar_w + 4.0);
+            let bh = (f64::from(dur) / max_ms * 58.0).max(8.0);
+            let by = 408.0 - bh;
+            let _ = writeln!(
+                svg,
+                "    <rect x=\"{bx:.1}\" y=\"{by:.1}\" width=\"{bar_w:.1}\" height=\"{bh:.1}\" rx=\"3\" fill=\"#38bdf8\" fill-opacity=\"0.8\"/>"
+            );
+            let _ = writeln!(
+                svg,
+                "    <text x=\"{bx:.1}\" y=\"422\" fill=\"#94a3b8\" font-family=\"ui-monospace,monospace\" font-size=\"9\">F{idx} {dur}ms</text>"
+            );
+        }
+        // Animation tag pills
+        for (idx, (tname, from, to)) in doc.tags.iter().take(4).enumerate() {
+            let tx = 46.0 + (idx as f64) * 138.0;
+            let _ = writeln!(
+                svg,
+                "    <rect x=\"{tx:.1}\" y=\"442\" width=\"130\" height=\"24\" rx=\"6\" fill=\"#0f172a\" stroke=\"#a78bfa\"/>"
+            );
+            let _ = writeln!(
+                svg,
+                "    <text x=\"{:.1}\" y=\"458\" fill=\"#ddd6fe\" font-family=\"ui-monospace,monospace\" font-size=\"10\">{} [{from}..{to}]</text>",
+                tx + 8.0,
+                xml_escape(&truncate_str(tname, 10))
+            );
+        }
+        // Palette strip (#game-palette-bar)
+        svg.push_str("    <g id=\"game-palette-bar\">\n");
+        for (i, c) in doc.palette.iter().take(16).enumerate() {
+            let sx = 46.0 + (i as f64) * 34.0;
+            let _ = writeln!(
+                svg,
+                "      <rect x=\"{sx:.1}\" y=\"494\" width=\"28\" height=\"14\" rx=\"3\" fill=\"rgb({},{},{})\"/>",
+                c[0], c[1], c[2]
+            );
+        }
+        svg.push_str("    </g>\n");
     } else if !doc.regions.is_empty() {
-        svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Packed Atlas &amp; Entity Bounds</text>\n");
+        svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Packed Atlas &amp; Glyph Bounds</text>\n");
         let pw = f64::from(doc.width.max(128));
         let ph = f64::from(doc.height.max(128));
         let scale = (540.0 / pw).min(360.0 / ph);
@@ -2670,53 +3409,44 @@ pub(crate) fn render_game_svg(doc: &GameDoc, info: &GameInfo) -> String {
         );
         let colors = ["#38bdf8", "#34d399", "#a78bfa", "#fbbf24", "#f472b6"];
         for (idx, r) in doc.regions.iter().take(64).enumerate() {
+            let oob = doc.width > 0
+                && doc.height > 0
+                && (r.x.saturating_add(r.width) > doc.width || r.y.saturating_add(r.height) > doc.height);
             let rx = ox + f64::from(r.x) * scale;
             let ry = oy + f64::from(r.y) * scale;
             let rw = (f64::from(r.width.max(4)) * scale).max(6.0);
             let rh = (f64::from(r.height.max(4)) * scale).max(6.0);
-            let col = colors[idx % colors.len()];
+            let col = if oob { "#f87171" } else { colors[idx % colors.len()] };
             let _ = writeln!(
                 svg,
                 "    <rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" fill=\"{col}\" fill-opacity=\"0.28\" stroke=\"{col}\" stroke-width=\"1.2\"/>"
             );
+            if rw >= 26.0 && rh >= 14.0 {
+                let _ = writeln!(
+                    svg,
+                    "    <text x=\"{:.1}\" y=\"{:.1}\" fill=\"#e2e8f0\" font-family=\"ui-monospace,monospace\" font-size=\"8\">{}</text>",
+                    rx + 3.0,
+                    ry + 11.0,
+                    xml_escape(&truncate_str(&r.name, 10))
+                );
+            }
         }
     } else {
         svg.push_str("    <text x=\"46\" y=\"112\" fill=\"#f8fafc\" font-family=\"system-ui,sans-serif\" font-size=\"14\" font-weight=\"600\">Tilemap &amp; Sprite Layers</text>\n");
-        if let Some(layer) = doc.layers.iter().find(|l| !l.tiles.is_empty()) {
-            let lw = layer.width.clamp(1, 32) as usize;
-            let lh = layer.height.clamp(1, 24) as usize;
-            let cell = (540.0 / (lw as f64)).min(340.0 / (lh as f64));
-            let pal = ["#0f172a", "#38bdf8", "#34d399", "#fbbf24", "#a78bfa", "#f472b6"];
-            for r in 0..lh {
-                for c in 0..lw {
-                    let gid = layer.tiles.get(r * lw + c).copied().unwrap_or(0) as usize;
-                    let fill = pal[gid % pal.len()];
-                    let _ = writeln!(
-                        svg,
-                        "    <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"{fill}\" stroke=\"#1e293b\" stroke-width=\"0.6\"/>",
-                        52.0 + (c as f64) * cell,
-                        136.0 + (r as f64) * cell,
-                        cell,
-                        cell
-                    );
-                }
-            }
-        } else {
-            for (idx, l) in doc.layers.iter().take(8).enumerate() {
-                let y = 144.0 + (idx as f64) * 40.0;
-                let fill = if l.visible { "#34d399" } else { "#f87171" };
-                let _ = writeln!(
-                    svg,
-                    "    <rect x=\"46\" y=\"{y:.1}\" width=\"548\" height=\"28\" rx=\"6\" fill=\"#0f172a\" stroke=\"{fill}\"/>"
-                );
-                let _ = writeln!(
-                    svg,
-                    "    <text x=\"60\" y=\"{:.1}\" fill=\"#e2e8f0\" font-family=\"ui-monospace,monospace\" font-size=\"11\">{} ({})</text>",
-                    y + 18.0,
-                    xml_escape(&truncate_str(&l.name, 36)),
-                    if l.visible { "visible" } else { "HIDDEN" }
-                );
-            }
+        for (idx, l) in doc.layers.iter().take(8).enumerate() {
+            let y = 144.0 + (idx as f64) * 40.0;
+            let fill = if l.visible { "#34d399" } else { "#f87171" };
+            let _ = writeln!(
+                svg,
+                "    <rect x=\"46\" y=\"{y:.1}\" width=\"548\" height=\"28\" rx=\"6\" fill=\"#0f172a\" stroke=\"{fill}\"/>"
+            );
+            let _ = writeln!(
+                svg,
+                "    <text x=\"60\" y=\"{:.1}\" fill=\"#e2e8f0\" font-family=\"ui-monospace,monospace\" font-size=\"11\">{} ({})</text>",
+                y + 18.0,
+                xml_escape(&truncate_str(&l.name, 36)),
+                if l.visible { "visible" } else { "HIDDEN" }
+            );
         }
     }
     svg.push_str("  </g>\n");
@@ -2764,9 +3494,19 @@ pub(crate) fn render_game_svg(doc: &GameDoc, info: &GameInfo) -> String {
             svg,
             "    <text x=\"668\" y=\"{y:.1}\" fill=\"#94a3b8\" font-family=\"system-ui,sans-serif\" font-size=\"11\">{k}</text>"
         );
+        let val_fill = if *k == "Asset Status" {
+            if info.ref_issues.is_empty() && info.hidden_layer_count == 0 {
+                "#34d399"
+            } else {
+                "#f87171"
+            }
+        } else {
+            "#f8fafc"
+        };
         let _ = writeln!(
             svg,
-            "    <text x=\"914\" y=\"{y:.1}\" fill=\"#f8fafc\" font-family=\"ui-monospace,monospace\" font-size=\"11\" text-anchor=\"end\">{}</text>",
+            "    <text x=\"914\" y=\"{y:.1}\" fill=\"{val_fill}\" font-family=\"ui-monospace,monospace\" font-size=\"11\" font-weight=\"{}\" text-anchor=\"end\">{}</text>",
+            if *k == "Asset Status" { "700" } else { "400" },
             xml_escape(&truncate_str(v, 18))
         );
     }

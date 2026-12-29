@@ -117,6 +117,7 @@ propTest(
     });
     const svgTxt = Buffer.from(svg.outputBase64, "base64").toString("utf8");
     expect(svgTxt).toContain('id="game-palette-bar"');
+    expect(svgTxt).toContain("<polygon points=");
   }),
 );
 
@@ -283,7 +284,48 @@ propTest(
   }),
 );
 
-// 12. Random byte mutations of all 9 game formats never panic or trap WASM
+// 12. LDtk round-trip is idempotent on layer count and MTL missing-ref policy auto-fixes cleanly
+propTest(
+  "LDtk round-trip preserves layer_count and MTL ref_issues auto-fix via export2_check",
+  { maxRuns: 6 },
+  property(gen.constantFrom("sample-ldtk", "sample-mtl"), (sampleId) => {
+    const sample = getSampleAssets().find((s) => s.id === sampleId)!;
+    if (sampleId === "sample-ldtk") {
+      const rt1 = callWasm<{ outputBase64: string; after: { game?: GameInfo | null } }>("export2_process", {
+        bytesBase64: sample.bytesBase64,
+        fileName: sample.name,
+        ops: [],
+        targetFormat: "ldtk",
+      });
+      const rt2 = callWasm<{ after: { game?: GameInfo | null } }>("export2_process", {
+        bytesBase64: rt1.outputBase64,
+        fileName: "rt.ldtk",
+        ops: [],
+        targetFormat: "ldtk",
+      });
+      expect(rt2.after.game!.layer_count).toBe(rt1.after.game!.layer_count);
+    } else {
+      const chk = callWasm<{
+        passedFiles: number;
+        fixedFiles: number;
+        results: { violations: { code: string }[]; fixed: boolean }[];
+      }>("export2_check", {
+        items: [{ name: sample.name, bytesBase64: sample.bytesBase64 }],
+        policy: {
+          forbid_game_missing_refs: true,
+          forbid_hidden_layers: false,
+          forbid_animations: false,
+        },
+        fix: true,
+      });
+      expect(chk.fixedFiles).toBe(1);
+      expect(chk.passedFiles).toBe(1);
+      expect(chk.results[0].violations.length).toBe(0);
+    }
+  }),
+);
+
+// 13. Random byte mutations of all 9 game formats never panic or trap WASM
 propTest(
   "Random byte mutations of all 9 game formats never panic or trap WASM",
   { maxRuns: 60 },

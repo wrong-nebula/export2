@@ -6662,7 +6662,7 @@ fn wave25_game_dev_vox_bvh_tmx_ldtk_aseprite_bmfont_atlas_mtl_yarn() {
         None,
     )
     .expect("scale + quantize vox");
-    assert_eq!(vox_q.after.game.as_ref().expect("vox game").voxel_count, 4);
+    assert_eq!(vox_q.after.game.as_ref().expect("vox game").voxel_count, 32);
     let vox_svg = process_bytes(&vox_q.bytes, Some(Path::new("model.vox")), &[], Some(Format::Svg), None)
         .expect("vox -> svg");
     let vox_svg_txt = String::from_utf8_lossy(&vox_svg.bytes);
@@ -6757,4 +6757,299 @@ fn wave25_game_dev_vox_bvh_tmx_ldtk_aseprite_bmfont_atlas_mtl_yarn() {
     let _ = inspect_bytes(b"\x00\x00\x00\x00\xe0\xa5truncated", Some(Path::new("bad.aseprite")));
     let _ = inspect_bytes(b"<map><broken", Some(Path::new("bad.tmx")));
     let _ = inspect_bytes(b"HIERARCHY\n\xff\xfe", Some(Path::new("bad.bvh")));
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "verifies Wave 25 polish round-trip fidelity, active-color quantization, shortest-arc BVH lerp, Spine 4.x, XML BMFont, and MTL auto-fix")]
+fn wave25_polish_fidelity_roundtrip_and_visuals() {
+    use std::path::Path;
+    use export2_core::{AssetPolicy, check_bytes, compile_natural_language_recipe};
+
+    // 1. MagicaVoxel solid 2x scaling, 0.5x downscaling, active-color quantization, and 3-face shaded isometric SVG
+    let vox_src = process_bytes(
+        br#"<?xml version="1.0"?><map width="2" height="2" tilewidth="16" tileheight="16"><layer id="1" name="G" width="2" height="2"><data encoding="csv">1,1,1,1</data></layer></map>"#,
+        Some(Path::new("seed.tmx")),
+        &[],
+        Some(Format::Vox),
+        None,
+    )
+    .expect("seed vox");
+    let vox_up = process_bytes(
+        &vox_src.bytes,
+        Some(Path::new("m.vox")),
+        &[Operation::GameScaleVoxels { factor: 2.0 }],
+        Some(Format::Vox),
+        None,
+    )
+    .expect("2x solid vox");
+    assert_eq!(vox_up.after.game.as_ref().expect("vox up").voxel_count, 32);
+    let vox_q = process_bytes(
+        &vox_up.bytes,
+        Some(Path::new("m.vox")),
+        &[
+            Operation::GameScaleVoxels { factor: 0.5 },
+            Operation::GameQuantizePalette { max_colors: 2 },
+        ],
+        Some(Format::Vox),
+        None,
+    )
+    .expect("0.5x + quantize 2 colors");
+    let vox_g = vox_q.after.game.as_ref().expect("vox q");
+    assert_eq!(vox_g.voxel_count, 4);
+    assert!(vox_g.palette_size <= 2, "expected <= 2 active colors, got {}", vox_g.palette_size);
+    let vox_svg = process_bytes(&vox_q.bytes, Some(Path::new("m.vox")), &[], Some(Format::Svg), None)
+        .expect("vox shaded svg");
+    let vox_svg_txt = String::from_utf8_lossy(&vox_svg.bytes);
+    assert!(vox_svg_txt.contains("<polygon points="), "expected 3-face isometric voxel polygons");
+    assert!(vox_svg_txt.contains("id=\"game-palette-bar\""));
+
+    // 2. LDtk non-duplicating round-trip + gridTiles parsing + tilemap+entity overlay SVG
+    let ldtk = br#"{
+      "jsonVersion": "1.5.3",
+      "defaultGridSize": 16,
+      "levels": [{
+        "identifier": "Dungeon_01",
+        "pxWid": 64,
+        "pxHei": 48,
+        "layerInstances": [
+          {
+            "__identifier": "Tiles",
+            "__type": "Tiles",
+            "__cWid": 4,
+            "__cHei": 3,
+            "__gridSize": 16,
+            "__opacity": 1.0,
+            "visible": true,
+            "intGridCsv": [],
+            "gridTiles": [
+              { "px": [0, 0], "t": 1 },
+              { "px": [16, 0], "t": 2 },
+              { "px": [32, 16], "t": 3 }
+            ],
+            "entityInstances": []
+          },
+          {
+            "__identifier": "Entities",
+            "__type": "Entities",
+            "__cWid": 4,
+            "__cHei": 3,
+            "__gridSize": 16,
+            "__opacity": 1.0,
+            "visible": true,
+            "intGridCsv": [],
+            "entityInstances": [
+              { "__identifier": "Hero", "px": [16, 16], "width": 16, "height": 16 }
+            ]
+          }
+        ]
+      }]
+    }"#;
+    let ldtk_rt1 = process_bytes(ldtk, Some(Path::new("d.ldtk")), &[], Some(Format::Ldtk), None)
+        .expect("ldtk rt1");
+    let ldtk_rt2 = process_bytes(&ldtk_rt1.bytes, Some(Path::new("d.ldtk")), &[], Some(Format::Ldtk), None)
+        .expect("ldtk rt2");
+    assert_eq!(
+        ldtk_rt1.after.game.as_ref().expect("rt1").layer_count,
+        ldtk_rt2.after.game.as_ref().expect("rt2").layer_count,
+        "LDtk round-trip must not duplicate Entities layer"
+    );
+    assert_eq!(ldtk_rt2.after.game.as_ref().expect("rt2").region_count, 1);
+    let ldtk_svg = process_bytes(&ldtk_rt1.bytes, Some(Path::new("d.ldtk")), &[], Some(Format::Svg), None)
+        .expect("ldtk svg");
+    let ldtk_svg_txt = String::from_utf8_lossy(&ldtk_svg.bytes);
+    assert!(ldtk_svg_txt.contains("Tilemap Grid &amp; Entity Overlay"));
+    assert!(ldtk_svg_txt.contains("Hero"));
+
+    // 3. Tiled TMX lossless orientation, tileset, opacity, object type, XML comments, and <tile gid/> data
+    let tmx_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="isometric" width="2" height="2" tilewidth="32" tileheight="16">
+  <!-- level author note -->
+  <tileset firstgid="1" source="iso.tsx"/>
+  <layer id="1" name="Floor" width="2" height="2" opacity="0.75">
+    <data><tile gid="1"/><tile gid="2"/><tile gid="0"/><tile gid="3"/></data>
+  </layer>
+  <objectgroup id="2" name="Entities">
+    <object id="5" name="Chest" type="Loot" x="16" y="8" width="16" height="16"/>
+  </objectgroup>
+</map>"#;
+    let tmx_rt = process_bytes(tmx_xml, Some(Path::new("iso.tmx")), &[], Some(Format::Tmx), None)
+        .expect("tmx round-trip");
+    let tmx_txt = String::from_utf8_lossy(&tmx_rt.bytes);
+    assert!(tmx_txt.contains("orientation=\"isometric\""));
+    assert!(tmx_txt.contains("source=\"iso.tsx\""));
+    assert!(tmx_txt.contains("opacity=\"0.75\""));
+    assert!(tmx_txt.contains("type=\"Loot\""));
+    assert!(tmx_txt.contains("<!-- level author note -->"));
+    assert!(tmx_txt.contains("1,2,\n0,3"));
+
+    // 4. Aseprite binary 0x2018 tags + color_depth round-trip + trim tag rebasing + timeline SVG
+    let mut ase = vec![0u8; 128];
+    ase[4..6].copy_from_slice(&0xA5E0u16.to_le_bytes());
+    ase[6..8].copy_from_slice(&4u16.to_le_bytes()); // 4 frames
+    ase[8..10].copy_from_slice(&32u16.to_le_bytes());
+    ase[10..12].copy_from_slice(&32u16.to_le_bytes());
+    ase[12..14].copy_from_slice(&8u16.to_le_bytes()); // indexed 8-bit
+    ase[18..20].copy_from_slice(&100u16.to_le_bytes());
+    // Frame 0 with 0x2018 tags chunk ("Idle" [0..1], "Run" [2..3])
+    let mut tdata = Vec::new();
+    tdata.extend_from_slice(&2u16.to_le_bytes());
+    tdata.extend_from_slice(&[0u8; 8]);
+    for (name, from, to) in [("Idle", 0u16, 1u16), ("Run", 2u16, 3u16)] {
+        tdata.extend_from_slice(&from.to_le_bytes());
+        tdata.extend_from_slice(&to.to_le_bytes());
+        tdata.push(0);
+        tdata.extend_from_slice(&0u16.to_le_bytes());
+        tdata.extend_from_slice(&[0u8; 6]);
+        tdata.extend_from_slice(&[56, 189, 248, 0]);
+        tdata.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        tdata.extend_from_slice(name.as_bytes());
+    }
+    let mut f0_chunks = Vec::new();
+    f0_chunks.extend_from_slice(&((6 + tdata.len()) as u32).to_le_bytes());
+    f0_chunks.extend_from_slice(&0x2018u16.to_le_bytes());
+    f0_chunks.extend_from_slice(&tdata);
+    for fidx in 0..4 {
+        let chunks = if fidx == 0 { f0_chunks.as_slice() } else { &[] };
+        let ccount: u32 = u32::from(fidx == 0);
+        let fsize = (16 + chunks.len()) as u32;
+        ase.extend_from_slice(&fsize.to_le_bytes());
+        ase.extend_from_slice(&0xF1FAu16.to_le_bytes());
+        ase.extend_from_slice(&(ccount as u16).to_le_bytes());
+        ase.extend_from_slice(&100u16.to_le_bytes());
+        ase.extend_from_slice(&[0u8; 2]);
+        ase.extend_from_slice(&ccount.to_le_bytes());
+        ase.extend_from_slice(chunks);
+    }
+    let total_ase = ase.len() as u32;
+    ase[0..4].copy_from_slice(&total_ase.to_le_bytes());
+
+    let ase_rt = process_bytes(&ase, Some(Path::new("hero.aseprite")), &[], Some(Format::Aseprite), None)
+        .expect("aseprite round-trip");
+    // Color depth 8 preserved
+    assert_eq!(u16::from_le_bytes([ase_rt.bytes[12], ase_rt.bytes[13]]), 8);
+    // Tags preserved in JSON report and SVG timeline
+    let ase_json = process_bytes(&ase_rt.bytes, Some(Path::new("hero.aseprite")), &[], Some(Format::JsonData), None)
+        .expect("aseprite json");
+    let ase_json_txt = String::from_utf8_lossy(&ase_json.bytes);
+    assert!(ase_json_txt.contains("\"Idle\""));
+    assert!(ase_json_txt.contains("\"Run\""));
+    let ase_svg = process_bytes(&ase_rt.bytes, Some(Path::new("hero.aseprite")), &[], Some(Format::Svg), None)
+        .expect("aseprite svg");
+    let ase_svg_txt = String::from_utf8_lossy(&ase_svg.bytes);
+    assert!(ase_svg_txt.contains("Aseprite Layers, Timeline &amp; Tags"));
+    assert!(ase_svg_txt.contains("id=\"game-palette-bar\""));
+
+    // Trimming frames [2..4] rebases "Run" to [0..1] and drops "Idle"
+    let ase_trim = process_bytes(
+        &ase_rt.bytes,
+        Some(Path::new("hero.aseprite")),
+        &[Operation::GameTrimMocap {
+            start_frame: 2,
+            end_frame: Some(4),
+        }],
+        Some(Format::JsonData),
+        None,
+    )
+    .expect("trim aseprite frames");
+    let trim_txt = String::from_utf8_lossy(&ase_trim.bytes);
+    assert!(!trim_txt.contains("\"Idle\""));
+    assert!(trim_txt.contains("\"Run\""));
+    assert!(trim_txt.contains("\"from_frame\": 0"));
+    assert!(trim_txt.contains("\"to_frame\": 1"));
+
+    // 5. BVH shortest-arc rotation lerp across 179 -> -179 deg (must stay near +/-180, NOT 0!)
+    let bvh_wrap = b"HIERARCHY\nROOT Spin {\n  OFFSET 0 0 0\n  CHANNELS 4 Xposition Zrotation Xrotation Yrotation\n  End Site {\n    OFFSET 0 5 0\n  }\n}\nMOTION\nFrames: 2\nFrame Time: 0.033333\n0 179 0 0\n10 -179 0 0\n";
+    let bvh_up = process_bytes(
+        bvh_wrap,
+        Some(Path::new("spin.bvh")),
+        &[Operation::GameResampleMocap { target_fps: 60.0 }],
+        Some(Format::Bvh),
+        None,
+    )
+    .expect("resample wrap bvh");
+    let bvh_txt = String::from_utf8_lossy(&bvh_up.bytes);
+    assert!(bvh_txt.contains("ROOT Spin\n"), "trailing brace should be stripped from bone name");
+    // Midpoint Zrotation between 179 and -179 must be ~180 (abs > 170), never ~0
+    let frame_lines: Vec<&str> = bvh_txt
+        .lines()
+        .skip_while(|l| !l.starts_with("Frame Time:"))
+        .skip(1)
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    assert!(frame_lines.len() >= 3);
+    let mid_zrot: f64 = frame_lines[1]
+        .split_whitespace()
+        .nth(1)
+        .expect("mid zrot")
+        .parse()
+        .expect("parse zrot");
+    assert!(mid_zrot.abs() > 170.0, "expected shortest-arc angle near +/-180, got {mid_zrot}");
+
+    // 6. Spine 4.x `bounds:` + multi-page `.atlas` + format/filter/repeat preservation
+    let spine4 = b"\npage1.png\nsize: 512,512\nformat: RGBA4444\nfilter: Nearest,Nearest\nrepeat: xy\nhero_idle\n  bounds: 10, 20, 64, 64\n  offsets: 2, 4, 64, 64\n  rotate: 90\n\npage2.png\nsize: 512,512\nformat: RGBA4444\nhero_run\n  bounds: 80, 20, 48, 48\n";
+    let atlas_rt = process_bytes(spine4, Some(Path::new("hero.atlas")), &[], Some(Format::Atlas), None)
+        .expect("spine4 atlas round-trip");
+    let atlas_g = atlas_rt.after.game.as_ref().expect("atlas game");
+    assert_eq!(atlas_g.region_count, 2, "page2.png must not become a fake sprite region");
+    let atlas_txt = String::from_utf8_lossy(&atlas_rt.bytes);
+    assert!(atlas_txt.contains("format: RGBA4444"));
+    assert!(atlas_txt.contains("filter: Nearest,Nearest"));
+    assert!(atlas_txt.contains("repeat: xy"));
+    assert!(atlas_txt.contains("xy: 10, 20"));
+    assert!(atlas_txt.contains("size: 64, 64"));
+    assert!(atlas_txt.contains("offset: 2, 4"));
+
+    // 7. AngelCode XML BMFont + xoffset/yoffset/base round-trip
+    let xml_fnt = br#"<?xml version="1.0"?>
+<font>
+  <info face="PixelBold" size="24" padding="2,2,2,2" spacing="1,1"/>
+  <common lineHeight="28" base="22" scaleW="256" scaleH="256" pages="1"/>
+  <pages><page id="0" file="pixel_0.png"/></pages>
+  <chars count="1">
+    <char id="65" x="4" y="6" width="14" height="18" xoffset="1" yoffset="3" xadvance="16"/>
+  </chars>
+  <kernings count="1">
+    <kerning first="65" second="86" amount="-2"/>
+  </kernings>
+</font>"#;
+    let fnt_rt = process_bytes(xml_fnt, Some(Path::new("ui.fnt")), &[], Some(Format::Bmfont), None)
+        .expect("xml bmfont -> text bmfont");
+    let fnt_txt = String::from_utf8_lossy(&fnt_rt.bytes);
+    assert!(fnt_txt.contains("face=\"PixelBold\""));
+    assert!(fnt_txt.contains("base=22"));
+    assert!(fnt_txt.contains("xoffset=1 yoffset=3 xadvance=16"));
+
+    // 8. Wavefront MTL Ka/Ke/Ni/illum preservation + out-of-range PBR policy auto-fix
+    let mtl_oob = b"newmtl NeonGlass\nKa 0.1 0.1 0.1\nKd 0.2 0.8 1.0\nKs 0.9 0.9 0.9\nKe 0.0 0.5 1.0\nNi 1.52\nillum 2\nPr 1.75\nPm 0.2\n";
+    let ref_pol = AssetPolicy {
+        forbid_game_missing_refs: true,
+        ..Default::default()
+    };
+    let mtl_chk = check_bytes("glass.mtl", mtl_oob, &ref_pol, true).expect("autofix mtl pbr");
+    assert!(mtl_chk.fixed, "MTL game-missing-ref should be auto-fixable");
+    assert_eq!(mtl_chk.violations.len(), 0);
+    let fixed_mtl = String::from_utf8_lossy(mtl_chk.fixed_bytes.as_ref().expect("fixed mtl"));
+    assert!(fixed_mtl.contains("Ka 0.1000 0.1000 0.1000"));
+    assert!(fixed_mtl.contains("Ke 0.0000 0.5000 1.0000"));
+    assert!(fixed_mtl.contains("Ni 1.5200"));
+    assert!(fixed_mtl.contains("illum 2"));
+    assert!(fixed_mtl.contains("Pr 1.0000"));
+
+    // 9. Yarn indentation preservation, <<detour>>, position:, and SVG directed edges
+    let yarn_adv = b"title: Start\nposition: 120,240\n---\nHero: Ready?\n-> Yes\n    <<detour Shop>>\n    <<jump End>>\n===\ntitle: Shop\n---\nClerk: Welcome!\n===\ntitle: End\n---\nNarrator: Done.\n===\n";
+    let yarn_rt = process_bytes(yarn_adv, Some(Path::new("story.yarn")), &[], Some(Format::Yarn), None)
+        .expect("yarn round-trip");
+    let yarn_txt = String::from_utf8_lossy(&yarn_rt.bytes);
+    assert!(yarn_txt.contains("position: 120,240"));
+    assert!(yarn_txt.contains("    <<detour Shop>>"), "leading Yarn indentation must be preserved");
+    let yarn_svg = process_bytes(&yarn_rt.bytes, Some(Path::new("story.yarn")), &[], Some(Format::Svg), None)
+        .expect("yarn svg graph");
+    let yarn_svg_txt = String::from_utf8_lossy(&yarn_svg.bytes);
+    assert!(yarn_svg_txt.contains("<path d=\"M "), "expected directed jump edge paths in Yarn SVG");
+
+    // 10. NL compiler: `quantize palette 8 colors` must NOT emit MusicQuantize
+    let nl = compile_natural_language_recipe("quantize palette 8 colors and trim mocap 30 frames export to vox");
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GameQuantizePalette { max_colors: 8 })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GameTrimMocap { end_frame: Some(30), .. })));
+    assert!(!nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MusicQuantize { .. })));
 }
