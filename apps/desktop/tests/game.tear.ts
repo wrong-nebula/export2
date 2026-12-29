@@ -91,7 +91,7 @@ class GameHost {
     const svgTxt = Buffer.from(svg.outputBase64, "base64").toString("utf8");
     return {
       voxelCount: res.after.game?.voxel_count ?? 0,
-      hasPaletteBar: svgTxt.includes('id="game-palette-bar"'),
+      hasPaletteBar: svgTxt.includes('id="game-palette-bar"') && svgTxt.includes("<polygon points="),
     };
   }
 

@@ -717,7 +717,11 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             ops.push(Operation::MusicTempo { bpm, scale: None });
         }
     }
-    if lower.contains("quantize") {
+    if lower.contains("quantize")
+        && !lower.contains("palette")
+        && !lower.contains("vox")
+        && !lower.contains("color")
+    {
         let grid_divisions = if lower.contains("32nd") || lower.contains("1/32") {
             32
         } else if lower.contains("8th") || lower.contains("1/8") {
@@ -1150,6 +1154,28 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     }
     if lower.contains("strip yarn comments") || lower.contains("strip mtl comments") {
         ops.push(Operation::GameStripComments);
+    }
+    if lower.contains("trim mocap") || lower.contains("trim bvh") || lower.contains("trim animation") {
+        let end_frame = extract_number_with_suffix(&lower, "frames")
+            .or_else(|| extract_number_with_prefix(&lower, "to "))
+            .map(|n| (n as usize).max(1));
+        ops.push(Operation::GameTrimMocap {
+            start_frame: 0,
+            end_frame,
+        });
+    }
+    if lower.contains("sort game") || lower.contains("sort regions") || lower.contains("sort materials") {
+        let by = if lower.contains("by size") {
+            "size"
+        } else if lower.contains("by id") {
+            "id"
+        } else {
+            "name"
+        };
+        ops.push(Operation::GameSort {
+            by: by.to_owned(),
+            descending: lower.contains("desc"),
+        });
     }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
