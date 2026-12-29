@@ -17,7 +17,7 @@ use export2_core::{
     inspect_file, merge_academic, merge_archives, merge_bio, merge_cad, merge_data_to_xlsx,
     merge_devops, merge_documents_to_pdf, merge_finance, merge_geo, merge_localizations,
     merge_logs, merge_med, merge_ml, merge_music, merge_network, merge_game,
-    merge_security, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
+    merge_security, merge_telemetry, merge_web, pack_atlas, probe_video_accel, process_bytes_with_options,
     process_file, run_recipe_with_options, watch_folder, watch_multiple,
 };
 
@@ -267,6 +267,15 @@ enum Command {
         /// Maximum allowed animation/mocap frames in `BVH` or `Aseprite` assets (auto-fixable via `--fix`).
         #[arg(long)]
         max_game_frames: Option<usize>,
+        /// Flag CAN `ErrorFrame` entries, bad NMEA checksums, or non-finite samples (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_telem_errors: bool,
+        /// Flag high-precision (`>= 4` dp) unmasked GPS coordinates in NMEA or `MAVLink` files (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_telem_gps_pii: bool,
+        /// Flag URDF/SDF links missing inertial mass or revolute/prismatic joints missing `<limit>` bounds (auto-fixable via `--fix`).
+        #[arg(long)]
+        forbid_robot_invalid_joints: bool,
         /// Automatically repair fixable violations in place.
         #[arg(long)]
         fix: bool,
@@ -778,6 +787,83 @@ enum Command {
         #[arg(short, long)]
         format: Option<Format>,
     },
+
+    /// Automotive, robotics, CAN bus, ROS 2 MCAP, URDF/SDF, NMEA, `InfluxDB` LP & `MAVLink` waypoints (`dbc`, `canasc`, `candump`, `mcap`, `urdf`, `gsdf`, `nmea`, `influxlp`, `waypoints`, `json`, `csv`, `md`, `html`, `svg`, `png`).
+    Telemetry(Box<TelemetryArgs>),
+
+    /// Merge multiple CAN, ROS 2 MCAP, URDF/SDF, NMEA, `InfluxDB` LP, or waypoint files into one output.
+    TelemetryMerge {
+        /// Ordered input telemetry/robotics files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Destination merged output path (`.candump`, `.dbc`, `.mcap`, `.urdf`, `.nmea`, `.lp`, `.waypoints`, `.svg`, `.png`).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional explicit target format.
+        #[arg(short, long)]
+        format: Option<Format>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "CLI flags map 1:1 to telemetry pipeline switches")]
+struct TelemetryArgs {
+    /// Input `.dbc`, `.canasc`, `.candump`, `.mcap`, `.urdf`, `.world`, `.nmea`, `.lp`, or `.waypoints` file.
+    input: PathBuf,
+    /// Output file path (format inferred from extension unless `--format` is set).
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Optional explicit output format.
+    #[arg(short, long)]
+    format: Option<Format>,
+    /// Keep only matching CAN IDs (comma-separated hex like `0x100,0x201`).
+    #[arg(long)]
+    can_ids: Option<String>,
+    /// Keep only matching ROS/MCAP topics or channels (comma-separated).
+    #[arg(long)]
+    topics: Option<String>,
+    /// Filter signals, frames, or links by substring query.
+    #[arg(long)]
+    query: Option<String>,
+    /// Downsample/decimate telemetry or GNSS stream to target Hz (`0.1..=1000`).
+    #[arg(long)]
+    resample_hz: Option<f64>,
+    /// Rebase timestamps so the trace begins at `start_sec`.
+    #[arg(long)]
+    rebase_time: Option<f64>,
+    /// Mask/anonymize GPS coordinates to N decimal places (`0..=6`).
+    #[arg(long)]
+    anonymize_gps: Option<u8>,
+    /// Clamp `MAVLink` waypoint altitude (meters).
+    #[arg(long)]
+    max_altitude_m: Option<f64>,
+    /// Clamp speed or joint velocity limit (m/s or rad/s).
+    #[arg(long)]
+    max_speed_mps: Option<f64>,
+    /// Clamp URDF/SDF joint effort limit (N or N*m).
+    #[arg(long)]
+    max_effort: Option<f64>,
+    /// Strip CAN `ErrorFrame` records, invalid NMEA checksums, and non-finite samples.
+    #[arg(long)]
+    strip_errors: bool,
+    /// Normalize imperial/nautical units (`mph`, `km/h`, `knots`, `ft`, `degF`) to SI.
+    #[arg(long)]
+    normalize_units: bool,
+    /// Repair missing URDF/SDF inertial masses and revolute/prismatic joint `<limit>` bounds.
+    #[arg(long)]
+    audit_robot: bool,
+    /// Strip DBC `CM_` comments, CAN/Influx comments, and non-essential metadata.
+    #[arg(long)]
+    strip_metadata: bool,
+    /// Sort telemetry frames, signals, links, or waypoints (`time`, `id`, `name`).
+    #[arg(long)]
+    sort: Option<String>,
+    /// Sort descending.
+    #[arg(long)]
+    desc: bool,
+    /// Emit structured JSON summary.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -2337,6 +2423,9 @@ fn main() -> Result<()> {
             forbid_game_hidden_layers,
             forbid_game_missing_refs,
             max_game_frames,
+            forbid_telem_errors,
+            forbid_telem_gps_pii,
+            forbid_robot_invalid_joints,
             fix,
             json,
         } => cmd_check(
@@ -2410,6 +2499,9 @@ fn main() -> Result<()> {
                 forbid_game_hidden_layers,
                 forbid_game_missing_refs,
                 max_game_frames,
+                forbid_telem_errors,
+                forbid_telem_gps_pii,
+                forbid_robot_invalid_joints,
             },
             fix,
             json,
@@ -2689,6 +2781,12 @@ fn main() -> Result<()> {
             output,
             format,
         } => cmd_game_merge(&inputs, &output, format),
+        Command::Telemetry(args) => cmd_telemetry(&args),
+        Command::TelemetryMerge {
+            inputs,
+            output,
+            format,
+        } => cmd_telemetry_merge(&inputs, &output, format),
     }
 }
 
@@ -4511,6 +4609,136 @@ fn cmd_game(args: &GameArgs) -> Result<()> {
     } else {
         println!(
             "Export² game: {} ({}) -> {} ({}, {} bytes in {} ms)",
+            args.input.display(),
+            res.source_format,
+            args.output.display(),
+            res.output_format,
+            res.after.byte_size,
+            res.elapsed_ms
+        );
+        for op in &res.applied_ops {
+            println!("  - {op}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_telemetry_merge(
+    inputs: &[PathBuf],
+    output: &Path,
+    explicit_format: Option<Format>,
+) -> Result<()> {
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("trace.candump")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let target = explicit_format
+        .or_else(|| infer_format_from_output_path(output))
+        .unwrap_or(Format::Candump);
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_telemetry(&slices, target)?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(output, &merged)?;
+    println!(
+        "Export² telemetry-merge: {} input(s) -> {} ({}, {} bytes)",
+        inputs.len(),
+        output.display(),
+        target,
+        merged.len()
+    );
+    Ok(())
+}
+
+fn cmd_telemetry(args: &TelemetryArgs) -> Result<()> {
+    let mut ops = Vec::new();
+    let can_ids: Vec<String> = args
+        .can_ids
+        .as_deref()
+        .map(|s| s.split(',').map(|x| x.trim().to_owned()).filter(|x| !x.is_empty()).collect())
+        .unwrap_or_default();
+    let topics: Vec<String> = args
+        .topics
+        .as_deref()
+        .map(|s| s.split(',').map(|x| x.trim().to_owned()).filter(|x| !x.is_empty()).collect())
+        .unwrap_or_default();
+    if !can_ids.is_empty() || !topics.is_empty() || args.query.is_some() {
+        ops.push(Operation::TelemFilterIds {
+            can_ids,
+            topics,
+            query: args.query.clone(),
+        });
+    }
+    if let Some(target_hz) = args.resample_hz {
+        ops.push(Operation::TelemResample { target_hz });
+    }
+    if let Some(start_sec) = args.rebase_time {
+        ops.push(Operation::TelemRebaseTime { start_sec });
+    }
+    if let Some(dp) = args.anonymize_gps {
+        ops.push(Operation::TelemAnonymizeGps {
+            precision_decimals: dp,
+            shift_lat: 0.0,
+            shift_lon: 0.0,
+        });
+    }
+    if args.max_altitude_m.is_some() || args.max_speed_mps.is_some() || args.max_effort.is_some() {
+        ops.push(Operation::TelemClampLimits {
+            max_altitude_m: args.max_altitude_m,
+            max_speed_mps: args.max_speed_mps,
+            max_effort: args.max_effort,
+        });
+    }
+    if args.strip_errors {
+        ops.push(Operation::TelemStripErrors);
+    }
+    if args.normalize_units {
+        ops.push(Operation::TelemNormalizeUnits);
+    }
+    if args.audit_robot {
+        ops.push(Operation::TelemAuditRobot);
+    }
+    if args.strip_metadata {
+        ops.push(Operation::TelemStripMetadata);
+    }
+    if let Some(by) = &args.sort {
+        ops.push(Operation::TelemSort {
+            by: by.clone(),
+            descending: args.desc,
+        });
+    }
+    let target = args
+        .format
+        .or_else(|| infer_format_from_output_path(&args.output));
+    let res = process_file(&args.input, &args.output, &ops, target, None)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "input": args.input.display().to_string(),
+                "output": args.output.display().to_string(),
+                "source_format": res.source_format,
+                "output_format": res.output_format,
+                "input_bytes": res.before.byte_size,
+                "output_bytes": res.after.byte_size,
+                "applied_ops": res.applied_ops,
+                "elapsed_ms": res.elapsed_ms,
+                "telemetry_after": res.after.telemetry,
+            }))?
+        );
+    } else {
+        println!(
+            "Export² telemetry: {} ({}) -> {} ({}, {} bytes in {} ms)",
             args.input.display(),
             res.source_format,
             args.output.display(),

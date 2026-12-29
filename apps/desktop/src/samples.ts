@@ -3456,6 +3456,176 @@ export function getSampleAssets(): SampleAsset[] {
         ].join("\n") + "\n",
       ),
     },
+    {
+      id: "sample-dbc",
+      label: "Powertrain CAN (DBC)",
+      name: "powertrain.dbc",
+      kindLabel: "CAN Database · Signals & ECUs",
+      bytesBase64: utf8ToBase64(
+        [
+          'VERSION "1.0"',
+          "",
+          "NS_ :",
+          "",
+          "BS_:",
+          "",
+          "BU_: EngineECU BrakeECU DashECU",
+          "",
+          "BO_ 256 EngineStatus: 8 EngineECU",
+          ' SG_ EngineRPM : 0|16@1+ (0.25,0) [0|8000] "rpm" DashECU',
+          ' SG_ VehicleSpeed : 16|16@1+ (0.1,0) [0|200] "mph" DashECU',
+          ' SG_ CoolantTemp : 32|8@1+ (1,-40) [-40|260] "degF" DashECU',
+          "",
+          'CM_ BO_ 256 "Primary powertrain telemetry frame";',
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-canasc",
+      label: "CAN Bus Trace (ASC)",
+      name: "road_test.canasc",
+      kindLabel: "Vector CAN Trace · Frames & Errors",
+      bytesBase64: utf8ToBase64(
+        [
+          "date Tue Dec 29 12:00:00.000 pm 2026",
+          "base hex  timestamps absolute",
+          "Begin Triggerblock Tue Dec 29 12:00:00.000 pm 2026",
+          "// Bench capture with 1 error frame",
+          "  10.000000 1  100             Rx   d 8 1A 2B 00 40 00 00 00 00",
+          "  10.050000 1  201             Rx   d 8 05 00 12 34 00 00 00 00",
+          "  10.080000 1  ErrorFrame",
+          "  10.100000 1  100             Rx   d 8 1F 30 00 42 00 00 00 00",
+          "  10.200000 1  100             Rx   d 8 24 35 00 45 00 00 00 00",
+          "End TriggerBlock",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-candump",
+      label: "SocketCAN Stream (candump)",
+      name: "can0_log.candump",
+      kindLabel: "SocketCAN · Linux CAN Dump",
+      bytesBase64: utf8ToBase64(
+        [
+          "# SocketCAN candump -L recording",
+          "(1700000100.000000) can0 100#1A2B004000000000",
+          "(1700000100.050000) can0 201#0500123400000000",
+          "(1700000100.075000) can0 20000004#0000000000000000",
+          "(1700000100.100000) can0 100#2231004400000000",
+          "(1700000100.200000) can0 100#2837004800000000",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-mcap",
+      label: "ROS 2 Bag (MCAP)",
+      name: "rover_nav.mcap",
+      kindLabel: "Foxglove / ROS 2 · Binary MCAP",
+      bytesBase64: buildSampleMcapBase64(),
+    },
+    {
+      id: "sample-urdf",
+      label: "6-DOF Arm (URDF)",
+      name: "arm_robot.urdf",
+      kindLabel: "ROS URDF · Robot Kinematics",
+      bytesBase64: utf8ToBase64(
+        [
+          '<?xml version="1.0" encoding="UTF-8"?>',
+          '<robot name="export2_arm">',
+          '  <link name="base_link">',
+          '    <inertial><mass value="4.500"/></inertial>',
+          '    <visual><geometry><box size="0.3 0.3 0.1"/></geometry></visual>',
+          "  </link>",
+          '  <link name="shoulder_link">',
+          '    <inertial><mass value="1.800"/></inertial>',
+          '    <visual><geometry><cylinder size="0.1 0.1 0.4"/></geometry></visual>',
+          "  </link>",
+          '  <link name="wrist_link">',
+          '    <visual><geometry><sphere size="0.08 0.08 0.08"/></geometry></visual>',
+          "  </link>",
+          '  <joint name="shoulder_pan" type="revolute">',
+          '    <parent link="base_link"/>',
+          '    <child link="shoulder_link"/>',
+          '    <origin xyz="0 0 0.15" rpy="0 0 0"/>',
+          '    <limit lower="-3.14" upper="3.14" effort="120.0" velocity="3.5"/>',
+          "  </joint>",
+          '  <joint name="wrist_pitch" type="revolute">',
+          '    <parent link="shoulder_link"/>',
+          '    <child link="wrist_link"/>',
+          '    <origin xyz="0 0 0.40" rpy="0 0 0"/>',
+          "  </joint>",
+          "</robot>",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-gsdf",
+      label: "Gazebo Rover World (SDF)",
+      name: "mars_yard.world",
+      kindLabel: "Gazebo SDF · Simulation World",
+      bytesBase64: utf8ToBase64(
+        [
+          '<?xml version="1.0" encoding="UTF-8"?>',
+          '<sdf version="1.9">',
+          '  <world name="mars_yard">',
+          "    <gravity>0 0 -3.72</gravity>",
+          '    <model name="rover_v2">',
+          '      <link name="chassis"><inertial><mass>12.5</mass></inertial></link>',
+          '      <link name="wheel_fl"><inertial><mass>1.2</mass></inertial></link>',
+          '      <joint name="drive_fl" type="revolute">',
+          "        <parent>chassis</parent>",
+          "        <child>wheel_fl</child>",
+          "        <axis><limit><lower>-3.14</lower><upper>3.14</upper><effort>80</effort><velocity>4.0</velocity></limit></axis>",
+          "      </joint>",
+          "    </model>",
+          "  </world>",
+          "</sdf>",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-nmea",
+      label: "GNSS Track (NMEA)",
+      name: "flight_gps.nmea",
+      kindLabel: "NMEA-0183 · GPS/IMU Sentences",
+      bytesBase64: utf8ToBase64(
+        [
+          "$GPGGA,120000.00,3746.4940,N,12225.1640,W,1,09,0.8,42.5,M,0.0,M,,*75",
+          "$GPGGA,120001.00,3746.5120,N,12225.1400,W,1,09,0.8,48.2,M,0.0,M,,*70",
+          "$GPGGA,120002.00,3746.5300,N,12225.1120,W,1,08,0.9,55.0,M,0.0,M,,*00",
+        ].join("\r\n") + "\r\n",
+      ),
+    },
+    {
+      id: "sample-influxlp",
+      label: "IoT Sensors (Influx LP)",
+      name: "fleet_metrics.lp",
+      kindLabel: "InfluxDB LP · Time-Series Metrics",
+      bytesBase64: utf8ToBase64(
+        [
+          "# Edge IoT telemetry batch",
+          "motor_temp,rig=rover01,unit=degF temp=185.0 1700000000000000000",
+          "motor_temp,rig=rover01,unit=degF temp=190.4 1700000000100000000",
+          "battery_v,rig=rover01 voltage=48.2,current=12.4 1700000000200000000",
+          "battery_v,rig=rover01 voltage=48.1,current=13.1 1700000000300000000",
+        ].join("\n") + "\n",
+      ),
+    },
+    {
+      id: "sample-waypoints",
+      label: "Drone Mission (Waypoints)",
+      name: "survey_flight.waypoints",
+      kindLabel: "MAVLink · QGC WPL 110 Mission",
+      bytesBase64: utf8ToBase64(
+        [
+          "QGC WPL 110",
+          "0\t1\t0\t16\t0\t0\t0\t0\t37.774929\t-122.419416\t15.0\t1",
+          "1\t0\t3\t22\t0\t0\t0\t0\t37.775210\t-122.418900\t145.0\t1",
+          "2\t0\t3\t16\t0\t0\t0\t0\t37.776100\t-122.417500\t160.0\t1",
+          "3\t0\t3\t20\t0\t0\t0\t0\t37.774929\t-122.419416\t30.0\t1",
+        ].join("\n") + "\n",
+      ),
+    },
   ];
   return cachedSamples;
 }
@@ -4403,4 +4573,35 @@ function buildSampleAsepriteBase64(): string {
   hdv.setUint16(12, 32, true);
   hdv.setUint16(18, 100, true);
   return bytesToBase64(concatBytes([hdr, f0, f1]));
+}
+
+function buildSampleMcapBase64(): string {
+  const te = new TextEncoder();
+  const magic = new Uint8Array([0x89, 0x4d, 0x43, 0x41, 0x50, 0x30, 0x0d, 0x0a]);
+  const u16 = (v: number) => new Uint8Array([v & 0xff, (v >> 8) & 0xff]);
+  const u32 = (v: number) => new Uint8Array([v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff]);
+  const u64 = (v: number) => {
+    const out = new Uint8Array(8);
+    const dv = new DataView(out.buffer);
+    dv.setBigUint64(0, BigInt(v), true);
+    return out;
+  };
+  const str = (s: string) => {
+    const b = te.encode(s);
+    return concatBytes([u32(b.length), b]);
+  };
+  const rec = (op: number, body: Uint8Array) => concatBytes([new Uint8Array([op]), u64(body.length), body]);
+
+  const hdr = rec(0x01, concatBytes([str("ros2"), str("export2-sample")]));
+  const ch1 = rec(0x04, concatBytes([u16(1), u16(0), str("/imu/data"), str("json"), u32(0)]));
+  const ch2 = rec(0x04, concatBytes([u16(2), u16(0), str("/odom"), str("json"), u32(0)]));
+  const mkMsg = (cid: number, seq: number, ns: number, obj: Record<string, number>) => {
+    const body = te.encode(JSON.stringify(obj));
+    return rec(0x05, concatBytes([u16(cid), u32(seq), u64(ns), u64(ns), body]));
+  };
+  const m1 = mkMsg(1, 1, 1_000_000_000, { ax: 0.12, az: 9.81 });
+  const m2 = mkMsg(2, 2, 1_100_000_000, { vx: 1.45, yaw: 0.08 });
+  const m3 = mkMsg(1, 3, 1_200_000_000, { ax: 0.15, az: 9.80 });
+  const footer = rec(0x02, new Uint8Array(20));
+  return bytesToBase64(concatBytes([magic, hdr, ch1, ch2, m1, m2, m3, footer, magic]));
 }

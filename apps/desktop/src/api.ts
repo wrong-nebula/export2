@@ -24,6 +24,7 @@ import {
   wasmMlMerge,
   wasmMedMerge,
   wasmGameMerge,
+  wasmTelemetryMerge,
   wasmMusicMerge,
   wasmPackAtlas,
   wasmProcess,
@@ -387,6 +388,14 @@ const FORMAT_MIME: Record<Format, string> = {
   atlas: "text/plain",
   mtl: "text/plain",
   yarn: "text/plain",
+  dbc: "text/plain",
+  canasc: "text/plain",
+  candump: "text/plain",
+  mcap: "application/octet-stream",
+  gsdf: "application/xml",
+  nmea: "text/plain",
+  influxlp: "text/plain",
+  waypoints: "text/plain",
 };
 
 function enrichExportTargets(info: AssetInspection): AssetInspection {
@@ -1864,6 +1873,36 @@ export async function combineMergeGame(params: {
   };
 }
 
+export async function combineMergeTelemetry(params: {
+  items: { name: string; bytesBase64: string }[];
+  targetFormat?: Format;
+}): Promise<{
+  format: Format;
+  previewDataUrl: string | null;
+  base64: string;
+  byteSize: number;
+  inputCount: number;
+  messageCount: number;
+  signalCount: number;
+  linkCount: number;
+  errorCount: number;
+}> {
+  const res = await wasmTelemetryMerge(params);
+  return {
+    format: res.format,
+    previewDataUrl: res.previewPngBase64
+      ? `data:image/png;base64,${res.previewPngBase64}`
+      : null,
+    base64: res.outputBase64,
+    byteSize: res.byteSize,
+    inputCount: res.inputCount,
+    messageCount: res.messageCount,
+    signalCount: res.signalCount,
+    linkCount: res.linkCount,
+    errorCount: res.errorCount,
+  };
+}
+
 export async function startWatchFolder(params: {
   recipe: Recipe;
   watchDir: string;
@@ -2146,6 +2185,27 @@ export function buildCliCommand(
     !hasMlOp &&
     !hasMedOp &&
     ops.some((o) => o.op.startsWith("game-"));
+  const hasTelemOp =
+    !hasVideoOp &&
+    !hasDocOp &&
+    !hasDataOp &&
+    !hasLocOp &&
+    !hasGeoOp &&
+    !hasBioOp &&
+    !hasCadOp &&
+    !hasMusicOp &&
+    !hasArchiveOp &&
+    !hasWebOp &&
+    !hasLogOp &&
+    !hasSecOp &&
+    !hasNetOp &&
+    !hasDevopsOp &&
+    !hasFinOp &&
+    !hasAcadOp &&
+    !hasMlOp &&
+    !hasMedOp &&
+    !hasGameOp &&
+    ops.some((o) => o.op.startsWith("telem-"));
   const hasPhotoOp =
     !hasVideoOp &&
     !hasDocOp &&
@@ -2166,6 +2226,7 @@ export function buildCliCommand(
     !hasMlOp &&
     !hasMedOp &&
     !hasGameOp &&
+    !hasTelemOp &&
     ops.some(
       (o) =>
         o.op === "raw-develop" ||
@@ -2212,9 +2273,11 @@ export function buildCliCommand(
                                       ? "med"
                                       : hasGameOp
                                         ? "game"
-                                        : hasPhotoOp
-                                          ? "photo"
-                                          : "convert";
+                                        : hasTelemOp
+                                          ? "telemetry"
+                                          : hasPhotoOp
+                                            ? "photo"
+                                            : "convert";
   const parts = [`export2 ${subcmd} ${shellQuote(fileName)}`, `-o ${shellQuote(`${stem}.out.${ext}`)}`];
 
   for (const op of ops) {
@@ -2671,6 +2734,46 @@ export function buildCliCommand(
           parts.push("--strip-comments");
           break;
         case "game-sort":
+          parts.push(`--sort ${shellQuote(op.by)}`);
+          if (op.descending) parts.push("--desc");
+          break;
+      }
+      continue;
+    }
+    if (hasTelemOp) {
+      switch (op.op) {
+        case "telem-filter-ids":
+          if (op.can_ids.length > 0) parts.push(`--can-ids ${shellQuote(op.can_ids.join(","))}`);
+          if (op.topics.length > 0) parts.push(`--topics ${shellQuote(op.topics.join(","))}`);
+          if (op.query) parts.push(`--query ${shellQuote(op.query)}`);
+          break;
+        case "telem-resample":
+          parts.push(`--resample-hz ${op.target_hz}`);
+          break;
+        case "telem-rebase-time":
+          parts.push(`--rebase-time ${op.start_sec}`);
+          break;
+        case "telem-anonymize-gps":
+          parts.push(`--anonymize-gps ${op.precision_decimals}`);
+          break;
+        case "telem-clamp-limits":
+          if (op.max_altitude_m != null) parts.push(`--max-altitude-m ${op.max_altitude_m}`);
+          if (op.max_speed_mps != null) parts.push(`--max-speed-mps ${op.max_speed_mps}`);
+          if (op.max_effort != null) parts.push(`--max-effort ${op.max_effort}`);
+          break;
+        case "telem-strip-errors":
+          parts.push("--strip-errors");
+          break;
+        case "telem-normalize-units":
+          parts.push("--normalize-units");
+          break;
+        case "telem-audit-robot":
+          parts.push("--audit-robot");
+          break;
+        case "telem-strip-metadata":
+          parts.push("--strip-metadata");
+          break;
+        case "telem-sort":
           parts.push(`--sort ${shellQuote(op.by)}`);
           if (op.descending) parts.push("--desc");
           break;
@@ -3683,6 +3786,25 @@ export function buildYamlRecipe(
         if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
         if (op.min_size != null) lines.push(`        min_size: ${op.min_size}`);
       } else if (op.op === "game-sort") {
+        lines.push(`        by: ${JSON.stringify(op.by)}`);
+        lines.push(`        descending: ${op.descending}`);
+      } else if (op.op === "telem-filter-ids") {
+        if (op.can_ids.length > 0) lines.push(`        can_ids: [${op.can_ids.map((s) => JSON.stringify(s)).join(", ")}]`);
+        if (op.topics.length > 0) lines.push(`        topics: [${op.topics.map((s) => JSON.stringify(s)).join(", ")}]`);
+        if (op.query) lines.push(`        query: ${JSON.stringify(op.query)}`);
+      } else if (op.op === "telem-resample") {
+        lines.push(`        target_hz: ${op.target_hz}`);
+      } else if (op.op === "telem-rebase-time") {
+        lines.push(`        start_sec: ${op.start_sec}`);
+      } else if (op.op === "telem-anonymize-gps") {
+        lines.push(`        precision_decimals: ${op.precision_decimals}`);
+        if (op.shift_lat !== 0) lines.push(`        shift_lat: ${op.shift_lat}`);
+        if (op.shift_lon !== 0) lines.push(`        shift_lon: ${op.shift_lon}`);
+      } else if (op.op === "telem-clamp-limits") {
+        if (op.max_altitude_m != null) lines.push(`        max_altitude_m: ${op.max_altitude_m}`);
+        if (op.max_speed_mps != null) lines.push(`        max_speed_mps: ${op.max_speed_mps}`);
+        if (op.max_effort != null) lines.push(`        max_effort: ${op.max_effort}`);
+      } else if (op.op === "telem-sort") {
         lines.push(`        by: ${JSON.stringify(op.by)}`);
         lines.push(`        descending: ${op.descending}`);
       }

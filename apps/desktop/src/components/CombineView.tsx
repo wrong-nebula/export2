@@ -23,6 +23,7 @@ import {
   combineMergeMl,
   combineMergeMed,
   combineMergeGame,
+  combineMergeTelemetry,
   combineMergeMusic,
   combineMergeNetwork,
   combineMergePdf,
@@ -44,7 +45,7 @@ import {
   UploadIcon,
 } from "./Icons";
 
-type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin" | "merge-acad" | "merge-ml" | "merge-med" | "merge-game";
+type CombineMode = "atlas" | "contact-sheet" | "gif" | "video" | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin" | "merge-acad" | "merge-ml" | "merge-med" | "merge-game" | "merge-telemetry";
 type VideoTargetMode = "gif" | "contact-sheet" | "atlas";
 
 interface ExtractedFrame {
@@ -225,6 +226,7 @@ export function CombineView({
   const [mlMergeFmt, setMlMergeFmt] = useState<"chatjsonl" | "gguf" | "safetensors" | "hftok" | "mleval" | "modelcard" | "svg">("chatjsonl");
   const [medMergeFmt, setMedMergeFmt] = useState<"fhirjson" | "fhirndjson" | "hl7" | "cda" | "astm" | "svg">("fhirjson");
   const [gameMergeFmt, setGameMergeFmt] = useState<"atlas" | "mtl" | "yarn" | "tmx" | "ldtk" | "vox" | "svg">("atlas");
+  const [telemMergeFmt, setTelemMergeFmt] = useState<"candump" | "dbc" | "mcap" | "urdf" | "nmea" | "influxlp" | "waypoints" | "svg">("candump");
   const [animFmt, setAnimFmt] = useState<"gif" | "apng">("gif");
   const [fps, setFps] = useState(4);
 
@@ -383,12 +385,23 @@ export function CombineView({
     setBusy(true);
     setError(null);
 
-    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin" | "merge-acad" | "merge-ml" | "merge-med" | "merge-game" =
+    const effectiveMode: VideoTargetMode | "merge-pdf" | "merge-xlsx" | "merge-loc" | "merge-geo" | "merge-bio" | "merge-cad" | "merge-music" | "merge-archive" | "merge-web" | "merge-log" | "merge-sec" | "merge-net" | "merge-devops" | "merge-fin" | "merge-acad" | "merge-ml" | "merge-med" | "merge-game" | "merge-telemetry" =
       mode === "video" ? videoTarget : mode;
     const effectiveFps = mode === "video" ? videoFps : fps;
 
     const run = async () => {
-      if (effectiveMode === "merge-game") {
+      if (effectiveMode === "merge-telemetry") {
+        const res = await combineMergeTelemetry({ items: activeItems, targetFormat: telemMergeFmt });
+        if (cancelled) return;
+        setPreviewUrl(res.previewDataUrl);
+        setRawBase64(res.base64);
+        setOutFormat(res.format);
+        setByteSize(res.byteSize);
+        setManifest(null);
+        setMetaText(
+          `${res.messageCount} msgs · ${res.signalCount} sigs · ${res.linkCount} links · ${res.errorCount} errs · ${res.format.toUpperCase()}`,
+        );
+      } else if (effectiveMode === "merge-game") {
         const res = await combineMergeGame({ items: activeItems, targetFormat: gameMergeFmt });
         if (cancelled) return;
         setPreviewUrl(res.previewDataUrl);
@@ -680,6 +693,7 @@ export function CombineView({
     mlMergeFmt,
     medMergeFmt,
     gameMergeFmt,
+    telemMergeFmt,
     animFmt,
     fps,
   ]);
@@ -756,6 +770,7 @@ export function CombineView({
             { value: "merge-ml", label: "Merge AI/ML" },
             { value: "merge-med", label: "Merge Medical" },
             { value: "merge-game", label: "Merge Game" },
+            { value: "merge-telemetry", label: "Merge Telemetry" },
           ]}
         />
       </div>
@@ -1617,6 +1632,34 @@ export function CombineView({
                     {chosen.length > 0 && (
                       <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
                         {`export2 game-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${gameMergeFmt}`}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {mode === "merge-telemetry" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 12, color: "var(--e2-ink-secondary)" }}>Output Format</span>
+                      <div className="mini-toggle" role="group" aria-label="Merge Telemetry format">
+                        {(["candump", "dbc", "mcap", "urdf", "nmea", "influxlp", "waypoints", "svg"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={telemMergeFmt === f ? "active" : ""}
+                            onClick={() => setTelemMergeFmt(f)}
+                          >
+                            {f.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--e2-ink-secondary)", margin: 0 }}>
+                      Merges CAN DBC/ASC/SocketCAN, ROS 2 MCAP, URDF/SDF, NMEA, InfluxDB LP, or MAVLink waypoint files into one <code>.{telemMergeFmt}</code> output.
+                    </p>
+                    {chosen.length > 0 && (
+                      <pre className="code-box mono" style={{ fontSize: 11, margin: 0 }}>
+                        {`export2 telemetry-merge ${chosen.map((c) => c.name).join(" ")} -o merged.${telemMergeFmt}`}
                       </pre>
                     )}
                   </div>

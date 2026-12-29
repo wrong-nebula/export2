@@ -274,7 +274,16 @@ export type Format =
   | "bmfont"
   | "atlas"
   | "mtl"
-  | "yarn";
+  | "yarn"
+  | "dbc"
+  | "canasc"
+  | "candump"
+  | "mcap"
+  | "urdf"
+  | "gsdf"
+  | "nmea"
+  | "influxlp"
+  | "waypoints";
 
 export type MediaKind =
   | "raster"
@@ -304,7 +313,8 @@ export type MediaKind =
   | "academic"
   | "ml"
   | "med"
-  | "game";
+  | "game"
+  | "telemetry";
 
 export interface LayerInfo {
   name: string;
@@ -838,6 +848,29 @@ export interface GameInfo {
   preview_items: GameItemPreview[];
 }
 
+export interface TelemetryItemPreview {
+  name: string;
+  kind: string;
+  detail: string;
+  value: number;
+}
+
+export interface TelemetryInfo {
+  telemetry_kind: string;
+  message_count: number;
+  signal_count: number;
+  channel_count: number;
+  link_count: number;
+  joint_count: number;
+  waypoint_count: number;
+  error_count: number;
+  gps_pii_count: number;
+  robot_issues: string[];
+  sample_rate_hz?: number | null;
+  duration_sec: number;
+  preview_items: TelemetryItemPreview[];
+}
+
 export interface AssetInspection {
   format: Format;
   kind: MediaKind;
@@ -869,6 +902,7 @@ export interface AssetInspection {
   ml?: MlInfo | null;
   med?: MedInfo | null;
   game?: GameInfo | null;
+  telemetry?: TelemetryInfo | null;
   export_targets: Format[];
 }
 
@@ -1284,6 +1318,21 @@ export type Operation =
   | { op: "game-normalize-pbr" }
   | { op: "game-strip-comments" }
   | { op: "game-sort"; by: string; descending: boolean }
+  | { op: "telem-filter-ids"; can_ids: string[]; topics: string[]; query?: string | null }
+  | { op: "telem-resample"; target_hz: number }
+  | { op: "telem-rebase-time"; start_sec: number }
+  | { op: "telem-anonymize-gps"; precision_decimals: number; shift_lat: number; shift_lon: number }
+  | {
+      op: "telem-clamp-limits";
+      max_altitude_m?: number | null;
+      max_speed_mps?: number | null;
+      max_effort?: number | null;
+    }
+  | { op: "telem-strip-errors" }
+  | { op: "telem-normalize-units" }
+  | { op: "telem-audit-robot" }
+  | { op: "telem-strip-metadata" }
+  | { op: "telem-sort"; by: string; descending: boolean }
   | { op: "optimize" };
 
 export interface WatchRuleBinding {
@@ -1567,6 +1616,9 @@ export interface AssetPolicy {
   forbid_game_hidden_layers?: boolean;
   forbid_game_missing_refs?: boolean;
   max_game_frames?: number | null;
+  forbid_telem_errors?: boolean;
+  forbid_telem_gps_pii?: boolean;
+  forbid_robot_invalid_joints?: boolean;
 }
 
 export interface PolicyViolation {

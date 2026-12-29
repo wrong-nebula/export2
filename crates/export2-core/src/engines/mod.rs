@@ -33,6 +33,7 @@ pub(crate) mod security;
 pub(crate) mod spatial_fab;
 pub(crate) mod subtitle;
 pub(crate) mod svg;
+pub(crate) mod telemetry;
 pub(crate) mod video;
 #[cfg(feature = "native")]
 pub(crate) mod video_native;

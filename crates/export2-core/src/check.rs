@@ -226,6 +226,15 @@ pub struct AssetPolicy {
     /// Maximum allowed animation/mocap frame count in `BVH` or `Aseprite` assets (auto-fixable via `--fix`).
     #[serde(default)]
     pub max_game_frames: Option<usize>,
+    /// Flag CAN `ErrorFrame` entries, corrupt NMEA checksums, or non-finite `IoT` samples (auto-fixable via `--fix`).
+    #[serde(default)]
+    pub forbid_telem_errors: bool,
+    /// Flag high-precision (`>= 4` dp) unmasked GPS coordinates in NMEA or `MAVLink` waypoints (auto-fixable via `--fix`).
+    #[serde(default)]
+    pub forbid_telem_gps_pii: bool,
+    /// Flag URDF/SDF links missing inertial mass or revolute/prismatic joints missing `<limit>` bounds (auto-fixable via `--fix`).
+    #[serde(default)]
+    pub forbid_robot_invalid_joints: bool,
 }
 
 /// A single budget violation detected on an asset.
@@ -447,7 +456,8 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
                 || info.format.is_archive()
                 || info.format.is_web()
                 || info.format.is_log()
-                || info.format.is_game(),
+                || info.format.is_game()
+                || info.format.is_telemetry(),
         });
     }
     if !matches!(
@@ -465,6 +475,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Ml
             | crate::format::MediaKind::Med
             | crate::format::MediaKind::Game
+            | crate::format::MediaKind::Telemetry
     )
         && let Some(max_w) = policy.max_width
         && let Some(w) = info.width
@@ -491,6 +502,7 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             | crate::format::MediaKind::Ml
             | crate::format::MediaKind::Med
             | crate::format::MediaKind::Game
+            | crate::format::MediaKind::Telemetry
     )
         && let Some(max_h) = policy.max_height
         && let Some(h) = info.height
@@ -1337,6 +1349,46 @@ fn evaluate_policy(info: &AssetInspection, policy: &AssetPolicy) -> Vec<PolicyVi
             fixable: true,
         });
     }
+    if policy.forbid_telem_errors
+        && let Some(telem) = &info.telemetry
+        && telem.error_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "telem-error-frame".to_owned(),
+            message: format!(
+                "telemetry asset contains {} error frame(s) or invalid checksum(s)",
+                telem.error_count
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_telem_gps_pii
+        && let Some(telem) = &info.telemetry
+        && telem.gps_pii_count > 0
+    {
+        out.push(PolicyViolation {
+            code: "telem-gps-pii".to_owned(),
+            message: format!(
+                "telemetry asset exposes {} high-precision unmasked GPS coordinate(s)",
+                telem.gps_pii_count
+            ),
+            fixable: true,
+        });
+    }
+    if policy.forbid_robot_invalid_joints
+        && let Some(telem) = &info.telemetry
+        && !telem.robot_issues.is_empty()
+    {
+        out.push(PolicyViolation {
+            code: "telem-invalid-joint".to_owned(),
+            message: format!(
+                "robot model has {} safety/inertial issue(s): {}",
+                telem.robot_issues.len(),
+                telem.robot_issues.first().map_or("", String::as_str)
+            ),
+            fixable: true,
+        });
+    }
     out
 }
 
@@ -1564,6 +1616,19 @@ fn build_fix_ops(
             end_frame: Some(max_f),
         });
     }
+    if has("telem-error-frame") {
+        ops.push(Operation::TelemStripErrors);
+    }
+    if has("telem-gps-pii") {
+        ops.push(Operation::TelemAnonymizeGps {
+            precision_decimals: 2,
+            shift_lat: 0.0,
+            shift_lon: 0.0,
+        });
+    }
+    if has("telem-invalid-joint") {
+        ops.push(Operation::TelemAuditRobot);
+    }
     if has("max-bytes") {
         if matches!(info.format, Format::Svg | Format::Lottie | Format::Glb) {
             ops.push(Operation::StripMetadata);
@@ -1592,6 +1657,10 @@ fn build_fix_ops(
             ops.push(Operation::GameStripHiddenLayers);
             ops.push(Operation::GameStripComments);
             ops.push(Operation::GamePruneUnused);
+        } else if info.format.is_telemetry() {
+            ops.push(Operation::TelemStripErrors);
+            ops.push(Operation::TelemStripMetadata);
+            ops.push(Operation::TelemResample { target_hz: 10.0 });
         } else if matches!(
             info.format,
             Format::Pdf | Format::Docx | Format::Pptx | Format::Epub

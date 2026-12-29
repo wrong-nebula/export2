@@ -49,6 +49,9 @@ export function AuditView({
   const [forbidGameHidden, setForbidGameHidden] = useState<boolean>(true);
   const [forbidGameMissingRefs, setForbidGameMissingRefs] = useState<boolean>(true);
   const [maxGameFrames, setMaxGameFrames] = useState<string>("");
+  const [forbidTelemErrors, setForbidTelemErrors] = useState<boolean>(true);
+  const [forbidTelemGpsPii, setForbidTelemGpsPii] = useState<boolean>(true);
+  const [forbidRobotInvalidJoints, setForbidRobotInvalidJoints] = useState<boolean>(true);
 
   const [busy, setBusy] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -90,6 +93,9 @@ export function AuditView({
       forbid_game_hidden_layers: forbidGameHidden,
       forbid_game_missing_refs: forbidGameMissingRefs,
       max_game_frames: Number(maxGameFrames) > 0 ? Number(maxGameFrames) : null,
+      forbid_telem_errors: forbidTelemErrors,
+      forbid_telem_gps_pii: forbidTelemGpsPii,
+      forbid_robot_invalid_joints: forbidRobotInvalidJoints,
     }),
     [
       maxKb,
@@ -120,6 +126,9 @@ export function AuditView({
       forbidGameHidden,
       forbidGameMissingRefs,
       maxGameFrames,
+      forbidTelemErrors,
+      forbidTelemGpsPii,
+      forbidRobotInvalidJoints,
     ],
   );
 
@@ -490,6 +499,30 @@ export function AuditView({
               onChange={(e) => setForbidGameMissingRefs(e.target.checked)}
             />
             Forbid broken game refs (Yarn / Atlas / MTL)
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidTelemErrors}
+              onChange={(e) => setForbidTelemErrors(e.target.checked)}
+            />
+            Forbid CAN errors &amp; bad NMEA checksums
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidTelemGpsPii}
+              onChange={(e) => setForbidTelemGpsPii(e.target.checked)}
+            />
+            Forbid unmasked high-precision GPS PII
+          </label>
+          <label className="op-check-label">
+            <input
+              type="checkbox"
+              checked={forbidRobotInvalidJoints}
+              onChange={(e) => setForbidRobotInvalidJoints(e.target.checked)}
+            />
+            Forbid invalid URDF/SDF robot joints &amp; zero mass
           </label>
         </div>
       </div>

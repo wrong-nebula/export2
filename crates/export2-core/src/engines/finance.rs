@@ -90,6 +90,7 @@ pub(crate) fn inspect(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         ml: None,
         med: None,
         game: None,
+        telemetry: None,
         export_targets: format.export_targets().to_vec(),
     })
 }

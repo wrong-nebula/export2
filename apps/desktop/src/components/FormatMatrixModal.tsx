@@ -7,6 +7,7 @@ export interface FormatMatrixEntry {
   format: Format;
   ext: string;
   category:
+    | "Automotive, Robotics & IoT"
     | "Game Dev & Voxels"
     | "Healthcare & Medical"
     | "AI, ML & Datasets"
@@ -52,6 +53,17 @@ export interface FormatMatrixEntry {
 }
 
 export const FORMAT_MATRIX: FormatMatrixEntry[] = [
+  // Automotive, Robotics & IoT Telemetry (9)
+  { format: "dbc", ext: ".dbc", category: "Automotive, Robotics & IoT", io: "Read / Write", engine: "export2-wasm", summary: "Vector CAN Bus Signal Database (BO_/SG_/BU_): signal bit-layout chart, SI unit normalization & ID filtering <-> ASC/MCAP/JSON", sampleId: "sample-dbc" },
+  { format: "canasc", ext: ".canasc", category: "Automotive, Robotics & IoT", io: "Read / Write", engine: "export2-wasm", summary: "Vector CAN ASCII trace log: ErrorFrame stripping, timestamp rebasing, Hz downsampling & bus traffic histogram <-> SocketCAN/MCAP", sampleId: "sample-canasc" },
+  { format: "candump", ext: ".candump", category: "Automotive, Robotics & IoT", io: "Read / Write", engine: "export2-wasm", summary: "Linux SocketCAN candump -L stream: CAN_ERR_FLAG stripping, ID filtering & multi-bus merging <-> ASC/MCAP/CSV/SVG", sampleId: "sample-candump" },
+  { format: "mcap", ext: ".mcap", category: "Automotive, Robotics & IoT", io: "Read / Write", engine: "export2-wasm", summary: "Foxglove / ROS 2 binary MCAP recording: topic channel inspection, timestamp rebasing, downsampling & JSON field extraction", sampleId: "sample-mcap" },
+  { format: "urdf", ext: ".urdf", category: "Automotive, Robotics & IoT", io: "Read / Write", engine: "export2-wasm", summary: "ROS Unified Robot Description XML: link inertial mass & joint <limit> safety audit/auto-repair & kinematic tree SVG <-> Gazebo SDF", sampleId: "sample-urdf" },
+  { format: "gsdf", ext: ".world", category: "Automotive, Robotics & IoT", io: "Read / Write", engine: "export2-wasm", summary: "Gazebo Simulation Description Format XML: world/model links, joints, sensors, gravity & safety audit <-> URDF/JSON/SVG", sampleId: "sample-gsdf" },
+  { format: "nmea", ext: ".nmea", category: "Automotive, Robotics & IoT", io: "Read / Write", engine: "export2-wasm", summary: "NMEA-0183 GNSS/IMU telemetry: XOR *XX checksum verification, GPS PII anonymization & trajectory/altitude SVG <-> Waypoints/Influx", sampleId: "sample-nmea" },
+  { format: "influxlp", ext: ".lp", category: "Automotive, Robotics & IoT", io: "Read / Write", engine: "export2-wasm", summary: "InfluxDB Line Protocol IoT time-series: unit SI conversion, NaN/Inf stripping, Hz resampling & channel histogram <-> MCAP/CSV/SVG", sampleId: "sample-influxlp" },
+  { format: "waypoints", ext: ".waypoints", category: "Automotive, Robotics & IoT", io: "Read / Write", engine: "export2-wasm", summary: "QGroundControl / ArduPilot MAVLink mission plan (QGC WPL 110): altitude/speed safety clamping, GPS anonymization & flight path SVG", sampleId: "sample-waypoints" },
+
   // Game Dev, Voxels, Mocap & Level Pipelines (9)
   { format: "vox", ext: ".vox", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "MagicaVoxel binary 3D voxel model (VOX v150 SIZE/XYZI/RGBA): voxel scaling, palette quantization & isometric SVG/PNG preview", sampleId: "sample-vox" },
   { format: "bvh", ext: ".bvh", category: "Game Dev & Voxels", io: "Read / Write", engine: "export2-wasm", summary: "BioVision Hierarchy skeletal mocap (ROOT/JOINT/MOTION): frame trimming, linear FPS resampling & 2D skeleton rig preview", sampleId: "sample-bvh" },
@@ -382,7 +394,6 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
   { format: "3mf", ext: ".3mf", category: "3D & CNC", io: "Write Only", engine: "Sculta WASM", summary: "3D Manufacturing Format slicer package", sampleId: "sample-glb" },
   { format: "usda", ext: ".usda", category: "3D & CNC", io: "Write Only", engine: "Hullyeah WASM", summary: "OpenUSD ASCII scene with UCX collision hulls", sampleId: "sample-glb" },
   { format: "tscn", ext: ".tscn", category: "3D & CNC", io: "Write Only", engine: "Hullyeah WASM", summary: "Godot 4 scene resource", sampleId: "sample-glb" },
-  { format: "urdf", ext: ".urdf", category: "3D & CNC", io: "Write Only", engine: "Hullyeah WASM", summary: "ROS / Gazebo URDF robotics link + inertia", sampleId: "sample-glb" },
 
   // Fonts (3)
   { format: "ttf", ext: ".ttf", category: "Fonts", io: "Read Only", engine: "export2-wasm", summary: "TrueType SFNT inspection, specimen SVG/PNG, WOFF, Vue & 3D", sampleId: "sample-ttf" },
@@ -392,6 +403,7 @@ export const FORMAT_MATRIX: FormatMatrixEntry[] = [
 
 const CATEGORIES = [
   "All",
+  "Automotive, Robotics & IoT",
   "Game Dev & Voxels",
   "Healthcare & Medical",
   "AI, ML & Datasets",

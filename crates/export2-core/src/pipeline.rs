@@ -21,7 +21,7 @@ use walkdir::WalkDir;
 use crate::engines::{
     academic, archive, audio, bio, cad, codegen, data, devops, document, finance, font,
     formats_ext, game, geo, glb, localization, logs, lottie, med, mesh_pro, ml, music, network,
-    palette, photo, psd, raster, security, subtitle, svg, video, web,
+    palette, photo, psd, raster, security, subtitle, svg, telemetry, video, web,
 };
 use crate::error::{Error, Result};
 use crate::format::Format;
@@ -335,6 +335,15 @@ fn inspect_bytes_as(format: Format, bytes: &[u8]) -> Result<AssetInspection> {
         | Format::Atlas
         | Format::Mtl
         | Format::Yarn => game::inspect(format, bytes),
+        Format::Dbc
+        | Format::CanAsc
+        | Format::Candump
+        | Format::Mcap
+        | Format::Urdf
+        | Format::GazeboSdf
+        | Format::Nmea
+        | Format::InfluxLp
+        | Format::Waypoints => telemetry::inspect(format, bytes),
         Format::Eps
         | Format::Ps
         | Format::Tsx
@@ -912,6 +921,15 @@ pub fn process_bytes_with_options(
         | Format::Atlas
         | Format::Mtl
         | Format::Yarn => game::process(source_format, bytes, ops, output_format)?,
+        Format::Dbc
+        | Format::CanAsc
+        | Format::Candump
+        | Format::Mcap
+        | Format::Urdf
+        | Format::GazeboSdf
+        | Format::Nmea
+        | Format::InfluxLp
+        | Format::Waypoints => telemetry::process(source_format, bytes, ops, output_format)?,
         Format::Eps
         | Format::Ps
         | Format::Tsx

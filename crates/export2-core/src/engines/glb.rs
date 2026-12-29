@@ -103,6 +103,7 @@ pub(crate) fn inspect(bytes: &[u8], format: Format) -> Result<AssetInspection> {
         ml: None,
         med: None,
         game: None,
+        telemetry: None,
         export_targets: format.export_targets().to_vec(),
     })
 }
@@ -617,6 +618,16 @@ fn apply_3d_op(
         | Operation::GameNormalizePbr
         | Operation::GameStripComments
         | Operation::GameSort { .. }
+        | Operation::TelemFilterIds { .. }
+        | Operation::TelemResample { .. }
+        | Operation::TelemRebaseTime { .. }
+        | Operation::TelemAnonymizeGps { .. }
+        | Operation::TelemClampLimits { .. }
+        | Operation::TelemStripErrors
+        | Operation::TelemNormalizeUnits
+        | Operation::TelemAuditRobot
+        | Operation::TelemStripMetadata
+        | Operation::TelemSort { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())
@@ -1298,6 +1309,7 @@ fn inspect_obj(bytes: &[u8]) -> Result<AssetInspection> {
         ml: None,
         med: None,
         game: None,
+        telemetry: None,
         export_targets: Format::Obj.export_targets().to_vec(),
     })
 }
@@ -1345,6 +1357,7 @@ fn inspect_stl(bytes: &[u8]) -> Result<AssetInspection> {
         ml: None,
         med: None,
         game: None,
+        telemetry: None,
         export_targets: Format::Stl.export_targets().to_vec(),
     })
 }

@@ -206,6 +206,15 @@ pub fn explode_bytes(bytes: &[u8], file_hint: Option<&Path>) -> Result<ExplodedB
         | Format::Atlas
         | Format::Mtl
         | Format::Yarn => crate::engines::game::explode_game(format, bytes, &stem)?,
+        Format::Dbc
+        | Format::CanAsc
+        | Format::Candump
+        | Format::Mcap
+        | Format::Urdf
+        | Format::GazeboSdf
+        | Format::Nmea
+        | Format::InfluxLp
+        | Format::Waypoints => crate::engines::telemetry::explode_telemetry(format, bytes, &stem)?,
         other => {
             return Err(Error::codec(
                 other.extension(),

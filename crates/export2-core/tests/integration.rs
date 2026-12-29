@@ -2031,7 +2031,7 @@ fn wave7_headless_video_streaming_workers_scenes_sprites_cmaf_chunked() {
 #[expect(clippy::too_many_lines, reason = "end-to-end Wave 8 photo, RAW, EXIF, and CMYK print prep test")]
 fn wave8_photo_raw_exif_and_cmyk_print_prep() {
     use std::path::Path;
-    assert_eq!(Format::all().len(), 271);
+    assert_eq!(Format::all().len(), 280);
 
     // 1. Create a colorful 48x32 PNG fixture
     let mut img = image::RgbaImage::new(48, 32);
@@ -7052,4 +7052,198 @@ fn wave25_polish_fidelity_roundtrip_and_visuals() {
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GameQuantizePalette { max_colors: 8 })));
     assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::GameTrimMocap { end_frame: Some(30), .. })));
     assert!(!nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::MusicQuantize { .. })));
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "end-to-end Wave 26 automotive, robotics, CAN, ROS 2 MCAP, URDF/SDF, NMEA, InfluxDB LP, and MAVLink suite")]
+fn wave26_automotive_robotics_and_iot_telemetry() {
+    use std::path::Path;
+    use export2_core::{
+        AssetPolicy, MediaKind, check_bytes, compile_natural_language_recipe, diff_bytes,
+        explode_bytes, merge_telemetry,
+    };
+
+    // 1. SocketCAN candump -> detect CAN_ERR_FLAG -> policy auto-fix -> cross-convert all 9 telemetry formats + SVG/PNG
+    let candump = concat!(
+        "# SocketCAN bench trace\n",
+        "(1700000100.000000) can0 100#1A2B004000000000\n",
+        "(1700000100.050000) can0 201#0500123400000000\n",
+        "(1700000100.075000) can0 20000004#0000000000000000\n",
+        "(1700000100.100000) can0 100#2231004400000000\n",
+    )
+    .as_bytes();
+    let cd_info = inspect_bytes(candump, Some(Path::new("bus.candump"))).expect("inspect candump");
+    assert_eq!(cd_info.kind, MediaKind::Telemetry);
+    let t = cd_info.telemetry.as_ref().expect("telemetry info");
+    assert_eq!(t.message_count, 4);
+    assert_eq!(t.error_count, 1);
+
+    let err_pol = AssetPolicy {
+        forbid_telem_errors: true,
+        ..Default::default()
+    };
+    let chk = check_bytes("bus.candump", candump, &err_pol, true).expect("autofix can errors");
+    assert!(chk.fixed);
+    assert_eq!(chk.violations.len(), 0);
+    let clean_cd = chk.fixed_bytes.as_ref().expect("fixed candump");
+
+    let all_telem = [
+        Format::Dbc,
+        Format::CanAsc,
+        Format::Candump,
+        Format::Mcap,
+        Format::Urdf,
+        Format::GazeboSdf,
+        Format::Nmea,
+        Format::InfluxLp,
+        Format::Waypoints,
+    ];
+    for target in all_telem {
+        let conv = process_bytes(clean_cd, Some(Path::new("clean.candump")), &[], Some(target), None)
+            .unwrap_or_else(|e| panic!("candump -> {target} failed: {e}"));
+        assert_eq!(conv.output_format, target);
+        let reinsp = inspect_bytes(
+            &conv.bytes,
+            Some(Path::new(&format!("out.{}", target.extension()))),
+        )
+        .unwrap_or_else(|e| panic!("re-inspect {target} failed: {e}"));
+        assert_eq!(reinsp.kind, MediaKind::Telemetry);
+        assert!(reinsp.telemetry.is_some());
+    }
+
+    // 2. Binary MCAP magic sniffing + timestamp rebasing + resampling + TelemetryDiff + SVG/PNG
+    let mcap = process_bytes(
+        clean_cd,
+        Some(Path::new("clean.candump")),
+        &[
+            Operation::TelemRebaseTime { start_sec: 0.0 },
+            Operation::TelemResample { target_hz: 10.0 },
+        ],
+        Some(Format::Mcap),
+        None,
+    )
+    .expect("candump -> rebased mcap");
+    assert_eq!(Format::sniff_bytes(&mcap.bytes), Some(Format::Mcap));
+    assert_eq!(&mcap.bytes[0..8], b"\x89MCAP0\r\n");
+
+    let diff = diff_bytes(
+        candump,
+        Some(Path::new("before.candump")),
+        &mcap.bytes,
+        Some(Path::new("after.mcap")),
+    )
+    .expect("diff candump -> mcap");
+    let td = diff.diff.telemetry_diff.as_ref().expect("telemetry_diff present");
+    assert!(td.errors_delta < 0);
+
+    let mcap_svg = process_bytes(&mcap.bytes, Some(Path::new("out.mcap")), &[], Some(Format::Svg), None)
+        .expect("mcap -> svg");
+    let mcap_svg_txt = String::from_utf8_lossy(&mcap_svg.bytes);
+    assert!(mcap_svg_txt.contains("id=\"telem-chart\""));
+    assert!(mcap_svg_txt.contains("id=\"telem-stage-panel\""));
+    assert!(mcap_svg_txt.contains("id=\"telem-audit-panel\""));
+    assert!(mcap_svg_txt.contains("id=\"telem-signal-bar\""));
+
+    let mcap_png = process_bytes(&mcap.bytes, Some(Path::new("out.mcap")), &[], Some(Format::Png), None)
+        .expect("mcap -> png");
+    assert_eq!(&mcap_png.bytes[0..8], b"\x89PNG\r\n\x1a\n");
+
+    // 3. ROS URDF joint/mass safety audit -> policy auto-fix -> Gazebo SDF conversion
+    let urdf = br#"<?xml version="1.0"?>
+<robot name="arm6">
+  <link name="base_link"><inertial><mass value="4.0"/></inertial></link>
+  <link name="wrist_link"><visual><geometry><box size="0.1 0.1 0.1"/></geometry></visual></link>
+  <joint name="wrist_pitch" type="revolute">
+    <parent link="base_link"/>
+    <child link="wrist_link"/>
+  </joint>
+</robot>"#;
+    let robot_pol = AssetPolicy {
+        forbid_robot_invalid_joints: true,
+        ..Default::default()
+    };
+    let urdf_chk = check_bytes("arm.urdf", urdf, &robot_pol, true).expect("autofix urdf");
+    assert!(urdf_chk.fixed);
+    assert_eq!(urdf_chk.violations.len(), 0);
+    let fixed_urdf = urdf_chk.fixed_bytes.as_ref().expect("fixed urdf");
+    let gsdf = process_bytes(
+        fixed_urdf,
+        Some(Path::new("arm.urdf")),
+        &[Operation::TelemClampLimits {
+            max_altitude_m: None,
+            max_speed_mps: Some(1.5),
+            max_effort: Some(25.0),
+        }],
+        Some(Format::GazeboSdf),
+        None,
+    )
+    .expect("urdf -> gazebo sdf");
+    let gsdf_txt = String::from_utf8_lossy(&gsdf.bytes);
+    assert!(gsdf_txt.contains("<sdf version="));
+    assert!(gsdf_txt.contains("<effort>25.00</effort>"));
+    assert!(gsdf_txt.contains("<velocity>1.50</velocity>"));
+
+    // 4. NMEA XOR checksum audit + GPS PII anonymization + MAVLink waypoint altitude clamp
+    let nmea = concat!(
+        "$GPGGA,120000.00,3746.4940,N,12225.1640,W,1,09,0.8,180.0,M,0.0,M,,*4F\r\n",
+        "$GPGGA,120001.00,3746.5120,N,12225.1400,W,1,09,0.8,190.0,M,0.0,M,,*00\r\n",
+    )
+    .as_bytes();
+    let gps_pol = AssetPolicy {
+        forbid_telem_errors: true,
+        forbid_telem_gps_pii: true,
+        ..Default::default()
+    };
+    let nmea_chk = check_bytes("track.nmea", nmea, &gps_pol, true).expect("autofix nmea");
+    assert!(nmea_chk.fixed);
+    assert_eq!(nmea_chk.violations.len(), 0);
+    let wpl = process_bytes(
+        nmea_chk.fixed_bytes.as_ref().expect("fixed nmea"),
+        Some(Path::new("track.nmea")),
+        &[Operation::TelemClampLimits {
+            max_altitude_m: Some(120.0),
+            max_speed_mps: None,
+            max_effort: None,
+        }],
+        Some(Format::Waypoints),
+        None,
+    )
+    .expect("nmea -> clamped waypoints");
+    let wpl_txt = String::from_utf8_lossy(&wpl.bytes);
+    assert!(wpl_txt.contains("QGC WPL 110"));
+    assert!(wpl_txt.contains("120.00"));
+
+    // 5. DBC SI unit normalization + merge_telemetry + explode_telemetry + NL compiler + fuzz safety
+    let dbc = b"VERSION \"1.0\"\nBU_: ECU1\nBO_ 256 SpeedMsg: 8 ECU1\n SG_ Speed : 0|16@1+ (1,0) [0|100] \"mph\" ECU1\n";
+    let dbc_si = process_bytes(
+        dbc,
+        Some(Path::new("car.dbc")),
+        &[Operation::TelemNormalizeUnits],
+        Some(Format::Dbc),
+        None,
+    )
+    .expect("normalize dbc units");
+    assert!(String::from_utf8_lossy(&dbc_si.bytes).contains("\"m/s\""));
+
+    let merged = merge_telemetry(&[("a.candump", clean_cd), ("b.mcap", &mcap.bytes)], Format::Candump)
+        .expect("merge telemetry");
+    let merged_info = inspect_bytes(&merged, Some(Path::new("merged.candump"))).expect("inspect merged");
+    assert!(merged_info.telemetry.as_ref().expect("merged telem").message_count >= 5);
+
+    let exploded = explode_bytes(clean_cd, Some(Path::new("clean.candump"))).expect("explode candump");
+    assert!(exploded.receipt.file_count >= 4); // 2 IDs + chart.svg + telemetry-audit.json
+
+    let nl = compile_natural_language_recipe(
+        "strip can errors anonymize gps audit robot resample telemetry 20hz clamp altitude 100m export to mcap",
+    );
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::Mcap));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::TelemStripErrors)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::TelemAnonymizeGps { .. })));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::TelemAuditRobot)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::TelemResample { target_hz } if (*target_hz - 20.0).abs() < 0.01)));
+
+    // Malformed fuzz safety
+    let _ = inspect_bytes(b"\x89MCAP0\r\n\x05\xff\xff\xff\xff\xff\xff\xff\xff", Some(Path::new("bad.mcap")));
+    let _ = inspect_bytes(b"<robot><broken", Some(Path::new("bad.urdf")));
+    let _ = inspect_bytes(b"$GPGGA,bad*ZZ\n", Some(Path::new("bad.nmea")));
 }
