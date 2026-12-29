@@ -70,6 +70,8 @@ pub enum MediaKind {
     Med,
     /// Game dev, voxels, skeletal mocap, tilemaps, sprites, bitmap fonts, texture atlases, PBR materials, and dialogue scripts (`VOX`, `BVH`, `TMX`, `LDtk`, `Aseprite`, `BMFont`, `Atlas`, `MTL`, `Yarn`).
     Game,
+    /// Automotive, robotics, CAN bus, ROS 2, GNSS, drone, and `IoT` telemetry (`DBC`, `CAN ASC`, `SocketCAN`, `MCAP`, `URDF`, `Gazebo SDF`, `NMEA-0183`, `InfluxDB LP`, `MAVLink Waypoints`).
+    Telemetry,
 }
 
 /// File formats supported natively by `export2-core`.
@@ -648,10 +650,31 @@ pub enum Format {
     Mtl,
     /// Yarn Spinner interactive dialogue script (`.yarn`).
     Yarn,
+    /// Vector CAN Bus Signal Database (`.dbc`).
+    Dbc,
+    /// Vector CAN ASCII Trace Log (`.canasc`, `.can.asc`).
+    #[serde(rename = "canasc")]
+    CanAsc,
+    /// Linux `SocketCAN` `candump -L` log (`.candump`).
+    Candump,
+    /// Foxglove / ROS 2 MCAP binary recording container (`.mcap`).
+    Mcap,
+    /// ROS Unified Robot Description Format XML (`.urdf`).
+    Urdf,
+    /// Gazebo Simulation Description Format world/model XML (`.world`, `.sdf.xml`).
+    #[serde(rename = "gsdf")]
+    GazeboSdf,
+    /// NMEA-0183 GNSS/IMU telemetry sentences (`.nmea`).
+    Nmea,
+    /// `InfluxDB` Line Protocol `IoT` time-series (`.lp`).
+    #[serde(rename = "influxlp")]
+    InfluxLp,
+    /// `QGroundControl` / `ArduPilot` `MAVLink` mission waypoints (`.waypoints`).
+    Waypoints,
 }
 
 impl Format {
-    /// Returns a slice of all 271 core media formats supported by `export2-core`.
+    /// Returns a slice of all 280 core media formats supported by `export2-core`.
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
@@ -701,6 +724,8 @@ impl Format {
             Self::Edf, Self::Nifti, Self::Wfdb, Self::Astm,
             Self::Vox, Self::Bvh, Self::Tmx, Self::Ldtk, Self::Aseprite,
             Self::Bmfont, Self::Atlas, Self::Mtl, Self::Yarn,
+            Self::Dbc, Self::CanAsc, Self::Candump, Self::Mcap, Self::Urdf,
+            Self::GazeboSdf, Self::Nmea, Self::InfluxLp, Self::Waypoints,
         ]
     }
 }
@@ -1453,6 +1478,24 @@ const GAME_EXPORT_TARGETS: &[Format] = &[
     Format::Png,
 ];
 
+const TELEMETRY_EXPORT_TARGETS: &[Format] = &[
+    Format::Dbc,
+    Format::CanAsc,
+    Format::Candump,
+    Format::Mcap,
+    Format::Urdf,
+    Format::GazeboSdf,
+    Format::Nmea,
+    Format::InfluxLp,
+    Format::Waypoints,
+    Format::JsonData,
+    Format::Csv,
+    Format::Markdown,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+];
+
 impl Format {
     /// Returns the canonical lowercase file extension for this format.
     #[must_use]
@@ -1728,6 +1771,15 @@ impl Format {
             Self::Atlas => "atlas",
             Self::Mtl => "mtl",
             Self::Yarn => "yarn",
+            Self::Dbc => "dbc",
+            Self::CanAsc => "canasc",
+            Self::Candump => "candump",
+            Self::Mcap => "mcap",
+            Self::Urdf => "urdf",
+            Self::GazeboSdf => "world",
+            Self::Nmea => "nmea",
+            Self::InfluxLp => "lp",
+            Self::Waypoints => "waypoints",
         }
     }
 
@@ -1997,6 +2049,15 @@ impl Format {
             | Self::Atlas
             | Self::Mtl
             | Self::Yarn => MediaKind::Game,
+            Self::Dbc
+            | Self::CanAsc
+            | Self::Candump
+            | Self::Mcap
+            | Self::Urdf
+            | Self::GazeboSdf
+            | Self::Nmea
+            | Self::InfluxLp
+            | Self::Waypoints => MediaKind::Telemetry,
         }
     }
 
@@ -2138,6 +2199,12 @@ impl Format {
         matches!(self.kind(), MediaKind::Game)
     }
 
+    /// Returns `true` when this format is an automotive, robotics, CAN, ROS, GNSS, or `IoT` telemetry format.
+    #[must_use]
+    pub const fn is_telemetry(self) -> bool {
+        matches!(self.kind(), MediaKind::Telemetry)
+    }
+
     /// Returns MIME type used for data-URI previews and browser rendering.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "maps all 109 core formats to MIME types")]
@@ -2178,7 +2245,9 @@ impl Format {
             | Self::Xbrl
             | Self::Graphml
             | Self::Cda
-            | Self::Tmx => "application/xml",
+            | Self::Tmx
+            | Self::Urdf
+            | Self::GazeboSdf => "application/xml",
             Self::SwiftUi => "text/x-swift",
             Self::Html => "text/html",
             Self::Psd => "image/vnd.adobe.photoshop",
@@ -2282,7 +2351,13 @@ impl Format {
             | Self::Bmfont
             | Self::Atlas
             | Self::Mtl
-            | Self::Yarn => "text/plain",
+            | Self::Yarn
+            | Self::Dbc
+            | Self::CanAsc
+            | Self::Candump
+            | Self::Nmea
+            | Self::InfluxLp
+            | Self::Waypoints => "text/plain",
             Self::MusicXml => "application/vnd.recordare.musicxml+xml",
             Self::Mxl => "application/vnd.recordare.musicxml",
             Self::Dxf => "image/vnd.dxf",
@@ -2306,7 +2381,8 @@ impl Format {
             | Self::Edf
             | Self::Nifti
             | Self::Vox
-            | Self::Aseprite => "application/octet-stream",
+            | Self::Aseprite
+            | Self::Mcap => "application/octet-stream",
             Self::Ttf => "font/ttf",
             Self::Otf => "font/otf",
             Self::Woff => "font/woff",
@@ -2706,6 +2782,15 @@ impl Format {
             | Self::Atlas
             | Self::Mtl
             | Self::Yarn => GAME_EXPORT_TARGETS,
+            Self::Dbc
+            | Self::CanAsc
+            | Self::Candump
+            | Self::Mcap
+            | Self::Urdf
+            | Self::GazeboSdf
+            | Self::Nmea
+            | Self::InfluxLp
+            | Self::Waypoints => TELEMETRY_EXPORT_TARGETS,
         }
     }
 
@@ -2765,6 +2850,12 @@ impl Format {
                 }
                 if lower_name.ends_with(".fhir.ndjson") {
                     return Ok(Self::FhirNdjson);
+                }
+                if lower_name.ends_with(".can.asc") {
+                    return Ok(Self::CanAsc);
+                }
+                if lower_name.ends_with(".sdf.xml") || lower_name.ends_with(".gazebo.sdf") {
+                    return Ok(Self::GazeboSdf);
                 }
                 if lower_name.ends_with(".tar.gz")
                     || Path::new(&lower_name)
@@ -2937,6 +3028,15 @@ impl Format {
                     "atlas" => return Ok(Self::Atlas),
                     "mtl" => return Ok(Self::Mtl),
                     "yarn" => return Ok(Self::Yarn),
+                    "dbc" => return Ok(Self::Dbc),
+                    "canasc" => return Ok(Self::CanAsc),
+                    "candump" => return Ok(Self::Candump),
+                    "mcap" => return Ok(Self::Mcap),
+                    "urdf" => return Ok(Self::Urdf),
+                    "world" | "gsdf" => return Ok(Self::GazeboSdf),
+                    "nmea" => return Ok(Self::Nmea),
+                    "lp" | "influxlp" => return Ok(Self::InfluxLp),
+                    "waypoints" => return Ok(Self::Waypoints),
                     _ => {}
                 }
             }
@@ -3223,6 +3323,9 @@ impl Format {
         }
         if bytes.len() >= 128 && u16::from_le_bytes([bytes[4], bytes[5]]) == 0xA5E0 {
             return Some(Self::Aseprite);
+        }
+        if bytes.len() >= 16 && &bytes[0..8] == b"\x89MCAP0\r\n" {
+            return Some(Self::Mcap);
         }
         if bytes.len() >= 348 && (&bytes[344..348] == b"n+1\0" || &bytes[344..348] == b"ni1\0") {
             let little_sz = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
@@ -3917,6 +4020,31 @@ impl Format {
         }
         if trimmed.starts_with("title:") && trimmed.contains("---") && trimmed.contains("===") {
             return Some(Self::Yarn);
+        }
+        if trimmed.starts_with("QGC WPL") {
+            return Some(Self::Waypoints);
+        }
+        if (trimmed.starts_with("$GP") || trimmed.starts_with("$GN") || trimmed.starts_with("$HC"))
+            && trimmed.contains('*')
+        {
+            return Some(Self::Nmea);
+        }
+        if (trimmed.starts_with("<?xml") || trimmed.starts_with("<robot"))
+            && trimmed.contains("<robot ")
+            && (trimmed.contains("<link ") || trimmed.contains("<joint "))
+        {
+            return Some(Self::Urdf);
+        }
+        if (trimmed.starts_with("<?xml") || trimmed.starts_with("<sdf"))
+            && trimmed.contains("<sdf ")
+        {
+            return Some(Self::GazeboSdf);
+        }
+        if trimmed.contains("BO_ ") && trimmed.contains("SG_ ") {
+            return Some(Self::Dbc);
+        }
+        if trimmed.starts_with("date ") && trimmed.contains("base hex") {
+            return Some(Self::CanAsc);
         }
         if (trimmed.starts_with("<?xml") || trimmed.starts_with("<kml"))
             && trimmed.contains("<kml")
@@ -4651,6 +4779,15 @@ impl fmt::Display for Format {
             Self::Atlas => "atlas",
             Self::Mtl => "mtl",
             Self::Yarn => "yarn",
+            Self::Dbc => "dbc",
+            Self::CanAsc => "canasc",
+            Self::Candump => "candump",
+            Self::Mcap => "mcap",
+            Self::Urdf => "urdf",
+            Self::GazeboSdf => "gsdf",
+            Self::Nmea => "nmea",
+            Self::InfluxLp => "influxlp",
+            Self::Waypoints => "waypoints",
         })
     }
 }
@@ -4939,6 +5076,15 @@ impl FromStr for Format {
             "atlas" => Ok(Self::Atlas),
             "mtl" => Ok(Self::Mtl),
             "yarn" => Ok(Self::Yarn),
+            "dbc" => Ok(Self::Dbc),
+            "canasc" | "can.asc" => Ok(Self::CanAsc),
+            "candump" | "socketcan" => Ok(Self::Candump),
+            "mcap" => Ok(Self::Mcap),
+            "urdf" => Ok(Self::Urdf),
+            "gsdf" | "world" | "sdf.xml" | "gazebo" => Ok(Self::GazeboSdf),
+            "nmea" => Ok(Self::Nmea),
+            "lp" | "influxlp" | "influx" => Ok(Self::InfluxLp),
+            "waypoints" | "mavlink" | "qgc" => Ok(Self::Waypoints),
             other => Err(Error::UnsupportedFormat {
                 detail: other.to_owned(),
             }),

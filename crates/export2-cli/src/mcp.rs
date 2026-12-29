@@ -14,7 +14,7 @@ use export2_core::{
     measure_video_quality, merge_academic, merge_archives, merge_bio, merge_cad,
     merge_data_to_xlsx, merge_devops, merge_documents_to_pdf, merge_finance, merge_geo,
     merge_localizations, merge_logs, merge_med, merge_ml, merge_music, merge_network, merge_game,
-    merge_security, merge_web, pack_atlas,
+    merge_security, merge_telemetry, merge_web, pack_atlas,
     probe_video_accel,
     process_file_with_options_and_progress, run_recipe_with_options, split_video_segments,
     transcode_video_chunked,
@@ -224,6 +224,8 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         "med_merge" => tool_med_merge(args),
         "game_convert" => tool_game_convert(args),
         "game_merge" => tool_game_merge(args),
+        "telemetry_convert" => tool_telemetry_convert(args),
+        "telemetry_merge" => tool_telemetry_merge(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -647,6 +649,18 @@ fn tool_check_assets(args: &Value) -> Result<Value, String> {
             .get("max_game_frames")
             .and_then(Value::as_u64)
             .map(|n| n as usize),
+        forbid_telem_errors: args
+            .get("forbid_telem_errors")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_telem_gps_pii: args
+            .get("forbid_telem_gps_pii")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        forbid_robot_invalid_joints: args
+            .get("forbid_robot_invalid_joints")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let report = check_path(&input, &policy, fix).map_err(|e| e.to_string())?;
     serde_json::to_value(&report).map_err(|e| e.to_string())
@@ -3599,7 +3613,146 @@ fn tool_game_merge(args: &Value) -> Result<Value, String> {
     }))
 }
 
-#[expect(clippy::too_many_lines, reason = "lists all 271 formats and 231 operations in one JSON object")]
+fn tool_telemetry_convert(args: &Value) -> Result<Value, String> {
+    let input = PathBuf::from(require_str(args, "input")?);
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        });
+
+    let mut ops = Vec::new();
+    let can_ids: Vec<String> = args
+        .get("can_ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(ToOwned::to_owned)).collect())
+        .unwrap_or_default();
+    let topics: Vec<String> = args
+        .get("topics")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(ToOwned::to_owned)).collect())
+        .unwrap_or_default();
+    let query = args.get("query").and_then(Value::as_str).map(ToOwned::to_owned);
+    if !can_ids.is_empty() || !topics.is_empty() || query.is_some() {
+        ops.push(Operation::TelemFilterIds { can_ids, topics, query });
+    }
+    if let Some(target_hz) = args.get("resample_hz").and_then(Value::as_f64) {
+        ops.push(Operation::TelemResample { target_hz });
+    }
+    if let Some(start_sec) = args.get("rebase_time").and_then(Value::as_f64) {
+        ops.push(Operation::TelemRebaseTime { start_sec });
+    }
+    if let Some(dp) = args.get("anonymize_gps").and_then(Value::as_u64) {
+        ops.push(Operation::TelemAnonymizeGps {
+            precision_decimals: dp.min(6) as u8,
+            shift_lat: args.get("shift_lat").and_then(Value::as_f64).unwrap_or(0.0),
+            shift_lon: args.get("shift_lon").and_then(Value::as_f64).unwrap_or(0.0),
+        });
+    }
+    let max_altitude_m = args.get("max_altitude_m").and_then(Value::as_f64);
+    let max_speed_mps = args.get("max_speed_mps").and_then(Value::as_f64);
+    let max_effort = args.get("max_effort").and_then(Value::as_f64);
+    if max_altitude_m.is_some() || max_speed_mps.is_some() || max_effort.is_some() {
+        ops.push(Operation::TelemClampLimits {
+            max_altitude_m,
+            max_speed_mps,
+            max_effort,
+        });
+    }
+    if args.get("strip_errors").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::TelemStripErrors);
+    }
+    if args.get("normalize_units").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::TelemNormalizeUnits);
+    }
+    if args.get("audit_robot").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::TelemAuditRobot);
+    }
+    if args.get("strip_metadata").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::TelemStripMetadata);
+    }
+    if let Some(by) = args.get("sort").and_then(Value::as_str) {
+        let descending = args.get("descending").and_then(Value::as_bool).unwrap_or(false);
+        ops.push(Operation::TelemSort {
+            by: by.to_owned(),
+            descending,
+        });
+    }
+
+    let report = process_file_with_options_and_progress(
+        &input,
+        &output,
+        &ops,
+        target,
+        None,
+        ProcessOptions::default(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "source_format": report.source_format,
+        "output_format": report.output_format,
+        "input_bytes": report.before.byte_size,
+        "output_bytes": report.after.byte_size,
+        "applied_ops": report.applied_ops,
+        "telemetry_after": report.after.telemetry,
+    }))
+}
+
+fn tool_telemetry_merge(args: &Value) -> Result<Value, String> {
+    let inputs = require_path_list(args, "inputs")?;
+    let output = PathBuf::from(require_str(args, "output")?);
+    let target = args
+        .get("format")
+        .and_then(Value::as_str)
+        .map(str::parse::<Format>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            output
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(|e| e.parse::<Format>().ok())
+        })
+        .unwrap_or(Format::Candump);
+    let mut loaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    for p in &inputs {
+        let bytes = std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("trace.candump")
+            .to_owned();
+        loaded.push((name, bytes));
+    }
+    let slices: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let merged = merge_telemetry(&slices, target).map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&output, &merged).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "output": output.display().to_string(),
+        "format": target,
+        "input_count": inputs.len(),
+        "output_bytes": merged.len(),
+    }))
+}
+
+#[expect(clippy::too_many_lines, reason = "lists all 280 formats and 241 operations in one JSON object")]
 fn tool_list_formats() -> Value {
     const OPERATIONS: &[&str] = &[
         "strip-layers",
@@ -3831,6 +3984,16 @@ fn tool_list_formats() -> Value {
             "game-normalize-pbr",
             "game-strip-comments",
             "game-sort",
+            "telem-filter-ids",
+            "telem-resample",
+            "telem-rebase-time",
+            "telem-anonymize-gps",
+            "telem-clamp-limits",
+            "telem-strip-errors",
+            "telem-normalize-units",
+            "telem-audit-robot",
+            "telem-strip-metadata",
+            "telem-sort",
             "optimize",
             "exec",
     ];
@@ -3983,6 +4146,9 @@ fn tool_definitions() -> Value {
                     "forbid_game_hidden_layers": { "type": "boolean" },
                     "forbid_game_missing_refs": { "type": "boolean" },
                     "max_game_frames": { "type": "integer" },
+                    "forbid_telem_errors": { "type": "boolean" },
+                    "forbid_telem_gps_pii": { "type": "boolean" },
+                    "forbid_robot_invalid_joints": { "type": "boolean" },
                     "fix": { "type": "boolean", "description": "Automatically repair fixable violations in place." }
                 },
                 "required": ["input"]
@@ -4839,6 +5005,47 @@ fn tool_definitions() -> Value {
                     "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input game asset file paths." },
                     "output": { "type": "string", "description": "Destination merged output path." },
                     "format": { "type": "string", "description": "Optional target format (default atlas)." }
+                },
+                "required": ["inputs", "output"]
+            }
+        },
+        {
+            "name": "telemetry_convert",
+            "description": "Inspect, filter CAN IDs/ROS topics, downsample/rebase timestamps, anonymize GPS PII, clamp drone/robot limits, strip CAN errors/bad NMEA checksums, audit URDF/SDF joints, normalize units to SI, render kinematic/trajectory/bus SVG/PNG dashboards, and cross-convert 9 pure-Rust automotive/robotics/IoT formats (dbc, canasc, candump, mcap, urdf, gsdf, nmea, influxlp, waypoints).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to input DBC, CAN ASC, SocketCAN, MCAP, URDF, Gazebo SDF, NMEA, InfluxDB LP, or MAVLink waypoints file." },
+                    "output": { "type": "string", "description": "Destination output path." },
+                    "format": { "type": "string", "description": "Optional explicit target format." },
+                    "can_ids": { "type": "array", "items": { "type": "string" } },
+                    "topics": { "type": "array", "items": { "type": "string" } },
+                    "query": { "type": "string" },
+                    "resample_hz": { "type": "number" },
+                    "rebase_time": { "type": "number" },
+                    "anonymize_gps": { "type": "integer" },
+                    "max_altitude_m": { "type": "number" },
+                    "max_speed_mps": { "type": "number" },
+                    "max_effort": { "type": "number" },
+                    "strip_errors": { "type": "boolean" },
+                    "normalize_units": { "type": "boolean" },
+                    "audit_robot": { "type": "boolean" },
+                    "strip_metadata": { "type": "boolean" },
+                    "sort": { "type": "string", "description": "Sort key: time, id, or name." },
+                    "descending": { "type": "boolean" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "telemetry_merge",
+            "description": "Merge multiple automotive, robotics, CAN bus, ROS 2 MCAP, URDF, GNSS, or InfluxDB LP telemetry files into one output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Ordered input telemetry/robotics file paths." },
+                    "output": { "type": "string", "description": "Destination merged output path." },
+                    "format": { "type": "string", "description": "Optional target format (default candump)." }
                 },
                 "required": ["inputs", "output"]
             }

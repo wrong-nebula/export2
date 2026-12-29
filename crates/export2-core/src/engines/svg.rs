@@ -100,6 +100,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         ml: None,
         med: None,
         game: None,
+        telemetry: None,
         export_targets: Format::Svg.export_targets().to_vec(),
     })
 }
@@ -624,6 +625,16 @@ fn apply_single_svg_op(
         | Operation::GameNormalizePbr
         | Operation::GameStripComments
         | Operation::GameSort { .. }
+        | Operation::TelemFilterIds { .. }
+        | Operation::TelemResample { .. }
+        | Operation::TelemRebaseTime { .. }
+        | Operation::TelemAnonymizeGps { .. }
+        | Operation::TelemClampLimits { .. }
+        | Operation::TelemStripErrors
+        | Operation::TelemNormalizeUnits
+        | Operation::TelemAuditRobot
+        | Operation::TelemStripMetadata
+        | Operation::TelemSort { .. }
         | Operation::Exec { .. } => {}
     }
     Ok(())

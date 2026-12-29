@@ -144,7 +144,7 @@ interface OpCatalogItem {
   key: Operation["op"];
   label: string;
   desc: string;
-  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Academic & Knowledge" | "AI & ML" | "Healthcare & Medical" | "Game Dev" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
+  group: "Structure" | "Color" | "Geometry" | "Photo & Print" | "Documents" | "Data" | "Localization" | "Geospatial" | "Scientific & Bio" | "CAD & CAM" | "Music & MIDI" | "Archives" | "Email & Web" | "Logs & Telemetry" | "Security & PKI" | "Networking & Packets" | "Cloud & DevOps" | "Finance & Accounting" | "Academic & Knowledge" | "AI & ML" | "Healthcare & Medical" | "Game Dev" | "Robotics & Telemetry" | "Video" | "Subtitles" | "Audio" | "Apple ML" | "Output";
   create: () => Operation;
 }
 
@@ -1893,6 +1893,76 @@ const OP_CATALOG: OpCatalogItem[] = [
     create: () => ({ op: "game-sort", by: "name", descending: false }),
   },
   {
+    key: "telem-filter-ids",
+    label: "Filter CAN IDs / ROS Topics",
+    desc: "Keep matching hex CAN IDs, ROS 2 MCAP topics, Influx measurements, or URDF links",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-filter-ids", can_ids: [], topics: [], query: "" }),
+  },
+  {
+    key: "telem-resample",
+    label: "Resample Telemetry (Hz)",
+    desc: "Uniformly downsample CAN frames, MCAP messages, or GNSS tracks to target Hz",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-resample", target_hz: 10 }),
+  },
+  {
+    key: "telem-rebase-time",
+    label: "Rebase Timestamps",
+    desc: "Shift trace timestamps so recording starts cleanly at start_sec (e.g. 0.0s)",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-rebase-time", start_sec: 0 }),
+  },
+  {
+    key: "telem-anonymize-gps",
+    label: "Anonymize GPS Coordinates",
+    desc: "Mask high-precision NMEA/MAVLink coordinates to fewer decimal places or shift geofence",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-anonymize-gps", precision_decimals: 2, shift_lat: 0, shift_lon: 0 }),
+  },
+  {
+    key: "telem-clamp-limits",
+    label: "Clamp Altitude / Joint Limits",
+    desc: "Enforce max drone altitude (m), speed/velocity, and URDF/SDF joint effort caps",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-clamp-limits", max_altitude_m: 120, max_speed_mps: null, max_effort: null }),
+  },
+  {
+    key: "telem-strip-errors",
+    label: "Strip CAN / NMEA Errors",
+    desc: "Remove CAN ErrorFrame records, invalid NMEA XOR checksums, and non-finite samples",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-strip-errors" }),
+  },
+  {
+    key: "telem-normalize-units",
+    label: "Normalize Telemetry Units (SI)",
+    desc: "Convert mph/kmh/knots -> m/s, ft -> m, and degF -> C across DBC & Influx",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-normalize-units" }),
+  },
+  {
+    key: "telem-audit-robot",
+    label: "Repair Robot URDF / SDF",
+    desc: "Inject safe default inertial mass and revolute/prismatic joint <limit> safety bounds",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-audit-robot" }),
+  },
+  {
+    key: "telem-strip-metadata",
+    label: "Strip Telemetry Metadata",
+    desc: "Remove DBC CM_ comments, CAN trace comments, and non-essential headers",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-strip-metadata" }),
+  },
+  {
+    key: "telem-sort",
+    label: "Sort Telemetry / Robot Items",
+    desc: "Deterministically sort frames, signals, links, joints, or waypoints by time, id, or name",
+    group: "Robotics & Telemetry",
+    create: () => ({ op: "telem-sort", by: "time", descending: false }),
+  },
+  {
     key: "vision-cutout",
     label: "Vision Subject Cutout",
     desc: "Apple Vision neural foreground mask (fallback in WASM)",
@@ -2262,6 +2332,7 @@ const QUICK_OPS_BY_KIND: Record<MediaKind, Operation["op"][]> = {
   ml: ["ml-redact-pii", "ml-dedupe", "ml-convert-chat-schema", "ml-quantize-estimate"],
   med: ["med-deidentify-hipaa", "med-normalize-units", "med-filter-observations", "med-strip-notes"],
   game: ["game-strip-hidden-layers", "game-scale-voxels", "game-prune-unused", "game-normalize-pbr"],
+  telemetry: ["telem-strip-errors", "telem-anonymize-gps", "telem-audit-robot", "telem-normalize-units"],
 };
 
 const FANOUT_PRESETS: Omit<FanoutBranch, "id">[] = [
@@ -3626,6 +3697,7 @@ export function App() {
       ml: ["svg", "safetensors", "gguf", "chatjsonl", "modelcard"],
       med: ["svg", "fhirjson", "hl7", "cda", "dicom"],
       game: ["svg", "tmx", "ldtk", "atlas", "mtl"],
+      telemetry: ["svg", "mcap", "candump", "urdf", "waypoints"],
     };
     const preferred = popularByKind[selected?.inspection.kind ?? "raster"] ?? popularByKind.raster;
     const primary: Format[] = [];
@@ -5777,6 +5849,81 @@ export function App() {
                       </div>
                     )}
 
+                    {selected.inspection.telemetry && (
+                      <div className="dock-row">
+                        <span className="dock-label">
+                          Robotics &amp; Telemetry ({selected.inspection.telemetry.telemetry_kind}
+                          {selected.inspection.telemetry.message_count > 0
+                            ? ` · ${selected.inspection.telemetry.message_count} msgs`
+                            : ""}
+                          {selected.inspection.telemetry.signal_count > 0
+                            ? ` · ${selected.inspection.telemetry.signal_count} sigs`
+                            : ""}
+                          {selected.inspection.telemetry.link_count > 0
+                            ? ` · ${selected.inspection.telemetry.link_count} links / ${selected.inspection.telemetry.joint_count} joints`
+                            : ""}
+                          {selected.inspection.telemetry.waypoint_count > 0
+                            ? ` · ${selected.inspection.telemetry.waypoint_count} pts`
+                            : ""}
+                          {selected.inspection.telemetry.error_count > 0
+                            ? ` · ${selected.inspection.telemetry.error_count} err`
+                            : ""}
+                          {selected.inspection.telemetry.gps_pii_count > 0
+                            ? ` · ${selected.inspection.telemetry.gps_pii_count} gps pii`
+                            : ""}
+                          {selected.inspection.telemetry.robot_issues.length > 0
+                            ? ` · ${selected.inspection.telemetry.robot_issues.length} safety warn`
+                            : ""})
+                        </span>
+                        <div className="pill-list">
+                          {selected.inspection.telemetry.error_count > 0 && (
+                            <Pill onClick={() => addOp({ op: "telem-strip-errors" })}>
+                              + Strip Errors
+                            </Pill>
+                          )}
+                          {selected.inspection.telemetry.gps_pii_count > 0 && (
+                            <Pill
+                              onClick={() =>
+                                addOp({
+                                  op: "telem-anonymize-gps",
+                                  precision_decimals: 2,
+                                  shift_lat: 0,
+                                  shift_lon: 0,
+                                })
+                              }
+                            >
+                              + Mask GPS PII
+                            </Pill>
+                          )}
+                          {selected.inspection.telemetry.robot_issues.length > 0 && (
+                            <Pill onClick={() => addOp({ op: "telem-audit-robot" })}>
+                              + Repair URDF/SDF
+                            </Pill>
+                          )}
+                          {selected.inspection.telemetry.waypoint_count > 0 && (
+                            <Pill
+                              onClick={() =>
+                                addOp({
+                                  op: "telem-clamp-limits",
+                                  max_altitude_m: 120,
+                                  max_speed_mps: null,
+                                  max_effort: null,
+                                })
+                              }
+                            >
+                              + Clamp 120m
+                            </Pill>
+                          )}
+                          <Pill onClick={() => addOp({ op: "telem-rebase-time", start_sec: 0 })}>
+                            + Rebase t=0
+                          </Pill>
+                          <Pill onClick={() => addOp({ op: "telem-normalize-units" })}>
+                            + SI Units
+                          </Pill>
+                        </div>
+                      </div>
+                    )}
+
                     {selected.inspection.colors.length > 0 && (
                       <div className="dock-row">
                         <span className="dock-label">Colors</span>
@@ -5854,7 +6001,7 @@ export function App() {
                   >
                     {({ close }) => (
                       <div>
-                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Scientific & Bio", "CAD & CAM", "AI & ML", "Healthcare & Medical", "Game Dev", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
+                        {(["Structure", "Color", "Geometry", "Photo & Print", "Documents", "Data", "Localization", "Geospatial", "Scientific & Bio", "CAD & CAM", "AI & ML", "Healthcare & Medical", "Game Dev", "Robotics & Telemetry", "Video", "Subtitles", "Audio", "Apple ML", "Output"] as const).map((group) => (
                           <div key={group}>
                             <div className="popover-group-title">{group}</div>
                             {OP_CATALOG.filter((item) => item.group === group).map((item) => (
@@ -11480,6 +11627,124 @@ function OperationEditor({
                 { value: "name", label: "Name" },
                 { value: "size", label: "Size" },
                 { value: "id", label: "ID" },
+              ]}
+            />
+          </label>
+          <label className="op-check-label" style={{ alignSelf: "flex-end", paddingBottom: 6 }}>
+            <input
+              type="checkbox"
+              checked={op.descending}
+              onChange={(e) => onChange({ ...op, descending: e.target.checked })}
+            />
+            <span>Descending</span>
+          </label>
+        </div>
+      )}
+
+      {op.op === "telem-resample" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Target Rate (Hz)</span>
+            <Input
+              type="number"
+              step={1}
+              min={0.1}
+              max={1000}
+              numeric
+              value={op.target_hz}
+              onChange={(e) =>
+                onChange({ ...op, target_hz: Math.max(0.1, Number(e.target.value) || 10) })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "telem-rebase-time" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Start Time (s)</span>
+            <Input
+              type="number"
+              step={0.1}
+              numeric
+              value={op.start_sec}
+              onChange={(e) => onChange({ ...op, start_sec: Number(e.target.value) || 0 })}
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "telem-anonymize-gps" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Decimals (0..6)</span>
+            <Input
+              type="number"
+              min={0}
+              max={6}
+              numeric
+              value={op.precision_decimals}
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  precision_decimals: Math.min(6, Math.max(0, Math.round(Number(e.target.value) || 0))),
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "telem-clamp-limits" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Max Alt (m)</span>
+            <Input
+              type="number"
+              min={1}
+              numeric
+              value={op.max_altitude_m ?? ""}
+              placeholder="e.g. 120"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  max_altitude_m: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Effort</span>
+            <Input
+              type="number"
+              min={1}
+              numeric
+              value={op.max_effort ?? ""}
+              placeholder="e.g. 80"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  max_effort: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
+      {op.op === "telem-sort" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>Sort By</span>
+            <Select
+              ariaLabel="Telemetry sort key"
+              value={op.by}
+              onChange={(v) => onChange({ ...op, by: v })}
+              options={[
+                { value: "time", label: "Time" },
+                { value: "id", label: "ID" },
+                { value: "name", label: "Name" },
               ]}
             />
           </label>

@@ -42,7 +42,7 @@ pub use crate::combine::{
 pub use crate::combine::{assemble_gif, contact_sheet, pack_atlas};
 pub use crate::diff::{
     AcademicDiff, ArchiveDiff, AssetDiff, DevopsDiff, DiffResult, FinanceDiff, GameDiff, LogDiff,
-    MedDiff, MlDiff, NetworkDiff, SecurityDiff, WebDiff, diff_bytes,
+    MedDiff, MlDiff, NetworkDiff, SecurityDiff, TelemetryDiff, WebDiff, diff_bytes,
 };
 #[cfg(feature = "native")]
 pub use crate::diff::diff_files;
@@ -63,6 +63,7 @@ pub use crate::engines::ml::merge_ml;
 pub use crate::engines::music::merge_music;
 pub use crate::engines::network::merge_network;
 pub use crate::engines::security::merge_security;
+pub use crate::engines::telemetry::merge_telemetry;
 pub use crate::engines::web::merge_web;
 pub use crate::error::{Error, Result};
 pub use crate::explode::{ExplodedBundle, explode_bytes};
@@ -74,8 +75,8 @@ pub use crate::inspect::{
     DevopsItemPreview, DocumentInfo, FinanceInfo, FinanceTxnPreview, GameInfo, GameItemPreview,
     GeoFeaturePreview, GeoInfo, LayerInfo, LocalizationInfo, LogEntryPreview, LogInfo, MaterialInfo,
     MedInfo, MedItemPreview, MlInfo, MlItemPreview, MusicInfo, MusicTrackPreview, NetworkInfo, NetworkRecordPreview, PhotoInfo, Scene3dInfo,
-    SecurityInfo, SecurityItemPreview, SubtitleCuePreview, SubtitleInfo, VideoInfo, WebInfo,
-    WebItemPreview,
+    SecurityInfo, SecurityItemPreview, SubtitleCuePreview, SubtitleInfo, TelemetryInfo,
+    TelemetryItemPreview, VideoInfo, WebInfo, WebItemPreview,
 };
 pub use crate::macos::{
     AneInferResult, AppleMlProbe, MacOsCapabilities, VisionClassifyResult, VisionLabel,

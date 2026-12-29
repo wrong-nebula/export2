@@ -62,6 +62,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<AssetInspection> {
         ml: None,
         med: None,
         game: None,
+        telemetry: None,
         export_targets: Format::Psd.export_targets().to_vec(),
     })
 }

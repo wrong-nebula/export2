@@ -2781,6 +2781,71 @@ pub enum Operation {
         #[serde(default)]
         descending: bool,
     },
+    /// Filter CAN frames/signals, ROS 2 MCAP topics, Influx measurements, or URDF links by hex ID, topic, or substring query.
+    TelemFilterIds {
+        /// Allowed CAN IDs (hex strings like `"0x123"`).
+        #[serde(default)]
+        can_ids: Vec<String>,
+        /// Allowed topic or channel substrings.
+        #[serde(default)]
+        topics: Vec<String>,
+        /// Case-insensitive substring query.
+        #[serde(default)]
+        query: Option<String>,
+    },
+    /// Uniformly downsample/decimate telemetry frames or GNSS tracks to `target_hz` (`0.1..=1000.0`).
+    TelemResample {
+        /// Target sample rate in Hz (defaults to `10.0`).
+        #[serde(default = "default_telem_resample_hz")]
+        target_hz: f64,
+    },
+    /// Rebase telemetry frame or GNSS timestamps so the recording begins at `start_sec`.
+    TelemRebaseTime {
+        /// Target start timestamp in seconds (defaults to `0.0`).
+        #[serde(default)]
+        start_sec: f64,
+    },
+    /// Mask/anonymize NMEA/MAVLink GPS coordinates to `precision_decimals` and optional lat/lon shift.
+    TelemAnonymizeGps {
+        /// Decimal degrees precision to retain (`0..=6`, defaults to `2`).
+        #[serde(default = "default_telem_gps_decimals")]
+        precision_decimals: u8,
+        /// Optional latitude offset in degrees.
+        #[serde(default)]
+        shift_lat: f64,
+        /// Optional longitude offset in degrees.
+        #[serde(default)]
+        shift_lon: f64,
+    },
+    /// Safety-clamp `MAVLink` waypoint altitudes/speeds and URDF/SDF joint velocity/effort limits.
+    TelemClampLimits {
+        /// Maximum altitude in meters.
+        #[serde(default)]
+        max_altitude_m: Option<f64>,
+        /// Maximum speed or joint velocity in m/s or rad/s.
+        #[serde(default)]
+        max_speed_mps: Option<f64>,
+        /// Maximum joint effort in N or N*m.
+        #[serde(default)]
+        max_effort: Option<f64>,
+    },
+    /// Strip CAN `ErrorFrame` records, invalid NMEA `*XX` checksum sentences, and non-finite samples.
+    TelemStripErrors,
+    /// Normalize imperial/nautical telemetry units (`mph`, `km/h`, `knots`, `ft`, `degF`) to SI (`m/s`, `m`, `C`).
+    TelemNormalizeUnits,
+    /// Repair missing URDF/SDF link inertial masses and missing revolute/prismatic joint `<limit>` bounds.
+    TelemAuditRobot,
+    /// Strip DBC `CM_` comments, CAN/Influx comments, and non-essential metadata headers.
+    TelemStripMetadata,
+    /// Deterministically sort telemetry frames, signals, links, joints, or waypoints by `"time"`, `"id"`, or `"name"`.
+    TelemSort {
+        /// Sort key (`"time"`, `"id"`, or `"name"`).
+        #[serde(default = "default_telem_sort_by")]
+        by: String,
+        /// Sort descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
     /// Optimize representation (strip comments/empty groups, round floats, repack buffers).
     Optimize,
     /// Run an opt-in external tool (e.g. `oxipng`, `svgo`, `ffmpeg`, `gltfpack`) with `{input}` and `{output}` placeholders.
@@ -2855,6 +2920,18 @@ fn default_med_sort_by() -> String {
 
 const fn default_med_resample_hz() -> f64 {
     250.0
+}
+
+const fn default_telem_resample_hz() -> f64 {
+    10.0
+}
+
+const fn default_telem_gps_decimals() -> u8 {
+    2
+}
+
+fn default_telem_sort_by() -> String {
+    "time".to_owned()
 }
 
 const fn default_game_scale_factor() -> f64 {
@@ -3453,6 +3530,16 @@ impl Operation {
             Self::GameNormalizePbr => "game-normalize-pbr",
             Self::GameStripComments => "game-strip-comments",
             Self::GameSort { .. } => "game-sort",
+            Self::TelemFilterIds { .. } => "telem-filter-ids",
+            Self::TelemResample { .. } => "telem-resample",
+            Self::TelemRebaseTime { .. } => "telem-rebase-time",
+            Self::TelemAnonymizeGps { .. } => "telem-anonymize-gps",
+            Self::TelemClampLimits { .. } => "telem-clamp-limits",
+            Self::TelemStripErrors => "telem-strip-errors",
+            Self::TelemNormalizeUnits => "telem-normalize-units",
+            Self::TelemAuditRobot => "telem-audit-robot",
+            Self::TelemStripMetadata => "telem-strip-metadata",
+            Self::TelemSort { .. } => "telem-sort",
             Self::Optimize => "optimize",
             Self::Exec { .. } => "exec",
         }

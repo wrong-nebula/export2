@@ -576,6 +576,7 @@ pub(crate) fn inspect_rgba(img: &RgbaImage, format: Format, byte_size: usize) ->
         ml: None,
         med: None,
         game: None,
+        telemetry: None,
         export_targets: format.export_targets().to_vec(),
     }
 }
@@ -1354,6 +1355,16 @@ pub(crate) fn apply_ops_to_image(img: &mut RgbaImage, ops: &[Operation]) -> Vec<
             | Operation::GameNormalizePbr
             | Operation::GameStripComments
             | Operation::GameSort { .. }
+            | Operation::TelemFilterIds { .. }
+            | Operation::TelemResample { .. }
+            | Operation::TelemRebaseTime { .. }
+            | Operation::TelemAnonymizeGps { .. }
+            | Operation::TelemClampLimits { .. }
+            | Operation::TelemStripErrors
+            | Operation::TelemNormalizeUnits
+            | Operation::TelemAuditRobot
+            | Operation::TelemStripMetadata
+            | Operation::TelemSort { .. }
             | Operation::Optimize
             | Operation::Exec { .. } => {}
         }

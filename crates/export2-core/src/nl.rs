@@ -1177,6 +1177,39 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
             descending: lower.contains("desc"),
         });
     }
+    if lower.contains("anonymize gps") || lower.contains("mask gps") || lower.contains("geofence") {
+        ops.push(Operation::TelemAnonymizeGps {
+            precision_decimals: 2,
+            shift_lat: 0.0,
+            shift_lon: 0.0,
+        });
+    }
+    if lower.contains("strip can errors") || lower.contains("strip telemetry errors") || lower.contains("strip error frames") {
+        ops.push(Operation::TelemStripErrors);
+    }
+    if lower.contains("rebase time") || lower.contains("zero timestamps") && (lower.contains("can") || lower.contains("mcap") || lower.contains("telemetry")) {
+        ops.push(Operation::TelemRebaseTime { start_sec: 0.0 });
+    }
+    if lower.contains("resample telemetry") || lower.contains("resample can") || lower.contains("downsample telemetry") {
+        let hz = extract_number_with_suffix(&lower, "hz").map_or(10.0, f64::from);
+        ops.push(Operation::TelemResample {
+            target_hz: hz.clamp(0.1, 1000.0),
+        });
+    }
+    if lower.contains("audit robot") || lower.contains("fix urdf") || lower.contains("repair joints") {
+        ops.push(Operation::TelemAuditRobot);
+    }
+    if lower.contains("clamp altitude") || lower.contains("clamp waypoint") || lower.contains("clamp joint") {
+        let alt = extract_number_with_suffix(&lower, "m").map(f64::from);
+        ops.push(Operation::TelemClampLimits {
+            max_altitude_m: alt.or(Some(120.0)),
+            max_speed_mps: None,
+            max_effort: None,
+        });
+    }
+    if lower.contains("normalize telemetry units") || lower.contains("normalize dbc") {
+        ops.push(Operation::TelemNormalizeUnits);
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1582,6 +1615,19 @@ fn detect_target_format(lower: &str) -> Option<Format> {
         ("atlas", Format::Atlas),
         ("mtl", Format::Mtl),
         ("yarn", Format::Yarn),
+        ("dbc", Format::Dbc),
+        ("canasc", Format::CanAsc),
+        ("candump", Format::Candump),
+        ("socketcan", Format::Candump),
+        ("mcap", Format::Mcap),
+        ("urdf", Format::Urdf),
+        ("gsdf", Format::GazeboSdf),
+        ("gazebo", Format::GazeboSdf),
+        ("nmea", Format::Nmea),
+        ("influxlp", Format::InfluxLp),
+        ("influx", Format::InfluxLp),
+        ("waypoints", Format::Waypoints),
+        ("mavlink", Format::Waypoints),
         ("glsl", Format::Glsl),
         ("shader", Format::Glsl),
         ("datauri", Format::DataUri),

@@ -88,6 +88,9 @@ pub struct AssetInspection {
     /// Game dev, voxel, mocap, tilemap, sprite, atlas, PBR material, and dialogue inspection summary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<GameInfo>,
+    /// Automotive, robotics, CAN bus, ROS, GNSS, and `IoT` telemetry inspection summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<TelemetryInfo>,
     /// Valid target formats this asset can be exported to.
     pub export_targets: Vec<Format>,
 }
@@ -127,6 +130,7 @@ impl AssetInspection {
             ml: None,
             med: None,
             game: None,
+            telemetry: None,
             export_targets: format.export_targets().to_vec(),
         }
     }
@@ -1317,4 +1321,51 @@ pub struct GameInfo {
     /// Up to 24 leading game items for instant preview.
     #[serde(default)]
     pub preview_items: Vec<GameItemPreview>,
+}
+
+/// Compact telemetry/robotics preview item (CAN signal, frame, robot link/joint, or GPS waypoint).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TelemetryItemPreview {
+    /// Item name or identifier.
+    pub name: String,
+    /// Item kind (`"signal"`, `"frame"`, `"link"`, `"revolute"`, `"fixed"`, `"gps"`, `"error"`).
+    pub kind: String,
+    /// Compact human-readable detail summary.
+    pub detail: String,
+    /// Primary numeric metric for sorting or display.
+    pub value: f64,
+}
+
+/// Structural automotive, robotics, CAN bus, ROS, GNSS, and `IoT` telemetry inspection summary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TelemetryInfo {
+    /// Subdomain format label (`"CAN Database (DBC)"`, `"Vector CAN Trace (ASC)"`, `"SocketCAN Log"`, `"ROS 2 MCAP Recording"`, `"ROS URDF Robot"`, `"Gazebo SDF World"`, `"NMEA-0183 GNSS/IMU"`, `"InfluxDB Line Protocol"`, `"MAVLink Waypoints"`).
+    pub telemetry_kind: String,
+    /// Total telemetry frames, messages, or GNSS points.
+    pub message_count: usize,
+    /// Number of CAN bus signal definitions (`DBC`).
+    pub signal_count: usize,
+    /// Number of distinct topics, CAN IDs, or channels.
+    pub channel_count: usize,
+    /// Number of robot links (`URDF`, `Gazebo SDF`).
+    pub link_count: usize,
+    /// Number of robot joints (`URDF`, `Gazebo SDF`).
+    pub joint_count: usize,
+    /// Number of GNSS/MAVLink waypoints or track fixes (`NMEA`, `Waypoints`).
+    pub waypoint_count: usize,
+    /// Number of CAN error frames, corrupt NMEA checksums, or non-finite samples.
+    pub error_count: usize,
+    /// Number of high-precision unmasked GPS points (`>= 4` decimal degrees).
+    pub gps_pii_count: usize,
+    /// Detected robot safety issues (missing/zero link mass or missing revolute/prismatic `<limit>`).
+    #[serde(default)]
+    pub robot_issues: Vec<String>,
+    /// Effective sample rate in Hz when timestamps span a positive duration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_rate_hz: Option<f64>,
+    /// Total recording duration in seconds.
+    pub duration_sec: f64,
+    /// Up to 24 leading telemetry items for instant preview.
+    #[serde(default)]
+    pub preview_items: Vec<TelemetryItemPreview>,
 }

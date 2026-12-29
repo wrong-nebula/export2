@@ -502,6 +502,32 @@ function summarizeOp(op: Operation): string {
       return "strip Yarn/MTL comments";
     case "game-sort":
       return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
+    case "telem-filter-ids":
+      return op.can_ids.length > 0
+        ? `CAN IDs ${op.can_ids.join(",")}`
+        : op.topics.length > 0
+          ? `topics ${op.topics.join(",")}`
+          : op.query
+            ? `filter "${op.query}"`
+            : "filter telemetry";
+    case "telem-resample":
+      return `resample ${op.target_hz} Hz`;
+    case "telem-rebase-time":
+      return `rebase t=${op.start_sec}s`;
+    case "telem-anonymize-gps":
+      return `mask GPS (${op.precision_decimals} dp)`;
+    case "telem-clamp-limits":
+      return `clamp ${op.max_altitude_m != null ? `${op.max_altitude_m}m` : op.max_effort != null ? `${op.max_effort}Nm` : "limits"}`;
+    case "telem-strip-errors":
+      return "strip CAN/NMEA errors";
+    case "telem-normalize-units":
+      return "normalize units to SI";
+    case "telem-audit-robot":
+      return "repair URDF/SDF limits";
+    case "telem-strip-metadata":
+      return "strip telemetry metadata";
+    case "telem-sort":
+      return `sort ${op.by} (${op.descending ? "desc" : "asc"})`;
     case "optimize":
       return "compact output";
   }
