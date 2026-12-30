@@ -2895,7 +2895,13 @@ impl Format {
                     "bed" => return Ok(Self::Bed),
                     "pdb" | "ent" => return Ok(Self::Pdb),
                     "cif" | "mmcif" => return Ok(Self::Mmcif),
-                    "sdf" | "mol" => return Ok(Self::Sdf),
+                    "sdf" => {
+                        if looks_like_gazebo_sdf_bytes(bytes) {
+                            return Ok(Self::GazeboSdf);
+                        }
+                        return Ok(Self::Sdf);
+                    }
+                    "mol" => return Ok(Self::Sdf),
                     "geojson" => return Ok(Self::Geojson),
                     "geojsonl" | "geojsons" => return Ok(Self::GeojsonSeq),
                     "kml" => return Ok(Self::Kml),
@@ -2963,7 +2969,13 @@ impl Format {
                     "jwks" => return Ok(Self::Jwks),
                     "jwt" => return Ok(Self::Jwt),
                     "pub" | "sshkey" => return Ok(Self::SshKey),
-                    "asc" | "pgp" => return Ok(Self::Pgp),
+                    "asc" => {
+                        if looks_like_canasc_bytes(bytes) {
+                            return Ok(Self::CanAsc);
+                        }
+                        return Ok(Self::Pgp);
+                    }
+                    "pgp" => return Ok(Self::Pgp),
                     "sbom" | "cdx" | "spdx" => return Ok(Self::Sbom),
                     "pcap" => return Ok(Self::Pcap),
                     "pcapng" => return Ok(Self::Pcapng),
@@ -3064,6 +3076,9 @@ impl Format {
         reason = "single sequential magic-byte table covering all 59 pure-Rust formats"
     )]
     pub fn sniff_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() >= 16 && bytes.starts_with(b"\x89MCAP0\r\n") {
+            return Some(Self::Mcap);
+        }
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             if png_has_actl_chunk(bytes) {
                 return Some(Self::Apng);
@@ -3851,6 +3866,33 @@ impl Format {
         }
         if trimmed.starts_with("<!DOCTYPE html") || trimmed.starts_with("<html") {
             return Some(Self::Html);
+        }
+        if trimmed.starts_with("QGC WPL ") {
+            return Some(Self::Waypoints);
+        }
+        if (trimmed.starts_with("<robot ") || (trimmed.starts_with("<?xml") && trimmed.contains("<robot ")))
+            && (trimmed.contains("<link") || trimmed.contains("<joint"))
+        {
+            return Some(Self::Urdf);
+        }
+        if (trimmed.starts_with("<sdf ") || (trimmed.starts_with("<?xml") && trimmed.contains("<sdf ")))
+            && (trimmed.contains("<world") || trimmed.contains("<model"))
+        {
+            return Some(Self::GazeboSdf);
+        }
+        if (trimmed.starts_with("VERSION ") || trimmed.contains("\nBU_:"))
+            && (trimmed.contains("\nBO_ ") || trimmed.contains(" SG_ "))
+        {
+            return Some(Self::Dbc);
+        }
+        if looks_like_canasc(trimmed) {
+            return Some(Self::CanAsc);
+        }
+        if looks_like_candump(trimmed) {
+            return Some(Self::Candump);
+        }
+        if looks_like_nmea(trimmed) {
+            return Some(Self::Nmea);
         }
         if trimmed.starts_with("<mujoco") {
             return Some(Self::Mjcf);
@@ -5090,4 +5132,87 @@ impl FromStr for Format {
             }),
         }
     }
+}
+
+fn looks_like_gazebo_sdf_bytes(bytes: &[u8]) -> bool {
+    std::str::from_utf8(&bytes[..bytes.len().min(2048)]).is_ok_and(|s| {
+        let trimmed = s.trim_start_matches('\u{feff}').trim_start();
+        (trimmed.starts_with("<sdf") || (trimmed.starts_with("<?xml") && trimmed.contains("<sdf")))
+            && (trimmed.contains("<world") || trimmed.contains("<model") || trimmed.contains("<link"))
+    })
+}
+
+fn looks_like_canasc_bytes(bytes: &[u8]) -> bool {
+    std::str::from_utf8(&bytes[..bytes.len().min(2048)]).is_ok_and(|s| {
+        let trimmed = s.trim_start_matches('\u{feff}').trim_start();
+        looks_like_canasc(trimmed)
+    })
+}
+
+fn looks_like_canasc(trimmed: &str) -> bool {
+    if trimmed.contains("-----BEGIN PGP ") {
+        return false;
+    }
+    trimmed.starts_with("date ")
+        && (trimmed.contains("\nbase hex")
+            || trimmed.contains("\nbase dec")
+            || trimmed.contains("Begin Triggerblock"))
+}
+
+fn looks_like_candump(trimmed: &str) -> bool {
+    for raw in trimmed.lines().take(12) {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(ts) = parts.next() else {
+            return false;
+        };
+        let Some(_iface) = parts.next() else {
+            return false;
+        };
+        let Some(frame) = parts.next() else {
+            return false;
+        };
+        if !(ts.starts_with('(') && ts.ends_with(')')) {
+            return false;
+        }
+        let ts_inner = &ts[1..ts.len() - 1];
+        if ts_inner.parse::<f64>().is_err() {
+            return false;
+        }
+        if let Some((id_hex, _payload)) = frame.split_once('#') {
+            return !id_hex.is_empty() && id_hex.chars().all(|c| c.is_ascii_hexdigit());
+        }
+        return false;
+    }
+    false
+}
+
+fn looks_like_nmea(trimmed: &str) -> bool {
+    for raw in trimmed.lines().take(8) {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('$')
+            && line.len() >= 10
+            && let Some((body, cs)) = line[1..].split_once('*')
+        {
+            let tag = body.split(',').next().unwrap_or("");
+            let valid_talker = tag.is_ascii()
+                && tag.len() == 5
+                && matches!(&tag[..2], "GP" | "GN" | "GL" | "GA" | "GB" | "HC" | "II" | "HE");
+            let valid_cs = cs
+                .as_bytes()
+                .get(0..2)
+                .is_some_and(|b| b.iter().all(u8::is_ascii_hexdigit));
+            if valid_talker && valid_cs {
+                return true;
+            }
+        }
+        return false;
+    }
+    false
 }

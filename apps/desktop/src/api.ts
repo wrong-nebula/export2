@@ -2755,6 +2755,8 @@ export function buildCliCommand(
           break;
         case "telem-anonymize-gps":
           parts.push(`--anonymize-gps ${op.precision_decimals}`);
+          if (op.shift_lat !== 0) parts.push(`--shift-lat ${op.shift_lat}`);
+          if (op.shift_lon !== 0) parts.push(`--shift-lon ${op.shift_lon}`);
           break;
         case "telem-clamp-limits":
           if (op.max_altitude_m != null) parts.push(`--max-altitude-m ${op.max_altitude_m}`);

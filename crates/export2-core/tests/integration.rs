@@ -7247,3 +7247,138 @@ fn wave26_automotive_robotics_and_iot_telemetry() {
     let _ = inspect_bytes(b"<robot><broken", Some(Path::new("bad.urdf")));
     let _ = inspect_bytes(b"$GPGGA,bad*ZZ\n", Some(Path::new("bad.nmea")));
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "covers Wave 26 telemetry polish regressions end-to-end")]
+fn wave26_telemetry_polish_regressions() {
+    use export2_core::nl::compile_natural_language_recipe;
+    use std::path::Path;
+
+    // 1. Content sniffing (no filename) + .sdf / .asc disambiguation
+    let dbc_raw = b"VERSION \"2.1\"\nBU_: BMS VCU\nBO_ 256 PackState: 6 BMS\n SG_ PackVoltage : 0|16@0- (0.1,0) [-500|500] \"V\" VCU\nBO_ 512 MotorCmd: 8 VCU\n SG_ Torque : 0|16@1+ (0.5,-100) [-100|100] \"Nm\" BMS\n";
+    assert_eq!(Format::detect(None, dbc_raw).unwrap(), Format::Dbc);
+
+    let canasc_dec = b"date Tue Dec 30 12:00:00.000 pm 2026\nbase dec  timestamps absolute\nBegin Triggerblock Tue Dec 30 12:00:00.000 pm 2026\n   0.100000 1  256             Rx   d 4 01 02 03 04\n   0.200000 CANFD 1 Rx 512 1 0 8 4 AA BB CC DD\nEnd TriggerBlock\n";
+    assert_eq!(Format::detect(None, canasc_dec).unwrap(), Format::CanAsc);
+    assert_eq!(Format::detect(Some(Path::new("trace.asc")), canasc_dec).unwrap(), Format::CanAsc);
+    let pgp_asc = b"-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQENBF...\n-----END PGP PUBLIC KEY BLOCK-----\n";
+    assert_eq!(Format::detect(Some(Path::new("key.asc")), pgp_asc).unwrap(), Format::Pgp);
+
+    let canasc_info = inspect_bytes(canasc_dec, None).expect("inspect base dec + CANFD canasc");
+    assert_eq!(canasc_info.telemetry.as_ref().unwrap().message_count, 2);
+    // 256 decimal = 0x100, 512 decimal = 0x200
+    assert_eq!(canasc_info.telemetry.as_ref().unwrap().preview_items[0].name, "0x100");
+    assert_eq!(canasc_info.telemetry.as_ref().unwrap().preview_items[1].name, "0x200");
+
+    let candump_fd = b"(100.000000) can0 123##1DEADBEEFCAFEBABE\n(101.000000) can0 20000004#00000000\n";
+    assert_eq!(Format::detect(None, candump_fd).unwrap(), Format::Candump);
+    let fd_info = inspect_bytes(candump_fd, None).expect("inspect SocketCAN CANFD");
+    assert_eq!(fd_info.telemetry.as_ref().unwrap().message_count, 2);
+    assert_eq!(fd_info.telemetry.as_ref().unwrap().error_count, 1);
+
+    let gsdf_xml = br#"<?xml version="1.0"?><sdf version="1.9"><world name="sim"><model name="bot"><link name="base"><inertial><mass>2.5</mass></inertial><visual name="v"><geometry><cylinder/></geometry></visual></link><joint name="arm_j" type="revolute"><parent>base</parent><child>missing_arm</child></joint></model></world></sdf>"#;
+    assert_eq!(Format::detect(None, gsdf_xml).unwrap(), Format::GazeboSdf);
+    assert_eq!(Format::detect(Some(Path::new("robot.sdf")), gsdf_xml).unwrap(), Format::GazeboSdf);
+    let bio_mol = b"Benzene\n  Export2\n\n  6  6  0  0  0  0            999 V2000\nM  END\n$$$$\n";
+    assert_eq!(Format::detect(Some(Path::new("mol.sdf")), bio_mol).unwrap(), Format::Sdf);
+
+    // 2. DBC filter_ids filters signals too, and preserves DLC, TX ECU, @0- endian/sign, and receivers
+    let dbc_filt = process_bytes(
+        dbc_raw,
+        Some(Path::new("ev.dbc")),
+        &[Operation::TelemFilterIds {
+            can_ids: vec!["0x100".to_owned()],
+            topics: vec![],
+            query: None,
+        }],
+        Some(Format::Dbc),
+        None,
+    )
+    .expect("filter DBC by 0x100");
+    let dbc_out = String::from_utf8_lossy(&dbc_filt.bytes);
+    assert!(dbc_out.contains("BO_ 256 PackState: 6 BMS"));
+    assert!(dbc_out.contains("0|16@0-"));
+    assert!(dbc_out.contains("\"V\" VCU"));
+    assert!(!dbc_out.contains("Torque"));
+    assert_eq!(dbc_filt.after.telemetry.as_ref().unwrap().signal_count, 1);
+
+    // 3. InfluxDB LP rebased nanosecond timestamp round-trip (0s, 1s, 2s, 5s) + quoted spaces + km/h
+    let lp_src = b"vehicle,unit=km/h speed=72.0,note=\"highway cruise\" 0\nvehicle,unit=km/h speed=90.0 1000000000\nvehicle,unit=km/h speed=108.0 2000000000\nvehicle,unit=km/h speed=36.0 5000000000\n";
+    let lp_si = process_bytes(
+        lp_src,
+        Some(Path::new("drive.lp")),
+        &[Operation::TelemNormalizeUnits],
+        Some(Format::InfluxLp),
+        None,
+    )
+    .expect("normalize km/h LP");
+    let lp_info = lp_si.after.telemetry.as_ref().unwrap();
+    assert!((lp_info.duration_sec - 5.0).abs() < 0.01, "expected 5.0s duration, got {}", lp_info.duration_sec);
+    let lp_txt = String::from_utf8_lossy(&lp_si.bytes);
+    assert!(lp_txt.contains("unit=m_s") || lp_txt.contains("speed=20"));
+    assert!(!lp_txt.contains("km/h"));
+
+    // 4. MCAP preserves error flag, nested fields, CAN ID, and GNSS /gnss/fix round-trip + magic sniff
+    let mcap_err = process_bytes(candump_fd, Some(Path::new("fd.candump")), &[], Some(Format::Mcap), None)
+        .expect("candump -> mcap");
+    assert_eq!(Format::detect(None, &mcap_err.bytes).unwrap(), Format::Mcap);
+    assert_eq!(mcap_err.after.telemetry.as_ref().unwrap().error_count, 1);
+
+    let nmea_rmc = b"$GPRMC,120000.00,A,3759.9999,N,12225.1640,W,19.44,0.0,301226,,,*5D\r\n";
+    let nmea_to_mcap = process_bytes(nmea_rmc, Some(Path::new("rmc.nmea")), &[], Some(Format::Mcap), None)
+        .expect("nmea -> mcap");
+    assert_eq!(nmea_to_mcap.after.telemetry.as_ref().unwrap().waypoint_count, 1);
+    let mcap_to_wpl = process_bytes(&nmea_to_mcap.bytes, None, &[], Some(Format::Waypoints), None)
+        .expect("mcap -> waypoints");
+    let wpl_info = mcap_to_wpl.after.telemetry.as_ref().unwrap();
+    assert_eq!(wpl_info.waypoint_count, 1);
+
+    // 5. URDF/SDF dangling child link audit & repair + proper cylinder geometry encoding
+    let gsdf_insp = inspect_bytes(gsdf_xml, None).expect("inspect broken gsdf");
+    let issues = &gsdf_insp.telemetry.as_ref().unwrap().robot_issues;
+    assert!(issues.iter().any(|s| s.contains("missing_arm")), "expected dangling link warning: {issues:?}");
+    let fixed_urdf = process_bytes(
+        gsdf_xml,
+        None,
+        &[Operation::TelemAuditRobot],
+        Some(Format::Urdf),
+        None,
+    )
+    .expect("repair gsdf -> urdf");
+    let urdf_txt = String::from_utf8_lossy(&fixed_urdf.bytes);
+    assert!(urdf_txt.contains("name=\"missing_arm\""));
+    assert!(urdf_txt.contains("<cylinder radius="));
+    assert_eq!(fixed_urdf.after.telemetry.as_ref().unwrap().robot_issues.len(), 0);
+
+    // 6. NMEA minute carry (37.999999 -> 3800.0, never 3760.0) & anonymize preserves bad checksum status
+    let nmea_carry = process_bytes(
+        nmea_rmc,
+        Some(Path::new("carry.nmea")),
+        &[Operation::TelemAnonymizeGps {
+            precision_decimals: 1,
+            shift_lat: 0.0,
+            shift_lon: 0.0,
+        }],
+        Some(Format::Nmea),
+        None,
+    )
+    .expect("nmea minute carry");
+    let nmea_out = String::from_utf8_lossy(&nmea_carry.bytes);
+    assert!(nmea_out.contains("$GPRMC,"));
+    assert!(!nmea_out.contains("3760"));
+
+    // 7. NL compiler source hints + filter/sort/strip-metadata ops
+    let nl = compile_natural_language_recipe(
+        "convert candump filter can 0x100 strip telemetry metadata sort telemetry by id desc export to mcap",
+    );
+    assert!(nl.recipe.rules[0].when.formats.contains(&Format::Candump));
+    assert_eq!(nl.recipe.rules[0].export.format, Some(Format::Mcap));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::TelemFilterIds { can_ids, .. } if can_ids == &["0x100"])));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::TelemStripMetadata)));
+    assert!(nl.recipe.rules[0].ops.iter().any(|o| matches!(o, Operation::TelemSort { by, descending: true } if by == "id")));
+
+    // 8. UTF-8 char-boundary safety on mutated NMEA and CANFD inputs (Tear PBT counterexample regression)
+    let _ = inspect_bytes(b"$GP\xff A,120000.00,3746>4940,N,12225.164],W,1,09,0.8,42.5| ,0.0,M,,*75\r\n", Some(Path::new("mut.nmea")));
+    let _ = inspect_bytes(b"$GPGGA,12\xff000.00,3746.4940,N,12225.1640,W,1,09,0.8,42.5,M,0.0,M,,*75\r\n", Some(Path::new("mut2.nmea")));
+    let _ = inspect_bytes(b"(0.100000) can0 123##\xffDEADBEEF\n", Some(Path::new("mut.candump")));
+}

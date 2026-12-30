@@ -82,6 +82,18 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
         ("ass", Format::Ass),
         ("mp3", Format::Mp3),
         ("opus", Format::Opus),
+        ("dbc", Format::Dbc),
+        ("canasc", Format::CanAsc),
+        ("candump", Format::Candump),
+        ("socketcan", Format::Candump),
+        ("mcap", Format::Mcap),
+        ("urdf", Format::Urdf),
+        ("gsdf", Format::GazeboSdf),
+        ("gazebo", Format::GazeboSdf),
+        ("nmea", Format::Nmea),
+        ("influxlp", Format::InfluxLp),
+        ("waypoints", Format::Waypoints),
+        ("mavlink", Format::Waypoints),
     ] {
         if has_source_hint(&lower, kw) && !when.formats.contains(&fmt) {
             when.formats.push(fmt);
@@ -1210,6 +1222,41 @@ pub fn compile_natural_language_recipe(prompt: &str) -> CompiledIntent {
     if lower.contains("normalize telemetry units") || lower.contains("normalize dbc") {
         ops.push(Operation::TelemNormalizeUnits);
     }
+    if lower.contains("strip telemetry metadata") || lower.contains("strip dbc comments") || lower.contains("strip urdf comments") {
+        ops.push(Operation::TelemStripMetadata);
+    }
+    if lower.contains("sort telemetry") || lower.contains("sort can") || lower.contains("sort waypoints") {
+        let by = if lower.contains("by id") {
+            "id"
+        } else if lower.contains("by name") {
+            "name"
+        } else {
+            "time"
+        };
+        ops.push(Operation::TelemSort {
+            by: by.to_owned(),
+            descending: lower.contains("desc") || lower.contains("reverse"),
+        });
+    }
+    if lower.contains("filter can ") || lower.contains("filter topic ") {
+        let mut can_ids = Vec::new();
+        let mut topics = Vec::new();
+        for tok in trimmed.split_whitespace() {
+            let clean = tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\''));
+            if (clean.starts_with("0x") || clean.starts_with("0X")) && clean.len() >= 3 {
+                can_ids.push(clean.to_owned());
+            } else if clean.starts_with('/') && clean.len() >= 2 {
+                topics.push(clean.to_owned());
+            }
+        }
+        if !can_ids.is_empty() || !topics.is_empty() {
+            ops.push(Operation::TelemFilterIds {
+                can_ids,
+                topics,
+                query: None,
+            });
+        }
+    }
     if let Some(kb) = extract_number_with_suffix(&lower, "kb") {
         ops.push(Operation::TargetSize {
             max_kb: kb.max(1),
@@ -1344,6 +1391,7 @@ fn has_source_hint(lower: &str, ext: &str) -> bool {
         || lower.contains(&format!("every {ext}"))
         || lower.contains(&format!("{ext}s "))
         || lower.contains(&format!("from {ext}"))
+        || lower.contains(&format!("convert {ext}"))
         || lower.contains(&format!(".{ext}"))
 }
 
