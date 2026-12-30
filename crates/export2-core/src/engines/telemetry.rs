@@ -28,17 +28,39 @@ use crate::recipe::Operation;
 const MAX_TELEM_ITEMS: usize = 16_384;
 const MCAP_MAGIC: &[u8; 8] = b"\x89MCAP0\r\n";
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct CanSignal {
     pub(crate) name: String,
     pub(crate) msg_id: u32,
     pub(crate) start_bit: u16,
     pub(crate) length: u16,
+    pub(crate) byte_order: u8, // 0 = Motorola (BE), 1 = Intel (LE)
+    pub(crate) is_signed: bool,
     pub(crate) scale: f64,
     pub(crate) offset: f64,
     pub(crate) min: f64,
     pub(crate) max: f64,
     pub(crate) unit: String,
+    pub(crate) receivers: String,
+}
+
+impl Default for CanSignal {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            msg_id: 0,
+            start_bit: 0,
+            length: 8,
+            byte_order: 1,
+            is_signed: false,
+            scale: 1.0,
+            offset: 0.0,
+            min: 0.0,
+            max: 0.0,
+            unit: String::new(),
+            receivers: "Vector__XXX".to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -251,6 +273,9 @@ pub fn merge_telemetry(inputs: &[(&str, &[u8])], target: Format) -> Result<Vec<u
             }
         }
         for (cid, pair) in doc.channels {
+            if merged.channels.values().any(|existing| existing == &pair) {
+                continue;
+            }
             let next_id = if merged.channels.contains_key(&cid) {
                 merged.channels.keys().copied().max().unwrap_or(0).saturating_add(1)
             } else {
@@ -496,6 +521,7 @@ fn parse_dbc(text: &str) -> Result<TelemetryDoc> {
                 let mut tags = BTreeMap::new();
                 tags.insert("tx_ecu".to_owned(), tx);
                 tags.insert("msg_name".to_owned(), msg_name);
+                tags.insert("dlc".to_owned(), dlc.to_string());
                 doc.frames.push(TelemetryFrame {
                     timestamp_sec: 0.0,
                     channel: "can0".to_owned(),
@@ -518,11 +544,14 @@ fn parse_dbc(text: &str) -> Result<TelemetryDoc> {
             let sig_name = left.split_whitespace().next().unwrap_or("Signal").to_owned();
             let mut start_bit = 0u16;
             let mut length = 8u16;
+            let mut byte_order = 1u8;
+            let mut is_signed = false;
             let mut scale = 1.0f64;
             let mut offset = 0.0f64;
             let mut min_v = 0.0f64;
             let mut max_v = 0.0f64;
             let mut unit = String::new();
+            let mut receivers = "Vector__XXX".to_owned();
 
             let rtrim = right.trim();
             if let Some(bit_spec) = rtrim.split_whitespace().next()
@@ -531,6 +560,14 @@ fn parse_dbc(text: &str) -> Result<TelemetryDoc> {
                 start_bit = sb.parse().unwrap_or(0);
                 let len_str: String = after_pipe.chars().take_while(char::is_ascii_digit).collect();
                 length = len_str.parse().unwrap_or(8);
+                if let Some((_, endian_sign)) = after_pipe.split_once('@') {
+                    if endian_sign.starts_with('0') {
+                        byte_order = 0;
+                    }
+                    if endian_sign.contains('-') {
+                        is_signed = true;
+                    }
+                }
             }
             if let Some(p0) = rtrim.find('(')
                 && let Some(p1) = rtrim[p0 + 1..].find(')')
@@ -550,6 +587,10 @@ fn parse_dbc(text: &str) -> Result<TelemetryDoc> {
                 && let Some(q1) = rtrim[q0 + 1..].find('"')
             {
                 rtrim[q0 + 1..q0 + 1 + q1].clone_into(&mut unit);
+                let after_unit = rtrim[q0 + 1 + q1 + 1..].trim();
+                if !after_unit.is_empty() {
+                    after_unit.clone_into(&mut receivers);
+                }
             }
 
             doc.signals.push(CanSignal {
@@ -557,11 +598,14 @@ fn parse_dbc(text: &str) -> Result<TelemetryDoc> {
                 msg_id: cur_msg_id.unwrap_or(0),
                 start_bit,
                 length,
+                byte_order,
+                is_signed,
                 scale,
                 offset,
                 min: min_v,
                 max: max_v,
                 unit,
+                receivers,
             });
         } else if let Some(rest) = line.strip_prefix("CM_") {
             saw_dbc = true;
@@ -577,9 +621,11 @@ fn parse_dbc(text: &str) -> Result<TelemetryDoc> {
     Ok(doc)
 }
 
+#[expect(clippy::too_many_lines, reason = "parses Vector CAN ASCII header, base hex/dec, CANFD, ErrorFrame, and classic CAN frames")]
 fn parse_canasc(text: &str) -> Result<TelemetryDoc> {
     let mut doc = TelemetryDoc::new("Vector CAN Trace (ASC)");
     let mut saw_header = false;
+    let mut is_base_dec = false;
 
     for raw in text.lines() {
         let line = raw.trim();
@@ -603,6 +649,10 @@ fn parse_canasc(text: &str) -> Result<TelemetryDoc> {
             if let Some(rest) = line.strip_prefix("date ") {
                 doc.metadata.insert("canasc.date".to_owned(), rest.trim().to_owned());
             }
+            if let Some(rest) = line.strip_prefix("base ") {
+                let base_tok = rest.split_whitespace().next().unwrap_or("");
+                is_base_dec = base_tok.eq_ignore_ascii_case("dec");
+            }
             continue;
         }
 
@@ -619,7 +669,47 @@ fn parse_canasc(text: &str) -> Result<TelemetryDoc> {
         if doc.frames.len() >= MAX_TELEM_ITEMS {
             continue;
         }
-        let ch = format!("can{}", parts[1]);
+        // Handle Vector CAN FD frames: <ts> CANFD <ch> <dir> <id> <brs> <esi> <dlc> <data_len> <b0> ...
+        if parts[1].eq_ignore_ascii_case("CANFD") && parts.len() >= 9 {
+            let ch = if parts[2].to_ascii_lowercase().starts_with("can") {
+                parts[2].to_owned()
+            } else {
+                format!("can{}", parts[2])
+            };
+            let dir = parts[3].to_owned();
+            let can_id = normalize_can_id_radix(parts[4], is_base_dec);
+            let data_len = parts[8].parse::<usize>().unwrap_or(0).min(64);
+            let mut hex_bytes = String::with_capacity(data_len * 2);
+            for b in parts.iter().skip(9).take(data_len) {
+                let _ = write!(hex_bytes, "{:02X}", u8::from_str_radix(b, 16).unwrap_or(0));
+            }
+            let mut tags = BTreeMap::new();
+            tags.insert("dir".to_owned(), dir);
+            tags.insert("canfd".to_owned(), "true".to_owned());
+            let mut fields = BTreeMap::new();
+            fields.insert("dlc".to_owned(), data_len as f64);
+            if let Some(b0_hex) = hex_bytes.get(0..2)
+                && let Ok(b0) = u8::from_str_radix(b0_hex, 16)
+            {
+                fields.insert("byte0".to_owned(), f64::from(b0));
+            }
+            doc.frames.push(TelemetryFrame {
+                timestamp_sec: ts,
+                channel: ch,
+                id: can_id,
+                payload_hex: hex_bytes,
+                fields,
+                tags,
+                unit: String::new(),
+                is_error: false,
+            });
+            continue;
+        }
+        let ch = if parts[1].to_ascii_lowercase().starts_with("can") {
+            parts[1].to_owned()
+        } else {
+            format!("can{}", parts[1])
+        };
         if parts[2].eq_ignore_ascii_case("ErrorFrame") {
             doc.frames.push(TelemetryFrame {
                 timestamp_sec: ts,
@@ -636,10 +726,10 @@ fn parse_canasc(text: &str) -> Result<TelemetryDoc> {
         if parts.len() < 6 {
             continue;
         }
-        let can_id = normalize_can_id(parts[2]);
+        let can_id = normalize_can_id_radix(parts[2], is_base_dec);
         let dir = parts[3].to_owned();
         // Format: <ts> <ch> <id> <Rx|Tx> d <dlc> <b0> <b1> ...
-        let (dlc_idx, data_start) = if parts[4].eq_ignore_ascii_case("d") {
+        let (dlc_idx, data_start) = if parts[4].eq_ignore_ascii_case("d") || parts[4].eq_ignore_ascii_case("r") {
             (5usize, 6usize)
         } else {
             (4usize, 5usize)
@@ -653,7 +743,9 @@ fn parse_canasc(text: &str) -> Result<TelemetryDoc> {
         tags.insert("dir".to_owned(), dir);
         let mut fields = BTreeMap::new();
         fields.insert("dlc".to_owned(), dlc as f64);
-        if let Ok(b0) = u8::from_str_radix(hex_bytes.get(0..2).unwrap_or("00"), 16) {
+        if let Some(b0_hex) = hex_bytes.get(0..2)
+            && let Ok(b0) = u8::from_str_radix(b0_hex, 16)
+        {
             fields.insert("byte0".to_owned(), f64::from(b0));
         }
         doc.frames.push(TelemetryFrame {
@@ -701,7 +793,13 @@ fn parse_candump(text: &str) -> Result<TelemetryDoc> {
             continue;
         }
         let iface = parts[1].to_owned();
-        let Some((id_hex, data_hex)) = parts[2].split_once('#') else {
+        let (id_hex, data_hex, is_canfd) = if let Some((id_h, rest)) = parts[2].split_once("##") {
+            // SocketCAN CAN FD: ID##<1-hex-flags><hex-payload>
+            let payload_slice = rest.chars().next().map_or("", |c| &rest[c.len_utf8()..]);
+            (id_h, payload_slice, true)
+        } else if let Some((id_h, rest)) = parts[2].split_once('#') {
+            (id_h, rest, false)
+        } else {
             continue;
         };
         if doc.frames.len() >= MAX_TELEM_ITEMS {
@@ -722,13 +820,17 @@ fn parse_candump(text: &str) -> Result<TelemetryDoc> {
         {
             fields.insert("byte0".to_owned(), f64::from(b0));
         }
+        let mut tags = BTreeMap::new();
+        if is_canfd {
+            tags.insert("canfd".to_owned(), "true".to_owned());
+        }
         doc.frames.push(TelemetryFrame {
             timestamp_sec: ts,
             channel: iface,
             id: normalize_can_id(id_hex),
             payload_hex: payload,
             fields,
-            tags: BTreeMap::new(),
+            tags,
             unit: String::new(),
             is_error,
         });
@@ -740,39 +842,48 @@ fn parse_candump(text: &str) -> Result<TelemetryDoc> {
     Ok(doc)
 }
 
-#[expect(clippy::too_many_lines, reason = "parses Foxglove/ROS 2 binary MCAP header, schema, channel, and message records safely")]
 fn parse_mcap(bytes: &[u8]) -> Result<TelemetryDoc> {
     if bytes.len() < 16 || &bytes[0..8] != MCAP_MAGIC {
         return Err(Error::codec("mcap", "invalid MCAP header (missing \\x89MCAP0\\r\\n magic)"));
     }
     let mut doc = TelemetryDoc::new("ROS 2 MCAP Recording");
-    let mut pos = 8usize;
+    parse_mcap_records(&bytes[8..], &mut doc, 0);
+
+    if doc.channels.is_empty() && doc.frames.is_empty() && doc.gps_points.is_empty() && doc.metadata.is_empty() {
+        return Err(Error::codec("mcap", "MCAP file contains no valid header, channel, or message records"));
+    }
+    Ok(doc)
+}
+
+#[expect(clippy::too_many_lines, reason = "parses Foxglove/ROS 2 binary MCAP header, schema, channel, message, and uncompressed chunk records safely")]
+fn parse_mcap_records(stream: &[u8], doc: &mut TelemetryDoc, depth: u8) {
+    let mut pos = 0usize;
     let mut records = 0usize;
 
-    while pos + 9 <= bytes.len() && records < MAX_TELEM_ITEMS * 2 {
-        if pos + 8 <= bytes.len() && &bytes[pos..pos + 8] == MCAP_MAGIC {
+    while pos + 9 <= stream.len() && records < MAX_TELEM_ITEMS * 2 {
+        if pos + 8 <= stream.len() && &stream[pos..pos + 8] == MCAP_MAGIC {
             break;
         }
-        let opcode = bytes[pos];
+        let opcode = stream[pos];
         let rec_len = u64::from_le_bytes([
-            bytes[pos + 1],
-            bytes[pos + 2],
-            bytes[pos + 3],
-            bytes[pos + 4],
-            bytes[pos + 5],
-            bytes[pos + 6],
-            bytes[pos + 7],
-            bytes[pos + 8],
+            stream[pos + 1],
+            stream[pos + 2],
+            stream[pos + 3],
+            stream[pos + 4],
+            stream[pos + 5],
+            stream[pos + 6],
+            stream[pos + 7],
+            stream[pos + 8],
         ]);
         pos += 9;
         records += 1;
         let Ok(len_usize) = usize::try_from(rec_len) else {
             break;
         };
-        let Some(end) = pos.checked_add(len_usize).filter(|&e| e <= bytes.len()) else {
+        let Some(end) = pos.checked_add(len_usize).filter(|&e| e <= stream.len()) else {
             break;
         };
-        let data = &bytes[pos..end];
+        let data = &stream[pos..end];
         pos = end;
 
         match opcode {
@@ -825,44 +936,123 @@ fn parse_mcap(bytes: &[u8]) -> Result<TelemetryDoc> {
                         .channels
                         .get(&cid)
                         .map_or_else(|| format!("/ch_{cid}"), |(t, _)| t.clone());
+                    let ts_sec = (log_ns as f64) / 1_000_000_000.0;
                     let mut fields = BTreeMap::new();
                     fields.insert("seq".to_owned(), f64::from(seq));
                     fields.insert("bytes".to_owned(), payload.len() as f64);
-                    // Extract numeric JSON fields if payload is JSON
+                    let mut frame_id = topic.clone();
+                    let mut hex_override: Option<String> = None;
+                    let mut is_error = false;
+                    // Extract JSON payload fields, nested `fields`, error flag, id/hex, or GNSS fix
                     if let Ok(val) = serde_json::from_slice::<serde_json::Value>(payload)
                         && let Some(obj) = val.as_object()
                     {
+                        if let Some(err_b) = obj.get("error").and_then(serde_json::Value::as_bool) {
+                            is_error = err_b;
+                        }
+                        if let Some(id_s) = obj.get("id").and_then(serde_json::Value::as_str)
+                            && !id_s.is_empty()
+                        {
+                            id_s.clone_into(&mut frame_id);
+                        }
+                        if let Some(hx_s) = obj.get("hex").and_then(serde_json::Value::as_str)
+                            && !hx_s.is_empty()
+                        {
+                            hex_override = Some(hx_s.to_owned());
+                        }
+                        if let Some(nested) = obj.get("fields").and_then(serde_json::Value::as_object) {
+                            for (k, v) in nested.iter().take(16) {
+                                if let Some(num) = v.as_f64().filter(|n| n.is_finite()) {
+                                    fields.insert(k.clone(), num);
+                                }
+                            }
+                        }
                         for (k, v) in obj.iter().take(12) {
                             if let Some(num) = v.as_f64().filter(|n| n.is_finite()) {
                                 fields.insert(k.clone(), num);
                             }
                         }
+                        // Reconstruct GNSS point when MCAP carries /gnss/fix payloads
+                        if let (Some(lat), Some(lon)) = (
+                            obj.get("lat").and_then(serde_json::Value::as_f64).filter(|n| n.is_finite()),
+                            obj.get("lon").and_then(serde_json::Value::as_f64).filter(|n| n.is_finite()),
+                        ) && doc.gps_points.len() < MAX_TELEM_ITEMS
+                        {
+                            let alt_m = obj.get("alt_m").and_then(serde_json::Value::as_f64).filter(|n| n.is_finite()).unwrap_or(0.0);
+                            let speed_mps = obj.get("speed_mps").and_then(serde_json::Value::as_f64).filter(|n| n.is_finite()).unwrap_or(0.0);
+                            let checksum_ok = obj.get("checksum_ok").and_then(serde_json::Value::as_bool).unwrap_or(!is_error);
+                            let dp = obj
+                                .get("precision_decimals")
+                                .and_then(serde_json::Value::as_u64)
+                                .map_or_else(
+                                    || decimal_places(&format!("{lat:.6}")).max(decimal_places(&format!("{lon:.6}"))),
+                                    |d| d.min(8) as u8,
+                                );
+                            doc.gps_points.push(GpsPoint {
+                                seq,
+                                timestamp_sec: ts_sec,
+                                lat,
+                                lon,
+                                alt_m,
+                                speed_mps,
+                                command: 16,
+                                frame_type: 3,
+                                sentence_type: "MCAP_GNSS".to_owned(),
+                                checksum_ok,
+                                precision_decimals: dp,
+                            });
+                        }
                     }
-                    let mut hex_preview = String::with_capacity(payload.len().min(32) * 2);
-                    for b in payload.iter().take(32) {
-                        let _ = write!(hex_preview, "{b:02X}");
-                    }
+                    let payload_hex = hex_override.unwrap_or_else(|| {
+                        let mut hex_preview = String::with_capacity(payload.len().min(32) * 2);
+                        for b in payload.iter().take(32) {
+                            let _ = write!(hex_preview, "{b:02X}");
+                        }
+                        hex_preview
+                    });
                     doc.frames.push(TelemetryFrame {
-                        timestamp_sec: (log_ns as f64) / 1_000_000_000.0,
-                        channel: topic.clone(),
-                        id: topic,
-                        payload_hex: hex_preview,
+                        timestamp_sec: ts_sec,
+                        channel: topic,
+                        id: frame_id,
+                        payload_hex,
                         fields,
                         tags: BTreeMap::new(),
                         unit: String::new(),
-                        is_error: false,
+                        is_error,
                     });
+                }
+            }
+            0x06 if depth < 2 => {
+                // Chunk: msg_start_time(8), msg_end_time(8), uncompressed_size(8), uncompressed_crc(4), compression(string), records(bytes)
+                if data.len() >= 32 {
+                    let mut cur = 28usize;
+                    if let Some(comp) = read_mcap_string(data, &mut cur)
+                        && (comp.is_empty() || comp.eq_ignore_ascii_case("none"))
+                        && cur + 8 <= data.len()
+                    {
+                        let rlen = u64::from_le_bytes([
+                            data[cur],
+                            data[cur + 1],
+                            data[cur + 2],
+                            data[cur + 3],
+                            data[cur + 4],
+                            data[cur + 5],
+                            data[cur + 6],
+                            data[cur + 7],
+                        ]);
+                        cur += 8;
+                        if let Ok(rlen_u) = usize::try_from(rlen)
+                            && let Some(rend) = cur.checked_add(rlen_u).filter(|&e| e <= data.len())
+                        {
+                            parse_mcap_records(&data[cur..rend], doc, depth + 1);
+                        }
+                    }
                 }
             }
             0x02 => break, // Footer
             _ => {}
         }
     }
-
-    if doc.channels.is_empty() && doc.frames.is_empty() && doc.metadata.is_empty() {
-        return Err(Error::codec("mcap", "MCAP file contains no valid header, channel, or message records"));
-    }
-    Ok(doc)
 }
 
 fn read_mcap_string(buf: &[u8], cur: &mut usize) -> Option<String> {
@@ -1126,6 +1316,43 @@ fn parse_gazebo_sdf(text: &str) -> Result<TelemetryDoc> {
                     _ => {}
                 }
             }
+            Ok(Event::Empty(e)) => {
+                let tag = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let attrs = collect_xml_attrs(&e);
+                match tag.as_str() {
+                    "sdf" => {
+                        saw_sdf = true;
+                        if let Some(ver) = attrs.get("version") {
+                            doc.metadata.insert("sdf.version".to_owned(), ver.clone());
+                        }
+                    }
+                    "link" if doc.links.len() < MAX_TELEM_ITEMS => {
+                        doc.links.push(RobotLink {
+                            name: attrs
+                                .get("name")
+                                .cloned()
+                                .unwrap_or_else(|| format!("link_{}", doc.links.len())),
+                            mass_kg: None,
+                            visual_geom: String::new(),
+                        });
+                    }
+                    "sensor" => {
+                        if let Some(sname) = attrs.get("name")
+                            && !doc.nodes.contains(sname)
+                        {
+                            doc.nodes.push(sname.clone());
+                        }
+                    }
+                    "box" | "cylinder" | "sphere" | "mesh" => {
+                        if let Some(l) = cur_link.as_mut()
+                            && l.visual_geom.is_empty()
+                        {
+                            l.visual_geom.clone_from(&tag);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Ok(Event::Text(t)) => {
                 let val = t.unescape().unwrap_or_default().trim().to_owned();
                 if val.is_empty() {
@@ -1258,7 +1485,11 @@ fn parse_nmea(text: &str) -> Result<TelemetryDoc> {
 
         let fields: Vec<&str> = body.split(',').collect();
         let stype = fields.first().copied().unwrap_or("");
-        let kind_suffix = if stype.len() >= 3 { &stype[stype.len() - 3..] } else { stype };
+        let kind_suffix = if stype.is_ascii() && stype.len() >= 3 {
+            &stype[stype.len() - 3..]
+        } else {
+            stype
+        };
 
         match kind_suffix {
             "GGA" if fields.len() >= 10 => {
@@ -1335,7 +1566,7 @@ fn parse_nmea(text: &str) -> Result<TelemetryDoc> {
 }
 
 fn parse_nmea_time(hhmmss: &str) -> f64 {
-    if hhmmss.len() < 6 {
+    if !hhmmss.is_ascii() || hhmmss.len() < 6 {
         return 0.0;
     }
     let hh = hhmmss[0..2].parse::<f64>().unwrap_or(0.0);
@@ -1365,8 +1596,54 @@ fn parse_nmea_coord(ddmm: &str, hemi: &str) -> (f64, u8) {
     (dec, approx_dp)
 }
 
+fn split_influx_lp_line(line: &str) -> Option<(&str, &str, Option<&str>)> {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut escaped = false;
+    // 1. measurement + tags (unquoted, may have escaped spaces `\ `)
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+        } else if b == b'\\' {
+            escaped = true;
+        } else if b == b' ' || b == b'\t' {
+            break;
+        }
+        i += 1;
+    }
+    let meas_tags = &line[..i];
+    while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return None;
+    }
+    // 2. field set (may contain double-quoted strings with spaces)
+    let f_start = i;
+    let mut in_quotes = false;
+    escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+        } else if b == b'\\' {
+            escaped = true;
+        } else if b == b'"' {
+            in_quotes = !in_quotes;
+        } else if !in_quotes && (b == b' ' || b == b'\t') {
+            break;
+        }
+        i += 1;
+    }
+    let fields_str = &line[f_start..i];
+    let ts_str = line[i..].trim();
+    Some((meas_tags, fields_str, if ts_str.is_empty() { None } else { Some(ts_str) }))
+}
+
 fn parse_influx_lp(text: &str) -> Result<TelemetryDoc> {
     let mut doc = TelemetryDoc::new("InfluxDB Line Protocol");
+    let mut raw_timestamps: Vec<i64> = Vec::new();
 
     for raw in text.lines() {
         let line = raw.trim();
@@ -1380,26 +1657,13 @@ fn parse_influx_lp(text: &str) -> Result<TelemetryDoc> {
             }
             continue;
         }
-        let mut parts = line.split_whitespace();
-        let Some(meas_tags) = parts.next() else {
-            continue;
-        };
-        let Some(fields_str) = parts.next() else {
+        let Some((meas_tags, fields_str, ts_opt)) = split_influx_lp_line(line) else {
             continue;
         };
         if !fields_str.contains('=') {
             continue;
         }
-        let ts_raw = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-        let ts_sec = if ts_raw.abs() > 1_000_000_000_000_000 {
-            (ts_raw as f64) / 1_000_000_000.0
-        } else if ts_raw.abs() > 1_000_000_000_000 {
-            (ts_raw as f64) / 1_000_000.0
-        } else if ts_raw.abs() > 1_000_000_000 {
-            ts_raw as f64
-        } else {
-            (ts_raw as f64) / 1_000_000_000.0
-        };
+        let ts_raw = ts_opt.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
 
         let mut mt_iter = meas_tags.split(',');
         let measurement = mt_iter.next().unwrap_or("metric").to_owned();
@@ -1432,8 +1696,9 @@ fn parse_influx_lp(text: &str) -> Result<TelemetryDoc> {
             unit.clone_from(u);
         }
         if (!fields.is_empty() || is_error) && doc.frames.len() < MAX_TELEM_ITEMS {
+            raw_timestamps.push(ts_raw);
             doc.frames.push(TelemetryFrame {
-                timestamp_sec: ts_sec,
+                timestamp_sec: 0.0,
                 channel: measurement.clone(),
                 id: measurement,
                 payload_hex: String::new(),
@@ -1448,6 +1713,31 @@ fn parse_influx_lp(text: &str) -> Result<TelemetryDoc> {
     if doc.frames.is_empty() {
         return Err(Error::codec("influxlp", "no valid InfluxDB Line Protocol points found"));
     }
+
+    // Infer consistent file-wide InfluxDB timestamp precision (ns default, or epoch us/ms/s)
+    let has_zero = raw_timestamps.contains(&0);
+    let max_abs = raw_timestamps.iter().map(|t| t.unsigned_abs()).max().unwrap_or(0);
+    let min_nonzero = raw_timestamps
+        .iter()
+        .filter(|&&t| t != 0)
+        .map(|t| t.unsigned_abs())
+        .min()
+        .unwrap_or(0);
+    let divisor = if max_abs >= 1_000_000_000_000_000_000 {
+        1_000_000_000.0 // epoch ns
+    } else if !has_zero && min_nonzero >= 1_000_000_000_000_000 {
+        1_000_000.0 // epoch us
+    } else if !has_zero && min_nonzero >= 1_000_000_000_000 {
+        1_000.0 // epoch ms
+    } else if !has_zero && (1_200_000_000..=2_500_000_000).contains(&min_nonzero) && max_abs <= 2_500_000_000 {
+        1.0 // epoch s
+    } else {
+        1_000_000_000.0 // default InfluxDB Line Protocol nanosecond precision (incl. rebased t=0)
+    };
+    for (frame, raw_ts) in doc.frames.iter_mut().zip(raw_timestamps) {
+        frame.timestamp_sec = round6((raw_ts as f64) / divisor);
+    }
+
     Ok(doc)
 }
 
@@ -1487,7 +1777,7 @@ fn parse_waypoints(text: &str) -> Result<TelemetryDoc> {
                 lat: if lat.is_finite() { lat } else { 0.0 },
                 lon: if lon.is_finite() { lon } else { 0.0 },
                 alt_m: if alt.is_finite() { alt } else { 0.0 },
-                speed_mps: if command == 178 && p2.is_finite() { p2 } else { 0.0 },
+                speed_mps: if (command == 178 || p2 > 0.0) && p2.is_finite() { p2 } else { 0.0 },
                 command,
                 frame_type,
                 sentence_type: format!("MAV_CMD_{command}"),
@@ -1517,6 +1807,8 @@ fn apply_filter_ids(
     let topic_needles: Vec<String> = topics.iter().map(|s| s.to_ascii_lowercase()).collect();
     let q = query.map(str::to_ascii_lowercase).filter(|s| !s.is_empty());
 
+    let mut kept = 0usize;
+
     if !doc.frames.is_empty() {
         doc.frames.retain(|f| {
             if !id_set.is_empty() && !id_set.contains(&normalize_can_id(&f.id)) {
@@ -1538,22 +1830,48 @@ fn apply_filter_ids(
             }
             true
         });
-        return doc.frames.len();
+        kept += doc.frames.len();
     }
     if !doc.signals.is_empty() {
         doc.signals.retain(|s| {
             if !id_set.is_empty() && !id_set.contains(&format!("0x{:03X}", s.msg_id)) {
                 return false;
             }
+            if !topic_needles.is_empty()
+                && !topic_needles
+                    .iter()
+                    .any(|t| s.name.to_ascii_lowercase().contains(t) || s.receivers.to_ascii_lowercase().contains(t))
+            {
+                return false;
+            }
             if let Some(needle) = &q
                 && !s.name.to_ascii_lowercase().contains(needle)
                 && !s.unit.to_ascii_lowercase().contains(needle)
+                && !format!("0x{:03x}", s.msg_id).contains(needle)
             {
                 return false;
             }
             true
         });
-        return doc.signals.len();
+        kept = kept.max(doc.signals.len());
+    }
+    if !doc.gps_points.is_empty() && (!topic_needles.is_empty() || q.is_some()) {
+        doc.gps_points.retain(|p| {
+            if !topic_needles.is_empty()
+                && !topic_needles
+                    .iter()
+                    .any(|t| p.sentence_type.to_ascii_lowercase().contains(t))
+            {
+                return false;
+            }
+            if let Some(needle) = &q
+                && !p.sentence_type.to_ascii_lowercase().contains(needle)
+            {
+                return false;
+            }
+            true
+        });
+        kept = kept.max(doc.gps_points.len());
     }
     if !doc.links.is_empty() {
         if let Some(needle) = &q {
@@ -1564,15 +1882,29 @@ fn apply_filter_ids(
                     || j.child.to_ascii_lowercase().contains(needle)
             });
         }
-        return doc.links.len();
+        kept = kept.max(doc.links.len());
     }
-    0
+    // Keep doc.channels synchronized with surviving frames/signals
+    if !doc.channels.is_empty() && (!id_set.is_empty() || !topic_needles.is_empty() || q.is_some()) {
+        let active_channels: BTreeSet<String> = doc
+            .frames
+            .iter()
+            .flat_map(|f| [f.channel.to_ascii_lowercase(), f.id.to_ascii_lowercase()])
+            .chain(doc.signals.iter().map(|s| format!("0x{:03x}", s.msg_id)))
+            .collect();
+        doc.channels.retain(|_, (topic, _)| {
+            let tl = topic.to_ascii_lowercase();
+            active_channels.iter().any(|ac| !ac.is_empty() && (tl == *ac || tl.starts_with(ac)))
+        });
+    }
+    kept
 }
 
 fn apply_resample(doc: &mut TelemetryDoc, target_hz: f64) -> usize {
     let hz = target_hz.clamp(0.1, 1000.0);
     let min_dt = 1.0 / hz;
     if doc.frames.len() >= 2 {
+        doc.frames.sort_by(|a, b| a.timestamp_sec.total_cmp(&b.timestamp_sec));
         let mut kept = Vec::with_capacity(doc.frames.len());
         let mut last_ts = f64::NEG_INFINITY;
         for f in &doc.frames {
@@ -1585,6 +1917,7 @@ fn apply_resample(doc: &mut TelemetryDoc, target_hz: f64) -> usize {
         return doc.frames.len();
     }
     if doc.gps_points.len() >= 2 {
+        doc.gps_points.sort_by(|a, b| a.timestamp_sec.total_cmp(&b.timestamp_sec));
         let mut kept = Vec::with_capacity(doc.gps_points.len());
         let mut last_ts = f64::NEG_INFINITY;
         for pt in &doc.gps_points {
@@ -1644,7 +1977,6 @@ fn apply_anonymize_gps(
         pt.lat = (((pt.lat + dlat).clamp(-90.0, 90.0)) * factor).round() / factor;
         pt.lon = (((pt.lon + dlon).clamp(-180.0, 180.0)) * factor).round() / factor;
         pt.precision_decimals = dp;
-        pt.checksum_ok = true;
     }
     doc.gps_points.len()
 }
@@ -1754,6 +2086,14 @@ fn apply_normalize_units(doc: &mut TelemetryDoc) -> usize {
                 f.tags.insert("unit".to_owned(), "m/s".to_owned());
                 changed += 1;
             }
+            "km/h" | "kph" => {
+                for v in f.fields.values_mut() {
+                    *v = round3(*v / 3.6);
+                }
+                "m/s".clone_into(&mut f.unit);
+                f.tags.insert("unit".to_owned(), "m/s".to_owned());
+                changed += 1;
+            }
             "kn" | "knots" => {
                 for v in f.fields.values_mut() {
                     *v = round3(*v * 0.514_444);
@@ -1786,6 +2126,7 @@ fn apply_normalize_units(doc: &mut TelemetryDoc) -> usize {
 
 fn apply_audit_robot(doc: &mut TelemetryDoc) -> usize {
     let mut fixed = 0usize;
+    let mut known_links: BTreeSet<String> = doc.links.iter().map(|l| l.name.clone()).collect();
     for l in &mut doc.links {
         if l.mass_kg.is_none_or(|m| m <= 0.0 || !m.is_finite()) {
             l.mass_kg = Some(0.1);
@@ -1807,6 +2148,21 @@ fn apply_audit_robot(doc: &mut TelemetryDoc) -> usize {
             }
             if j.velocity.is_none_or(|v| v <= 0.0) {
                 j.velocity = Some(2.0);
+                fixed += 1;
+            }
+        }
+        // Synthesize missing referenced parent/child links so kinematic tree is watertight
+        for link_ref in [&j.parent, &j.child] {
+            if !link_ref.is_empty()
+                && !known_links.contains(link_ref)
+                && doc.links.len() < MAX_TELEM_ITEMS
+            {
+                known_links.insert(link_ref.clone());
+                doc.links.push(RobotLink {
+                    name: link_ref.clone(),
+                    mass_kg: Some(0.1),
+                    visual_geom: "box".to_owned(),
+                });
                 fixed += 1;
             }
         }
@@ -1864,6 +2220,7 @@ pub(crate) fn build_telemetry_info(doc: &TelemetryDoc) -> TelemetryInfo {
         .count();
 
     let mut robot_issues = Vec::new();
+    let link_names: BTreeSet<&str> = doc.links.iter().map(|l| l.name.as_str()).collect();
     for l in &doc.links {
         if l.mass_kg.is_none_or(|m| m <= 0.0 || !m.is_finite()) && robot_issues.len() < 16 {
             robot_issues.push(format!("link '{}': missing or zero inertial mass", l.name));
@@ -1884,6 +2241,24 @@ pub(crate) fn build_telemetry_info(doc: &TelemetryDoc) -> TelemetryInfo {
                 "joint '{}' ({}): missing or invalid safety <limit>",
                 j.name, j.joint_type
             ));
+        }
+        if !link_names.is_empty() && robot_issues.len() < 16 {
+            if !j.parent.is_empty() && !link_names.contains(j.parent.as_str()) {
+                robot_issues.push(format!(
+                    "joint '{}': references unknown parent link '{}'",
+                    j.name, j.parent
+                ));
+            } else if !j.child.is_empty() && !link_names.contains(j.child.as_str()) {
+                robot_issues.push(format!(
+                    "joint '{}': references unknown child link '{}'",
+                    j.name, j.child
+                ));
+            } else if !j.parent.is_empty() && j.parent == j.child {
+                robot_issues.push(format!(
+                    "joint '{}': parent and child link '{}' form a self-loop",
+                    j.name, j.parent
+                ));
+            }
         }
     }
 
@@ -2046,20 +2421,32 @@ fn encode_dbc(doc: &TelemetryDoc) -> Vec<u8> {
         }
     } else {
         for (mid, sigs) in by_msg {
-            let mname = doc
-                .frames
-                .iter()
-                .find(|f| parse_can_id_num(&f.id) == mid)
+            let matching_frame = doc.frames.iter().find(|f| parse_can_id_num(&f.id) == mid);
+            let mname = matching_frame
                 .and_then(|f| f.tags.get("msg_name"))
                 .map_or_else(|| format!("MSG_{mid:X}"), |n| sanitize_ident(n));
-            let _ = writeln!(out, "BO_ {mid} {mname}: 8 ECU_Main");
+            let dlc = matching_frame
+                .and_then(|f| f.tags.get("dlc"))
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(8);
+            let tx_ecu = matching_frame
+                .and_then(|f| f.tags.get("tx_ecu"))
+                .map_or("ECU_Main", String::as_str);
+            let _ = writeln!(out, "BO_ {mid} {mname}: {dlc} {tx_ecu}");
             for s in sigs {
+                let sign = if s.is_signed { '-' } else { '+' };
+                let rx = if s.receivers.is_empty() {
+                    "Vector__XXX"
+                } else {
+                    s.receivers.as_str()
+                };
                 let _ = writeln!(
                     out,
-                    " SG_ {} : {}|{}@1+ ({},{}) [{}|{}] \"{}\" Vector__XXX",
+                    " SG_ {} : {}|{}@{}{sign} ({},{}) [{}|{}] \"{}\" {rx}",
                     sanitize_ident(&s.name),
                     s.start_bit,
                     s.length,
+                    s.byte_order,
                     s.scale,
                     s.offset,
                     s.min,
@@ -2156,6 +2543,7 @@ fn push_mcap_string(buf: &mut Vec<u8>, s: &str) {
     buf.extend_from_slice(b);
 }
 
+#[expect(clippy::too_many_lines, reason = "encodes MCAP header, schema, channels, CAN/telemetry or GNSS message records, and footer")]
 fn encode_mcap(doc: &TelemetryDoc) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(MCAP_MAGIC);
@@ -2211,39 +2599,69 @@ fn encode_mcap(doc: &TelemetryDoc) -> Vec<u8> {
         }
     }
     if topic_to_id.is_empty() {
+        let default_topic = if doc.gps_points.is_empty() {
+            "/telemetry"
+        } else {
+            "/gnss/fix"
+        };
         let mut ch = Vec::new();
         ch.extend_from_slice(&1u16.to_le_bytes());
         ch.extend_from_slice(&1u16.to_le_bytes());
-        push_mcap_string(&mut ch, "/telemetry");
+        push_mcap_string(&mut ch, default_topic);
         push_mcap_string(&mut ch, "json");
         ch.extend_from_slice(&0u32.to_le_bytes());
         push_mcap_record(&mut out, 0x04, &ch);
-        topic_to_id.insert("/telemetry".to_owned(), 1);
+        topic_to_id.insert(default_topic.to_owned(), 1);
     }
 
     // 4. Message records (0x05)
-    for (idx, f) in doc.frames.iter().enumerate() {
-        let topic = if f.channel.is_empty() {
-            format!("/can/{}", f.id)
-        } else {
-            f.channel.clone()
-        };
-        let cid = topic_to_id.get(&topic).copied().unwrap_or(1);
-        let log_ns = (f.timestamp_sec.max(0.0) * 1_000_000_000.0).round() as u64;
-        let payload = serde_json::to_vec(&json!({
-            "id": f.id,
-            "hex": f.payload_hex,
-            "fields": f.fields,
-            "error": f.is_error,
-        }))
-        .unwrap_or_default();
-        let mut msg = Vec::with_capacity(22 + payload.len());
-        msg.extend_from_slice(&cid.to_le_bytes());
-        msg.extend_from_slice(&((idx + 1) as u32).to_le_bytes());
-        msg.extend_from_slice(&log_ns.to_le_bytes());
-        msg.extend_from_slice(&log_ns.to_le_bytes());
-        msg.extend_from_slice(&payload);
-        push_mcap_record(&mut out, 0x05, &msg);
+    if !doc.frames.is_empty() {
+        for (idx, f) in doc.frames.iter().enumerate() {
+            let topic = if f.channel.is_empty() {
+                format!("/can/{}", f.id)
+            } else {
+                f.channel.clone()
+            };
+            let cid = topic_to_id.get(&topic).copied().unwrap_or(1);
+            let log_ns = (f.timestamp_sec.max(0.0) * 1_000_000_000.0).round() as u64;
+            let payload = serde_json::to_vec(&json!({
+                "id": f.id,
+                "hex": f.payload_hex,
+                "fields": f.fields,
+                "error": f.is_error,
+            }))
+            .unwrap_or_default();
+            let mut msg = Vec::with_capacity(22 + payload.len());
+            msg.extend_from_slice(&cid.to_le_bytes());
+            msg.extend_from_slice(&((idx + 1) as u32).to_le_bytes());
+            msg.extend_from_slice(&log_ns.to_le_bytes());
+            msg.extend_from_slice(&log_ns.to_le_bytes());
+            msg.extend_from_slice(&payload);
+            push_mcap_record(&mut out, 0x05, &msg);
+        }
+    } else if !doc.gps_points.is_empty() {
+        let cid = topic_to_id.get("/gnss/fix").copied().unwrap_or(1);
+        for (idx, pt) in doc.gps_points.iter().enumerate() {
+            let log_ns = (pt.timestamp_sec.max(0.0) * 1_000_000_000.0).round() as u64;
+            let payload = serde_json::to_vec(&json!({
+                "id": pt.sentence_type,
+                "lat": pt.lat,
+                "lon": pt.lon,
+                "alt_m": pt.alt_m,
+                "speed_mps": pt.speed_mps,
+                "checksum_ok": pt.checksum_ok,
+                "precision_decimals": pt.precision_decimals,
+                "error": !pt.checksum_ok,
+            }))
+            .unwrap_or_default();
+            let mut msg = Vec::with_capacity(22 + payload.len());
+            msg.extend_from_slice(&cid.to_le_bytes());
+            msg.extend_from_slice(&((idx + 1) as u32).to_le_bytes());
+            msg.extend_from_slice(&log_ns.to_le_bytes());
+            msg.extend_from_slice(&log_ns.to_le_bytes());
+            msg.extend_from_slice(&payload);
+            push_mcap_record(&mut out, 0x05, &msg);
+        }
     }
 
     // 5. Footer record (0x02) + trailing magic
@@ -2280,11 +2698,13 @@ fn encode_urdf(doc: &TelemetryDoc) -> Vec<u8> {
             let _ = writeln!(out, "    <inertial><mass value=\"{m:.3}\"/></inertial>");
         }
         if !l.visual_geom.is_empty() {
-            let _ = writeln!(
-                out,
-                "    <visual><geometry><{} size=\"0.2 0.2 0.2\"/></geometry></visual>",
-                xml_escape(&l.visual_geom)
-            );
+            let geom_tag = match l.visual_geom.to_ascii_lowercase().as_str() {
+                "cylinder" => "<cylinder radius=\"0.08\" length=\"0.25\"/>".to_owned(),
+                "sphere" => "<sphere radius=\"0.1\"/>".to_owned(),
+                "mesh" => format!("<mesh filename=\"package://robot/meshes/{}.stl\"/>", sanitize_slug(&l.name)),
+                _ => "<box size=\"0.2 0.2 0.2\"/>".to_owned(),
+            };
+            let _ = writeln!(out, "    <visual><geometry>{geom_tag}</geometry></visual>");
         }
         out.push_str("  </link>\n");
     }
@@ -2303,14 +2723,20 @@ fn encode_urdf(doc: &TelemetryDoc) -> Vec<u8> {
             j.origin_xyz[0], j.origin_xyz[1], j.origin_xyz[2]
         );
         if j.lower.is_some() || j.upper.is_some() || j.effort.is_some() || j.velocity.is_some() {
-            let _ = writeln!(
-                out,
-                "    <limit lower=\"{:.3}\" upper=\"{:.3}\" effort=\"{:.2}\" velocity=\"{:.2}\"/>",
-                j.lower.unwrap_or(-std::f64::consts::PI),
-                j.upper.unwrap_or(std::f64::consts::PI),
-                j.effort.unwrap_or(50.0),
-                j.velocity.unwrap_or(2.0)
-            );
+            out.push_str("    <limit");
+            if let Some(lo) = j.lower {
+                let _ = write!(out, " lower=\"{lo:.3}\"");
+            }
+            if let Some(hi) = j.upper {
+                let _ = write!(out, " upper=\"{hi:.3}\"");
+            }
+            if let Some(eff) = j.effort {
+                let _ = write!(out, " effort=\"{eff:.2}\"");
+            }
+            if let Some(vel) = j.velocity {
+                let _ = write!(out, " velocity=\"{vel:.2}\"");
+            }
+            out.push_str("/>\n");
         }
         out.push_str("  </joint>\n");
     }
@@ -2323,8 +2749,15 @@ fn encode_gazebo_sdf(doc: &TelemetryDoc) -> Vec<u8> {
     let mname = if doc.name.is_empty() { "export2_model" } else { doc.name.as_str() };
     let grav = doc.metadata.get("sdf.gravity").map_or("0 0 -9.81", String::as_str);
     let mut out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sdf version=\"{}\">\n  <world name=\"default\">\n    <gravity>{}</gravity>\n    <model name=\"{}\">\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sdf version=\"{}\">\n",
         xml_escape(ver),
+    );
+    for c in &doc.comments {
+        let _ = writeln!(out, "  <!-- {} -->", c.replace("--", "- -"));
+    }
+    let _ = writeln!(
+        out,
+        "  <world name=\"default\">\n    <gravity>{}</gravity>\n    <model name=\"{}\">",
         xml_escape(grav),
         xml_escape(mname)
     );
@@ -2337,10 +2770,24 @@ fn encode_gazebo_sdf(doc: &TelemetryDoc) -> Vec<u8> {
     } else {
         doc.links.clone()
     };
-    for l in &links {
+    for (idx, l) in links.iter().enumerate() {
         let _ = writeln!(out, "      <link name=\"{}\">", xml_escape(&l.name));
         if let Some(m) = l.mass_kg {
             let _ = writeln!(out, "        <inertial><mass>{m:.3}</mass></inertial>");
+        }
+        if !l.visual_geom.is_empty() {
+            let geom_tag = match l.visual_geom.to_ascii_lowercase().as_str() {
+                "cylinder" => "<cylinder><radius>0.08</radius><length>0.25</length></cylinder>".to_owned(),
+                "sphere" => "<sphere><radius>0.1</radius></sphere>".to_owned(),
+                "mesh" => format!("<mesh><uri>model://{}/meshes/{}.stl</uri></mesh>", sanitize_slug(mname), sanitize_slug(&l.name)),
+                _ => "<box><size>0.2 0.2 0.2</size></box>".to_owned(),
+            };
+            let _ = writeln!(out, "        <visual name=\"visual\"><geometry>{geom_tag}</geometry></visual>");
+        }
+        if idx == 0 {
+            for sname in &doc.nodes {
+                let _ = writeln!(out, "        <sensor name=\"{}\" type=\"imu\"/>", xml_escape(sname));
+            }
         }
         out.push_str("      </link>\n");
     }
@@ -2359,14 +2806,20 @@ fn encode_gazebo_sdf(doc: &TelemetryDoc) -> Vec<u8> {
             j.origin_xyz[0], j.origin_xyz[1], j.origin_xyz[2]
         );
         if j.lower.is_some() || j.upper.is_some() || j.effort.is_some() || j.velocity.is_some() {
-            let _ = writeln!(
-                out,
-                "        <axis><limit><lower>{:.3}</lower><upper>{:.3}</upper><effort>{:.2}</effort><velocity>{:.2}</velocity></limit></axis>",
-                j.lower.unwrap_or(-std::f64::consts::PI),
-                j.upper.unwrap_or(std::f64::consts::PI),
-                j.effort.unwrap_or(50.0),
-                j.velocity.unwrap_or(2.0)
-            );
+            out.push_str("        <axis><limit>");
+            if let Some(lo) = j.lower {
+                let _ = write!(out, "<lower>{lo:.3}</lower>");
+            }
+            if let Some(hi) = j.upper {
+                let _ = write!(out, "<upper>{hi:.3}</upper>");
+            }
+            if let Some(eff) = j.effort {
+                let _ = write!(out, "<effort>{eff:.2}</effort>");
+            }
+            if let Some(vel) = j.velocity {
+                let _ = write!(out, "<velocity>{vel:.2}</velocity>");
+            }
+            out.push_str("</limit></axis>\n");
         }
         out.push_str("      </joint>\n");
     }
@@ -2381,20 +2834,30 @@ fn format_nmea_sentence(body: &str) -> String {
 
 fn decimal_to_nmea_lat(lat: f64, dp: u8) -> (String, char) {
     let hemi = if lat < 0.0 { 'S' } else { 'N' };
-    let abs = lat.abs();
-    let deg = abs.floor() as u32;
-    let min = (abs - f64::from(deg)) * 60.0;
+    let abs = lat.abs().min(90.0);
+    let mut deg = abs.floor() as u32;
     let frac = usize::from(dp.saturating_sub(1).min(4));
+    let scale = 10_f64.powi(frac as i32);
+    let mut min = (((abs - f64::from(deg)) * 60.0) * scale).round() / scale;
+    if min >= 60.0 {
+        min = 0.0;
+        deg = (deg + 1).min(90);
+    }
     let min_str = format!("{min:0width$.prec$}", width = if frac == 0 { 2 } else { 3 + frac }, prec = frac);
     (format!("{deg:02}{min_str}"), hemi)
 }
 
 fn decimal_to_nmea_lon(lon: f64, dp: u8) -> (String, char) {
     let hemi = if lon < 0.0 { 'W' } else { 'E' };
-    let abs = lon.abs();
-    let deg = abs.floor() as u32;
-    let min = (abs - f64::from(deg)) * 60.0;
+    let abs = lon.abs().min(180.0);
+    let mut deg = abs.floor() as u32;
     let frac = usize::from(dp.saturating_sub(1).min(4));
+    let scale = 10_f64.powi(frac as i32);
+    let mut min = (((abs - f64::from(deg)) * 60.0) * scale).round() / scale;
+    if min >= 60.0 {
+        min = 0.0;
+        deg = (deg + 1).min(180);
+    }
     let min_str = format!("{min:0width$.prec$}", width = if frac == 0 { 2 } else { 3 + frac }, prec = frac);
     (format!("{deg:03}{min_str}"), hemi)
 }
@@ -2425,11 +2888,19 @@ fn encode_nmea(doc: &TelemetryDoc) -> Vec<u8> {
         let ss = secs % 60.0;
         let (lat_s, ns) = decimal_to_nmea_lat(pt.lat, pt.precision_decimals.max(1));
         let (lon_s, ew) = decimal_to_nmea_lon(pt.lon, pt.precision_decimals.max(1));
-        let body = format!(
-            "GPGGA,{hh:02}{mm:02}{ss:05.2},{lat_s},{ns},{lon_s},{ew},1,08,0.9,{:.1},M,0.0,M,,",
-            pt.alt_m
-        );
-        out.push_str(&format_nmea_sentence(&body));
+        if pt.sentence_type.ends_with("RMC") || (pt.speed_mps > 0.0 && pt.alt_m.abs() < 1e-6) {
+            let speed_kn = pt.speed_mps / 0.514_444;
+            let body = format!(
+                "GPRMC,{hh:02}{mm:02}{ss:05.2},A,{lat_s},{ns},{lon_s},{ew},{speed_kn:.2},0.0,291226,,,"
+            );
+            out.push_str(&format_nmea_sentence(&body));
+        } else {
+            let body = format!(
+                "GPGGA,{hh:02}{mm:02}{ss:05.2},{lat_s},{ns},{lon_s},{ew},1,08,0.9,{:.1},M,0.0,M,,",
+                pt.alt_m
+            );
+            out.push_str(&format_nmea_sentence(&body));
+        }
     }
     out.into_bytes()
 }
@@ -2448,6 +2919,9 @@ fn encode_influx_lp(doc: &TelemetryDoc) -> Vec<u8> {
             }
             if !f.id.is_empty() && !f.tags.contains_key("id") {
                 let _ = write!(tag_part, ",id={}", sanitize_ident(&f.id));
+            }
+            if !f.unit.is_empty() && !f.tags.contains_key("unit") {
+                let _ = write!(tag_part, ",unit={}", sanitize_ident(&f.unit));
             }
             let fields_part = if f.fields.is_empty() {
                 "value=1".to_owned()
@@ -2497,7 +2971,7 @@ fn encode_waypoints(doc: &TelemetryDoc) -> Vec<u8> {
     };
     for (idx, pt) in pts.iter().enumerate() {
         let cur = u8::from(idx == 0);
-        let dp = usize::from(pt.precision_decimals.clamp(1, 7));
+        let dp = usize::from(pt.precision_decimals.min(7));
         let _ = writeln!(
             out,
             "{idx}\t{cur}\t{}\t{}\t0.000\t{:.2}\t0.000\t0.000\t{:.prec$}\t{:.prec$}\t{:.2}\t1",
@@ -2640,6 +3114,37 @@ fn encode_markdown_report(doc: &TelemetryDoc, info: &TelemetryInfo) -> String {
             );
         }
     }
+    if !doc.links.is_empty() || !doc.joints.is_empty() {
+        out.push_str("\n## Robot Kinematics\n| Joint | Type | Parent | Child | Effort | Velocity |\n|---|---|---|---|---:|---:|\n");
+        for j in doc.joints.iter().take(32) {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} | {} | {} |",
+                j.name,
+                j.joint_type,
+                j.parent,
+                j.child,
+                j.effort.map_or_else(|| "-".to_owned(), |v| format!("{v:.1}")),
+                j.velocity.map_or_else(|| "-".to_owned(), |v| format!("{v:.2}"))
+            );
+        }
+    }
+    if !doc.gps_points.is_empty() {
+        out.push_str("\n## GNSS / Waypoints\n| Seq | Type | Lat | Lon | Alt (m) | Speed (m/s) | Valid |\n|---:|---|---:|---:|---:|---:|---|\n");
+        for p in doc.gps_points.iter().take(32) {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {:.5} | {:.5} | {:.1} | {:.2} | {} |",
+                p.seq,
+                p.sentence_type,
+                p.lat,
+                p.lon,
+                p.alt_m,
+                p.speed_mps,
+                if p.checksum_ok { "ok" } else { "err" }
+            );
+        }
+    }
     out
 }
 
@@ -2702,7 +3207,11 @@ pub(crate) fn render_telemetry_svg(doc: &TelemetryDoc, info: &TelemetryInfo) -> 
                 let my = f64::midpoint(y1, y2) - 14.0;
                 let bad = (j.joint_type.eq_ignore_ascii_case("revolute")
                     || j.joint_type.eq_ignore_ascii_case("prismatic"))
-                    && (j.lower.is_none() || j.upper.is_none() || j.effort.is_none_or(|e| e <= 0.0));
+                    && (j.lower.is_none()
+                        || j.upper.is_none()
+                        || j.lower > j.upper
+                        || j.effort.is_none_or(|e| e <= 0.0)
+                        || j.velocity.is_none_or(|v| v <= 0.0));
                 let stroke = if bad { "#f87171" } else { "#38bdf8" };
                 let _ = writeln!(
                     svg,
@@ -2737,6 +3246,13 @@ pub(crate) fn render_telemetry_svg(doc: &TelemetryDoc, info: &TelemetryInfo) -> 
                 x + 12.0,
                 y + 44.0,
                 xml_escape(if l.visual_geom.is_empty() { "inertial" } else { &l.visual_geom })
+            );
+        }
+        if doc.links.len() > n_links {
+            let extra = doc.links.len() - n_links;
+            let _ = writeln!(
+                svg,
+                "    <text x=\"52\" y=\"508\" fill=\"#94a3b8\" font-family=\"ui-monospace,monospace\" font-size=\"10\">+{extra} additional robot links not shown</text>"
             );
         }
     } else if !doc.gps_points.is_empty() {
@@ -2799,7 +3315,7 @@ pub(crate) fn render_telemetry_svg(doc: &TelemetryDoc, info: &TelemetryInfo) -> 
                 "      <rect x=\"46\" y=\"{y:.1}\" width=\"562\" height=\"30\" rx=\"6\" fill=\"#0f172a\" stroke=\"#334155\"/>"
             );
             let bar_x = 230.0 + f64::from(s.start_bit.min(63)) * 5.2;
-            let bar_w = (f64::from(s.length.clamp(1, 64)) * 5.2).min(368.0);
+            let bar_w = (f64::from(s.length.clamp(1, 64)) * 5.2).min((600.0 - bar_x).max(4.0));
             let _ = writeln!(
                 svg,
                 "      <rect x=\"{bar_x:.1}\" y=\"{:.1}\" width=\"{bar_w:.1}\" height=\"14\" rx=\"3\" fill=\"#38bdf8\" fill-opacity=\"0.8\"/>",
@@ -2910,18 +3426,28 @@ pub(crate) fn render_telemetry_svg(doc: &TelemetryDoc, info: &TelemetryInfo) -> 
 // ---------------------------------------------------------------------------
 
 fn normalize_can_id(raw: &str) -> String {
-    let clean = raw
-        .trim()
+    normalize_can_id_radix(raw, false)
+}
+
+fn normalize_can_id_radix(raw: &str, prefer_dec: bool) -> String {
+    let trimmed = raw.trim();
+    let has_hex_prefix = trimmed.starts_with("0x") || trimmed.starts_with("0X");
+    let clean = trimmed
         .trim_end_matches('x')
         .trim_end_matches('X')
         .trim_start_matches("0x")
         .trim_start_matches("0X");
+    if prefer_dec && !has_hex_prefix {
+        if let Ok(n) = clean.parse::<u32>() {
+            return format!("0x{n:03X}");
+        }
+    }
     if let Ok(n) = u32::from_str_radix(clean, 16) {
         format!("0x{n:03X}")
     } else if let Ok(n) = clean.parse::<u32>() {
         format!("0x{n:03X}")
     } else {
-        raw.trim().to_owned()
+        trimmed.to_owned()
     }
 }
 

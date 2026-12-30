@@ -236,7 +236,7 @@ propTest(
       { op: "telem-strip-errors" },
       { op: "telem-rebase-time", start_sec: 0 },
       { op: "telem-resample", target_hz: 20 },
-      { op: "telem-anonymize-gps", precision_decimals: 2, shift_lat: 0, shift_lon: 0 },
+      { op: "telem-anonymize-gps", precision_decimals: 2, shift_lat: 0.15, shift_lon: -0.25 },
       { op: "telem-clamp-limits", max_altitude_m: 120, max_speed_mps: 10, max_effort: 80 },
       { op: "telem-normalize-units" },
       { op: "telem-audit-robot" },
@@ -248,6 +248,8 @@ propTest(
     expect(cli).toContain("--rebase-time 0");
     expect(cli).toContain("--resample-hz 20");
     expect(cli).toContain("--anonymize-gps 2");
+    expect(cli).toContain("--shift-lat 0.15");
+    expect(cli).toContain("--shift-lon -0.25");
     expect(cli).toContain("--max-altitude-m 120");
     expect(cli).toContain("--normalize-units");
     expect(cli).toContain("--audit-robot");
@@ -258,7 +260,33 @@ propTest(
   }),
 );
 
-// 11. Random byte mutations of all 9 telemetry formats never panic or trap WASM
+// 11. DBC filter-ids reduces signals cleanly & InfluxDB LP rebase preserves real duration
+propTest(
+  "telem-filter-ids filters DBC signals and InfluxDB LP rebase keeps duration accurate",
+  { maxRuns: 6 },
+  property(gen.constantFrom("0x100", "0x201"), (canId) => {
+    const dbc = getSampleAssets().find((s) => s.id === "sample-dbc")!;
+    const filt = callWasm<{ after: { telemetry?: TelemetryInfo | null } }>("export2_process", {
+      bytesBase64: dbc.bytesBase64,
+      fileName: dbc.name,
+      ops: [{ op: "telem-filter-ids", can_ids: [canId], topics: [], query: null }],
+      targetFormat: "dbc",
+    });
+    expect(filt.after.telemetry!.signal_count).toBeGreaterThan(0);
+    expect(filt.after.telemetry!.signal_count).toBeLessThan(4);
+
+    const lp = getSampleAssets().find((s) => s.id === "sample-influxlp")!;
+    const rebased = callWasm<{ after: { telemetry?: TelemetryInfo | null } }>("export2_process", {
+      bytesBase64: lp.bytesBase64,
+      fileName: lp.name,
+      ops: [{ op: "telem-rebase-time", start_sec: 0 }],
+      targetFormat: "influxlp",
+    });
+    expect(rebased.after.telemetry!.duration_sec).toBeLessThan(1000);
+  }),
+);
+
+// 12. Random byte mutations of all 9 telemetry formats never panic or trap WASM
 propTest(
   "Random byte mutations of all 9 telemetry formats never panic or trap WASM",
   { maxRuns: 60 },

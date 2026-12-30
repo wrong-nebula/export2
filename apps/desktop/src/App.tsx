@@ -5865,6 +5865,12 @@ export function App() {
                           {selected.inspection.telemetry.waypoint_count > 0
                             ? ` · ${selected.inspection.telemetry.waypoint_count} pts`
                             : ""}
+                          {selected.inspection.telemetry.duration_sec > 0
+                            ? ` · ${selected.inspection.telemetry.duration_sec.toFixed(2)}s`
+                            : ""}
+                          {selected.inspection.telemetry.sample_rate_hz != null
+                            ? ` @ ${selected.inspection.telemetry.sample_rate_hz.toFixed(1)} Hz`
+                            : ""}
                           {selected.inspection.telemetry.error_count > 0
                             ? ` · ${selected.inspection.telemetry.error_count} err`
                             : ""}
@@ -5896,7 +5902,10 @@ export function App() {
                             </Pill>
                           )}
                           {selected.inspection.telemetry.robot_issues.length > 0 && (
-                            <Pill onClick={() => addOp({ op: "telem-audit-robot" })}>
+                            <Pill
+                              title={selected.inspection.telemetry.robot_issues.join("; ")}
+                              onClick={() => addOp({ op: "telem-audit-robot" })}
+                            >
                               + Repair URDF/SDF
                             </Pill>
                           )}
@@ -5906,7 +5915,7 @@ export function App() {
                                 addOp({
                                   op: "telem-clamp-limits",
                                   max_altitude_m: 120,
-                                  max_speed_mps: null,
+                                  max_speed_mps: 12,
                                   max_effort: null,
                                 })
                               }
@@ -5920,6 +5929,26 @@ export function App() {
                           <Pill onClick={() => addOp({ op: "telem-normalize-units" })}>
                             + SI Units
                           </Pill>
+                          {selected.inspection.telemetry.preview_items.slice(0, 4).map((item, idx) => (
+                            <Pill
+                              key={`${item.name}-${idx}`}
+                              mono
+                              title={`Filter to ${item.name} (${item.detail})`}
+                              onClick={() =>
+                                addOp({
+                                  op: "telem-filter-ids",
+                                  can_ids: item.name.startsWith("0x") ? [item.name] : [],
+                                  topics: item.name.startsWith("/") ? [item.name] : [],
+                                  query:
+                                    !item.name.startsWith("0x") && !item.name.startsWith("/")
+                                      ? item.name
+                                      : "",
+                                })
+                              }
+                            >
+                              {item.name}
+                            </Pill>
+                          ))}
                         </div>
                       </div>
                     )}
@@ -11641,6 +11670,59 @@ function OperationEditor({
         </div>
       )}
 
+      {op.op === "telem-filter-ids" && (
+        <div className="op-row">
+          <label className="op-mini-field">
+            <span>CAN IDs</span>
+            <Input
+              type="text"
+              value={op.can_ids.join(", ")}
+              placeholder="0x100, 0x201"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  can_ids: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Topics</span>
+            <Input
+              type="text"
+              value={op.topics.join(", ")}
+              placeholder="/imu/data, /odom"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  topics: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Query</span>
+            <Input
+              type="text"
+              value={op.query ?? ""}
+              placeholder="substring..."
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  query: e.target.value || null,
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
+
       {op.op === "telem-resample" && (
         <div className="op-row">
           <label className="op-mini-field">
@@ -11693,6 +11775,26 @@ function OperationEditor({
               }
             />
           </label>
+          <label className="op-mini-field">
+            <span>Shift Lat (°)</span>
+            <Input
+              type="number"
+              step={0.01}
+              numeric
+              value={op.shift_lat}
+              onChange={(e) => onChange({ ...op, shift_lat: Number(e.target.value) || 0 })}
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Shift Lon (°)</span>
+            <Input
+              type="number"
+              step={0.01}
+              numeric
+              value={op.shift_lon}
+              onChange={(e) => onChange({ ...op, shift_lon: Number(e.target.value) || 0 })}
+            />
+          </label>
         </div>
       )}
 
@@ -11710,6 +11812,23 @@ function OperationEditor({
                 onChange({
                   ...op,
                   max_altitude_m: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            />
+          </label>
+          <label className="op-mini-field">
+            <span>Max Speed (m/s)</span>
+            <Input
+              type="number"
+              min={0.1}
+              step={0.5}
+              numeric
+              value={op.max_speed_mps ?? ""}
+              placeholder="e.g. 12"
+              onChange={(e) =>
+                onChange({
+                  ...op,
+                  max_speed_mps: e.target.value ? Number(e.target.value) : null,
                 })
               }
             />

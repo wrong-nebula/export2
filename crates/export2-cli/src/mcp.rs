@@ -3630,6 +3630,9 @@ fn tool_telemetry_convert(args: &Value) -> Result<Value, String> {
         });
 
     let mut ops = Vec::new();
+    if args.get("strip_errors").and_then(Value::as_bool).unwrap_or(false) {
+        ops.push(Operation::TelemStripErrors);
+    }
     let can_ids: Vec<String> = args
         .get("can_ids")
         .and_then(Value::as_array)
@@ -3644,11 +3647,11 @@ fn tool_telemetry_convert(args: &Value) -> Result<Value, String> {
     if !can_ids.is_empty() || !topics.is_empty() || query.is_some() {
         ops.push(Operation::TelemFilterIds { can_ids, topics, query });
     }
-    if let Some(target_hz) = args.get("resample_hz").and_then(Value::as_f64) {
-        ops.push(Operation::TelemResample { target_hz });
-    }
     if let Some(start_sec) = args.get("rebase_time").and_then(Value::as_f64) {
         ops.push(Operation::TelemRebaseTime { start_sec });
+    }
+    if let Some(target_hz) = args.get("resample_hz").and_then(Value::as_f64) {
+        ops.push(Operation::TelemResample { target_hz });
     }
     if let Some(dp) = args.get("anonymize_gps").and_then(Value::as_u64) {
         ops.push(Operation::TelemAnonymizeGps {
@@ -3666,9 +3669,6 @@ fn tool_telemetry_convert(args: &Value) -> Result<Value, String> {
             max_speed_mps,
             max_effort,
         });
-    }
-    if args.get("strip_errors").and_then(Value::as_bool).unwrap_or(false) {
-        ops.push(Operation::TelemStripErrors);
     }
     if args.get("normalize_units").and_then(Value::as_bool).unwrap_or(false) {
         ops.push(Operation::TelemNormalizeUnits);

@@ -834,6 +834,12 @@ struct TelemetryArgs {
     /// Mask/anonymize GPS coordinates to N decimal places (`0..=6`).
     #[arg(long)]
     anonymize_gps: Option<u8>,
+    /// Optional latitude offset in degrees applied when `--anonymize-gps` is set.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    shift_lat: f64,
+    /// Optional longitude offset in degrees applied when `--anonymize-gps` is set.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    shift_lon: f64,
     /// Clamp `MAVLink` waypoint altitude (meters).
     #[arg(long)]
     max_altitude_m: Option<f64>,
@@ -4662,6 +4668,9 @@ fn cmd_telemetry_merge(
 
 fn cmd_telemetry(args: &TelemetryArgs) -> Result<()> {
     let mut ops = Vec::new();
+    if args.strip_errors {
+        ops.push(Operation::TelemStripErrors);
+    }
     let can_ids: Vec<String> = args
         .can_ids
         .as_deref()
@@ -4679,17 +4688,17 @@ fn cmd_telemetry(args: &TelemetryArgs) -> Result<()> {
             query: args.query.clone(),
         });
     }
-    if let Some(target_hz) = args.resample_hz {
-        ops.push(Operation::TelemResample { target_hz });
-    }
     if let Some(start_sec) = args.rebase_time {
         ops.push(Operation::TelemRebaseTime { start_sec });
+    }
+    if let Some(target_hz) = args.resample_hz {
+        ops.push(Operation::TelemResample { target_hz });
     }
     if let Some(dp) = args.anonymize_gps {
         ops.push(Operation::TelemAnonymizeGps {
             precision_decimals: dp,
-            shift_lat: 0.0,
-            shift_lon: 0.0,
+            shift_lat: args.shift_lat,
+            shift_lon: args.shift_lon,
         });
     }
     if args.max_altitude_m.is_some() || args.max_speed_mps.is_some() || args.max_effort.is_some() {
@@ -4698,9 +4707,6 @@ fn cmd_telemetry(args: &TelemetryArgs) -> Result<()> {
             max_speed_mps: args.max_speed_mps,
             max_effort: args.max_effort,
         });
-    }
-    if args.strip_errors {
-        ops.push(Operation::TelemStripErrors);
     }
     if args.normalize_units {
         ops.push(Operation::TelemNormalizeUnits);
