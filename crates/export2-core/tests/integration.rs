@@ -1457,6 +1457,35 @@ fn tear_round6_security_regressions() {
 }
 
 #[test]
+fn vtt_keyword_prefix_cues() {
+    for id in [
+        "NOTEBOOK-1",
+        "NOTE",
+        "NOTE 1",
+        "NOTE\t1",
+        "STYLE-1",
+        "REGION-1",
+        "WEBVTT-1",
+        "STYLE",
+        "REGION",
+        "WEBVTT",
+    ] {
+        let input = format!(
+            "WEBVTT sample\r\n\r\nNOTE\r\nComment\r\n\r\nNOTE comment\r\n\r\nNOTE\tcomment\r\n\r\nSTYLE\r\n::cue {{ color: white; }}\r\n\r\nREGION\r\nid:bottom\r\n\r\n\r\n{id}\r\n00:00:01.000 --> 00:00:02.000\r\nFirst line\r\n\r\n00:00:03.000 --> 00:00:04.000\r\nSecond line\r\n"
+        );
+        let converted = process_bytes(
+            input.as_bytes(),
+            Some(std::path::Path::new("input.vtt")),
+            &[],
+            Some(Format::Srt),
+            None,
+        )
+        .expect("convert WebVTT");
+        assert_eq!(converted.bytes, b"1\n00:00:01,000 --> 00:00:02,000\nFirst line\n\n2\n00:00:03,000 --> 00:00:04,000\nSecond line\n\n", "{id}");
+    }
+}
+
+#[test]
 #[expect(clippy::too_many_lines, reason = "end-to-end suite covering 10 subtitle formats, pure-Rust video, and HW presets")]
 fn wave5_video_subtitles_and_hw_transcode() {
     use std::path::Path;

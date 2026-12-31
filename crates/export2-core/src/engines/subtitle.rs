@@ -456,18 +456,14 @@ fn parse_srt(text: &str) -> SubtitleDoc {
 fn parse_vtt(text: &str) -> SubtitleDoc {
     let mut doc = SubtitleDoc::default();
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    for block in normalized.split("\n\n") {
+    for (idx, block) in normalized.split("\n\n").enumerate() {
         let trimmed = block.trim();
-        if trimmed.is_empty()
-            || trimmed.starts_with("WEBVTT")
-            || trimmed.starts_with("NOTE")
-            || trimmed.starts_with("STYLE")
-            || trimmed.starts_with("REGION")
-        {
+        let keyword = trimmed.split([' ', '\t', '\n']).next().unwrap_or_default();
+        if trimmed.is_empty() || (idx == 0 && keyword == "WEBVTT") {
             continue;
         }
-        let lines: Vec<&str> = block.lines().collect();
-        let Some(arrow_idx) = lines.iter().position(|l| l.contains("-->")) else {
+        let lines: Vec<&str> = trimmed.lines().collect();
+        let Some(arrow_idx) = lines.iter().take(2).position(|l| l.contains("-->")) else {
             continue;
         };
         let Some((left, right)) = lines[arrow_idx].split_once("-->") else {
