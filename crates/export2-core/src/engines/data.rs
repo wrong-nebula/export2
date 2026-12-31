@@ -860,8 +860,11 @@ fn parse_delimited(bytes: &[u8], delim: char) -> Result<DataWorkbook> {
             } else {
                 cur_field.clear();
             }
-            // A delimiter or quotes make an empty record distinct from a blank line.
-            if has_field_syntax || cur_row.iter().any(|c| !c.trim().is_empty()) {
+            // The first nonblank record supplies the headers. Delimiters or quotes
+            // distinguish empty records from blank lines in the data that follows.
+            if (has_field_syntax && !rows.is_empty())
+                || cur_row.iter().any(|c| !c.trim().is_empty())
+            {
                 rows.push(std::mem::take(&mut cur_row));
                 if rows.len() > MAX_DATA_ROWS {
                     break;
@@ -879,7 +882,7 @@ fn parse_delimited(bytes: &[u8], delim: char) -> Result<DataWorkbook> {
         if cur_row.len() < MAX_DATA_COLS {
             cur_row.push(cur_field);
         }
-        if has_field_syntax || cur_row.iter().any(|c| !c.trim().is_empty()) {
+        if (has_field_syntax && !rows.is_empty()) || cur_row.iter().any(|c| !c.trim().is_empty()) {
             rows.push(cur_row);
         }
     }

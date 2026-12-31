@@ -2270,17 +2270,12 @@ fn wave9_documents_pdf_ooxml_epub_markdown_rtf() {
 fn delimited_data_preserves_explicit_empty_records() {
     use std::path::Path;
 
-    let csv = b"name,value\r\nfirst,1\r\n,\r\n\r\n   \r\nsecond,2\r\n\"\",\"\"";
-    let tsv = b"name\tvalue\nfirst\t1\n\t\n\n   \nsecond\t2\n\"\"\t\"\"";
+    let csv = b",\r\nname,value\r\nfirst,1\r\n,\r\n\r\n   \r\nsecond,2\r\n\"\",\"\"";
+    let tsv = b"\t\nname\tvalue\nfirst\t1\n\t\n\n   \nsecond\t2\n\"\"\t\"\"";
     for (filename, input) in [("data.csv", csv.as_slice()), ("data.tsv", tsv.as_slice())] {
-        let output = process_bytes(
-            input,
-            Some(Path::new(filename)),
-            &[],
-            Some(Format::JsonData),
-            None,
-        )
-        .expect("convert delimited records to JSON");
+        let path = Path::new(filename);
+        let output = process_bytes(input, Some(path), &[], Some(Format::JsonData), None)
+            .expect("convert delimited records to JSON");
         let rows: Value = serde_json::from_slice(&output.bytes).expect("decode JSON records");
         assert_eq!(
             rows,
@@ -2292,6 +2287,25 @@ fn delimited_data_preserves_explicit_empty_records() {
             ]),
             "{filename}"
         );
+
+        let page = process_bytes(
+            input,
+            Some(path),
+            &[
+                Operation::DataSelectColumns {
+                    columns: vec!["value".to_string()],
+                },
+                Operation::DataLimit {
+                    offset: 1,
+                    limit: 1,
+                },
+            ],
+            Some(Format::JsonData),
+            None,
+        )
+        .expect("convert the selected page to JSON");
+        let rows: Value = serde_json::from_slice(&page.bytes).expect("decode JSON page");
+        assert_eq!(rows, json!([{"value": null}]), "{filename}");
     }
 }
 
@@ -2299,7 +2313,7 @@ fn delimited_data_preserves_explicit_empty_records() {
 fn delimited_data_round_trips_single_empty_fields() {
     use std::path::Path;
 
-    let input = b"value\nfirst\n\"\"\n\nlast\n\"\"";
+    let input = b"\"\"\nvalue\nfirst\n\"\"\n\nlast\n\"\"";
     for (filename, format) in [("data.csv", Format::Csv), ("data.tsv", Format::Tsv)] {
         let path = Path::new(filename);
         let output = process_bytes(input, Some(path), &[], Some(format), None)
