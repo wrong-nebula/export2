@@ -826,6 +826,7 @@ fn parse_delimited(bytes: &[u8], delim: char) -> Result<DataWorkbook> {
     let mut cur_row: Vec<String> = Vec::new();
     let mut cur_field = String::new();
     let mut in_quotes = false;
+    let mut has_field_syntax = false;
     let mut chars = text.chars().peekable();
 
     while let Some(ch) = chars.next() {
@@ -842,7 +843,9 @@ fn parse_delimited(bytes: &[u8], delim: char) -> Result<DataWorkbook> {
             }
         } else if ch == '"' && cur_field.is_empty() {
             in_quotes = true;
+            has_field_syntax = true;
         } else if ch == delim {
+            has_field_syntax = true;
             if cur_row.len() < MAX_DATA_COLS {
                 cur_row.push(std::mem::take(&mut cur_field));
             } else {
@@ -857,7 +860,8 @@ fn parse_delimited(bytes: &[u8], delim: char) -> Result<DataWorkbook> {
             } else {
                 cur_field.clear();
             }
-            if cur_row.iter().any(|c| !c.trim().is_empty()) {
+            // A delimiter or quotes make an empty record distinct from a blank line.
+            if has_field_syntax || cur_row.iter().any(|c| !c.trim().is_empty()) {
                 rows.push(std::mem::take(&mut cur_row));
                 if rows.len() > MAX_DATA_ROWS {
                     break;
@@ -865,16 +869,17 @@ fn parse_delimited(bytes: &[u8], delim: char) -> Result<DataWorkbook> {
             } else {
                 cur_row.clear();
             }
+            has_field_syntax = false;
         } else {
             cur_field.push(ch);
         }
     }
 
-    if (!cur_field.is_empty() || !cur_row.is_empty()) && rows.len() < MAX_DATA_ROWS + 1 {
+    if (has_field_syntax || !cur_field.is_empty()) && rows.len() < MAX_DATA_ROWS + 1 {
         if cur_row.len() < MAX_DATA_COLS {
             cur_row.push(cur_field);
         }
-        if cur_row.iter().any(|c| !c.trim().is_empty()) {
+        if has_field_syntax || cur_row.iter().any(|c| !c.trim().is_empty()) {
             rows.push(cur_row);
         }
     }
@@ -1723,7 +1728,8 @@ fn write_delimited_row(out: &mut String, cells: &[String], delim: char) {
         if idx > 0 {
             out.push(delim);
         }
-        let needs_quote = cell.contains(delim)
+        let needs_quote = (cells.len() == 1 && cell.trim().is_empty())
+            || cell.contains(delim)
             || cell.contains('"')
             || cell.contains('\n')
             || cell.contains('\r');

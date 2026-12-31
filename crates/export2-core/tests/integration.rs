@@ -2267,6 +2267,57 @@ fn wave9_documents_pdf_ooxml_epub_markdown_rtf() {
 }
 
 #[test]
+fn delimited_data_preserves_explicit_empty_records() {
+    use std::path::Path;
+
+    let csv = b"name,value\r\nfirst,1\r\n,\r\n\r\n   \r\nsecond,2\r\n\"\",\"\"";
+    let tsv = b"name\tvalue\nfirst\t1\n\t\n\n   \nsecond\t2\n\"\"\t\"\"";
+    for (filename, input) in [("data.csv", csv.as_slice()), ("data.tsv", tsv.as_slice())] {
+        let output = process_bytes(
+            input,
+            Some(Path::new(filename)),
+            &[],
+            Some(Format::JsonData),
+            None,
+        )
+        .expect("convert delimited records to JSON");
+        let rows: Value = serde_json::from_slice(&output.bytes).expect("decode JSON records");
+        assert_eq!(
+            rows,
+            json!([
+                {"name": "first", "value": 1},
+                {"name": null, "value": null},
+                {"name": "second", "value": 2},
+                {"name": null, "value": null},
+            ]),
+            "{filename}"
+        );
+    }
+}
+
+#[test]
+fn delimited_data_round_trips_single_empty_fields() {
+    use std::path::Path;
+
+    let input = b"value\nfirst\n\"\"\n\nlast\n\"\"";
+    for (filename, format) in [("data.csv", Format::Csv), ("data.tsv", Format::Tsv)] {
+        let path = Path::new(filename);
+        let output = process_bytes(input, Some(path), &[], Some(format), None)
+            .expect("round-trip delimited records");
+        assert_eq!(
+            output.bytes.as_slice(),
+            b"value\nfirst\n\"\"\nlast\n\"\"\n",
+            "{filename}"
+        );
+        let data = inspect_bytes(&output.bytes, Some(path))
+            .expect("inspect delimited output")
+            .data
+            .expect("data inspection");
+        assert_eq!(data.row_count, 4, "{filename}");
+    }
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "end-to-end Wave 10 data, spreadsheets, PII, SQL, TOML order, and multi-sheet merge test"
